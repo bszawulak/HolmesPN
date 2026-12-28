@@ -2,6 +2,7 @@ package holmes.petrinet.simulators.xtpn;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
@@ -19,7 +20,7 @@ import holmes.petrinet.simulators.*;
  * Wspominałem o łukach odczytu? Mogą być. Łuki hamujące? Też. A teraz czytelniku wyobraź sobie jeden model, który ma
  * miejsca i tranzycje i łuki tutaj opisane: tranzycje klasyczne natychmiastowe lub nie, tranzycje TPN, DPN, XTPN, miejsca
  * czasowe i klasyczne. To właśnie robi ten symulator. Chociaż nie do końca. On przeprowadza najważniejsze obliczenia,
- * ale dycyzje zapadają w innym miejscu, np. w GraphicalSimulatorXTPN->StepLoopPerformerXTPN.actionPerformed().
+ * a decyzje o przebiegu animacji zapadają w GraphicalSimulatorXTPN->StepLoopPerformerXTPN.actionPerformed().
  * Z resztą nieważne. Chyba wystarczająco nakreśliłem poziom zaawansowania poniższego kodu.
  */
 public class SimulatorEngineXTPN implements IEngineXTPN {
@@ -81,6 +82,7 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
         this.sg = overlord.simSettings;
         this.transitions = transitions;
         this.places = places;
+        resetStep();
 
         globalMAK = overlord.getSettingsManager().getValue("simXTPNmassAction").equals("1");
 
@@ -113,143 +115,211 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
         }
     }
 
-    /**
-     * Metoda aktywuje wszystkie nieaktywowane i nieprodukujące tranzycje, także wejściowe. Jeśli są
-     * typu non-alfa i non-beta, to dodaje taką wejściową do listy uruchomień na później (bo i tak nie ma
-     * jak ustawić zegara czasowego). Dodatkowo sprawdza, czy aktywne tranzycje wciąż mogą takie pozostać.
-     * Jak nie, to je deaktywuje.
-     * @return (<b>ArrayList[NextXTPNstep]</b>) - lista klasycznych, wejściowych i aktywnych tranzycji.
+    /*
+     * Plan jest ważny do updateNetTime(). State może go wcześniej obejrzeć, żeby sprawdzić
+     * horyzont symulacji. Nie wolno wtedy po raz drugi losować limitów ani powtarzać exp.
+     * Po każdym powtórzeniu zapominamy również o niewykonanym planie.
+     */
+    private ArrayList<ArrayList<NextXTPNstep>> plan = null;
+    private final IdentityHashMap<TransitionXTPN, Integer> makBeforeTake = new IdentityHashMap<>();
+    private final IdentityHashMap<TransitionXTPN, Boolean> activeBeforeStep = new IdentityHashMap<>();
+    private boolean boundaryStep;
+    private int zeroSteps;
+
+    void resetStep() {
+        plan = null;
+        makBeforeTake.clear();
+        activeBeforeStep.clear();
+        boundaryStep = false;
+        zeroSteps = 0;
+    }
+
+    /** Jedno miejsce przygotowania kroku dla State i dla Graphical. */
+    ArrayList<ArrayList<NextXTPNstep>> nextStep() {
+        if(plan == null) {
+            ArrayList<NextXTPNstep> classicalInputTransitions = revalidateNetState();
+            plan = computeNextState();
+            plan.set(4, classicalInputTransitions);
+            plan.get(6).get(0).changeType += classicalInputTransitions.size();
+        }
+        return plan;
+    }
+
+    boolean wasActiveDuringStep(TransitionXTPN transition) {
+        return activeBeforeStep.containsKey(transition);
+    }
+
+    private boolean sameTime(double a, double b) {
+        return a == b || Math.abs(a - b) < sg.getCalculationsAccuracy();
+    }
+
+    private boolean atBoundary(PlaceXTPN place, double age) {
+        double max = place.getGammaMaxValue();
+        return age >= max || (age > 0 && sameTime(age, max));
+    }
+
+    /*
+     * Są trzy różne chwile, w których warto zajrzeć do multizbioru:
+     * 1. doszliśmy do gammaMax. Token wciąż jest w miejscu, C3 może go pobrać,
+     * 2. wykonujemy zmiany w TEJ SAMEJ chwili (np. koniec beta i start z alfa = 0),
+     * 3. chcemy iść dalej w czasie. Dopiero teraz usuwamy to, czego nikt nie pobrał.
+     * Przykład E4: w chwili 6 trzeba zauważyć utratę aktywności, zanim w 7 dojrzeje
+     * młodszy token. Z kolei przy nakładających się przedziałach (E4P) nic nie zerujemy.
      */
     public ArrayList<NextXTPNstep> revalidateNetState() {
-        ArrayList<NextXTPNstep> classicalInputOnes = new ArrayList<>(); //klasyczne wejściowe będą uruchamiane osobno 50/50
-        //for(PlaceXTPN place : places) { //czyszczenie miejsc ze starych tokenów:
-        //    place.removeOldTokens_XTPN();
-       // }
+        boundaryStep = false;
+        boolean boundary = false;
+        for(PlaceXTPN place : places) {
+            if(!place.isGammaModeActive() || place.accessMultiset().isEmpty())
+                continue;
+            // Przy odczycie projektu kolejność tokenów mogła być dowolna. FIFO wymaga
+            // najstarszego tokenu na początku. W typowej sytuacji sortowanie jest zbędne.
+            ArrayList<Double> ages = place.accessMultiset();
+            for(int i=1; i<ages.size(); i++) {
+                if(ages.get(i) > ages.get(i-1)) {
+                    ages.sort(Collections.reverseOrder());
+                    break;
+                }
+            }
+            if(atBoundary(place, ages.get(0)))
+                boundary = true;
+        }
 
-        //tutaj uruchamiany tranzycje wejściowe, one są niewrażliwe na zmiany czasów w tokenach
+        ArrayList<NextXTPNstep> classicalInputOnes = checkActivation();
+        if(!boundary)
+            return classicalInputOnes;
+
+        if(canUseBoundaryNow()) {
+            boundaryStep = true; // nie wolno w tym kroku przesunąć czasu
+            return classicalInputOnes;
+        }
+
+        // exp usuwa wszystkie pozostałe tokeny graniczne jednocześnie. W szczególności
+        // nie sprawdzamy inhibitorów pomiędzy czyszczeniem kolejnych miejsc.
+        for(PlaceXTPN place : places) {
+            if(!place.isGammaModeActive())
+                continue;
+            ArrayList<Double> ages = place.accessMultiset();
+            int removed = 0;
+            while(removed < ages.size() && atBoundary(place, ages.get(removed)))
+                removed++;
+            if(removed > 0) {
+                ages.subList(0, removed).clear();
+                place.addTokensNumber(-removed);
+            }
+        }
+        // E2: usunięcie może nie tylko wyłączyć tranzycję, ale też odblokować ją teraz.
+        return checkActivation();
+    }
+
+    private boolean canUseBoundaryNow() {
         for(TransitionXTPN transition : transitions) {
-            if(transition.isProducing_xTPN()) { //produkujące zostawiamy w spokoju
+            if(transition.isActivated_xTPN() || transition.isProducing_xTPN()) {
+                if(timeLeft(transition) == 0)
+                    return true;
+            } else if(!transition.isAlphaModeActive() && !transition.isBetaModeActive()
+                    && isEnabled(transition)) {
+                // Klasyczna może zabrać token graniczny. Sam odczyt bez pobierania nie
+                // może w nieskończoność odraczać exp. Inne klasyczne pozostają w kroku.
+                for(Arc arc : transition.getInputArcs()) {
+                    if(!takesTokens(arc))
+                        continue;
+                    if(arc.getArcType() == Arc.TypeOfArc.READARC && sg.isXTPNreadArcPreserveTokensLifetime())
+                        continue; // wróciłby natychmiast w tym samym wieku
+                    PlaceXTPN place = (PlaceXTPN) arc.getStartNode();
+                    if(place.isGammaModeActive() && !place.accessMultiset().isEmpty()
+                            && atBoundary(place, place.accessMultiset().get(0)))
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Sprawdź również źródła. Wejściowa z knockout nie powinna produkować. */
+    private ArrayList<NextXTPNstep> checkActivation() {
+        ArrayList<NextXTPNstep> classicalInputOnes = new ArrayList<>();
+        for(TransitionXTPN transition : transitions) {
+            if(transition.isProducing_xTPN())
+                continue; // produkcji nie przerywamy z powodu utraty tokenów na wejściu
+            if(!isEnabled(transition)) {
+                if(transition.isActivated_xTPN())
+                    deactivate(transition);
                 continue;
             }
-            if(!transition.isActivated_xTPN()) { //nieaktywowana
-                if(transition.isInputTransition()) { //tranzycja wejściowa, więc może być aktywna, więc aktywujemy poniżej
-                    if(transition.isAlphaModeActive()) { //typ alfa, ustaw zegar
-                        double min = transition.getAlphaMinValue();
-                        double max = transition.getAlphaMaxValue();
-                        double rand = getSafeRandomValueXTPN(transition, min, max);
+            if(transition.isActivated_xTPN())
+                continue; // aktywność trwa, więc nie losuj limitu od nowa!
 
-                        if(rand < sg.getCalculationsAccuracy()) { //jeśli wylosujemy coś poniżej 1e-9
-                            // Może tak być, że jest typu alfa, ale ma range alfa = 0, wtedy bety muszą być
-                            // niezerowe (zabezpieczenie) - ustawiamy więc ich wartości czasowe i stan tranzycji
-                            // na produkujący. Jeśli alfa=OFF i beta=OFF, to tu i tak nie wejdziemy.
-                            min = transition.getBetaMinValue();
-                            max = transition.getBetaMaxValue();
-                            rand = getSafeRandomValueXTPN(transition, min, max);
-                            assert (rand > sg.getCalculationsAccuracy()) : "Alfy są zerami, beta też?! Jakim cudem?";
+            if(transition.isAlphaModeActive()) {
+                double min = transition.getAlphaMinValue();
+                double max = transition.getAlphaMaxValue();
+                double rand = getSafeRandomValueXTPN(transition, min, max);
+                // Alfa = 0 to normalny kandydat do pobrania w czasie 0. Przejście
+                // od razu do beta pomijałoby pobranie tokenów i rozstrzyganie konfliktu.
+                transition.setTauAlphaValue(rand);
+                transition.setTimerAlfaValue(0.0);
+                transition.setActivationStatusXTPN(true);
+            } else if(transition.isBetaModeActive()) {
+                double min = transition.getBetaMinValue();
+                double max = transition.getBetaMaxValue();
+                double rand = getSafeRandomValueXTPN(transition, min, max);
+                transition.setTauBetaValue(rand);
+                transition.setTimerBetaValue(0.0);
 
-                            transition.setTauBetaValue( rand );
-                            transition.setTimerBetaValue(0.0);
-                            transition.setProductionStatus_xTPN(true);
-                        } else { //zakres alfa nie jest zerowy:
-                            transition.setTauAlphaValue( rand );
-                            transition.setTimerAlfaValue(0.0);
-                            transition.setActivationStatusXTPN(true);
-                        }
-                    } else if(transition.isBetaModeActive()) { // NIE JEST typu alfa, jest typu beta
-                        double min = transition.getBetaMinValue();
-                        double max = transition.getBetaMaxValue();
-                        double rand = getSafeRandomValueXTPN(transition, min, max);
-                        transition.setTauBetaValue( rand );
-                        transition.setTimerBetaValue(0.0);
-                        transition.setProductionStatus_xTPN(true);
-
-                        if(graphicalSimulation) {
-                            for(Arc arc : transition.getOutputArcs()) { //ustaw łuki w tryb produkcji
-                                arc.arcXTPNbox.setXTPNprodStatus(true);
-                            }
-                        }
-                    } else { //klasyczna wejściowa
-                        classicalInputOnes.add(new NextXTPNstep(transition, -1, 3));
-                        //transition.setProductionStatus_xTPN(true);
-                        //technicznie typ 3: productionEnds, bo ta tranzycja niczego nie zabierze, ale (być może)
-                        //uruchomi się w obliczanym stanie (P=50/50) i wyprodukuje tokeny.
-                    }
-                } else { // nie jest wejściowa, jest nieaktywna:
-                    //sprawdź zbiór aktywujący, czy może stać się aktywna
-                    if(transition.isActiveTransitionXTPN(sg.getCalculationsAccuracy())) {
-                        // (dla poprzedniego dużego if'a odpowiednikiem tego było sprawdzanie, czy T jest wejściowa)
-                        if(transition.isAlphaModeActive()) { //typ alfa
-                            double min = transition.getAlphaMinValue();
-                            double max = transition.getAlphaMaxValue();
-                            double rand = getSafeRandomValueXTPN(transition, min, max);
-
-                            if(rand < sg.getCalculationsAccuracy()) { //jeśli wylosowano < 1e-9
-                                // Może tak być, że jest typu alfa, ale ma range alfa = 0, wtedy bety muszą być
-                                // niezerowe (zabezpieczenie) - ustawiamy więc ich wartości czasowe i stan tranzycji
-                                // na produkujący. Jeśli alfa=OFF i beta=OFF, to tu i tak nie wejdziemy.
-                                min = transition.getBetaMinValue();
-                                max = transition.getBetaMaxValue();
-                                rand = getSafeRandomValueXTPN(transition, min, max);
-                                assert (rand > sg.getCalculationsAccuracy()) : "Alfy są zerami, beta też?! Jakim cudem?";
-                                transition.setTauBetaValue( rand );
-                                transition.setTimerBetaValue(0.0);
-                                transition.setProductionStatus_xTPN(true);
-
-                                if(graphicalSimulation) { //ustaw łuki w tryb produkcji
-                                    for(Arc arc : transition.getOutputArcs()) {
-                                        arc.arcXTPNbox.setXTPNprodStatus(true);
-                                    }
-                                }
-                            } else { //zakres alfa nie jest zerowy:
-                                transition.setTauAlphaValue( rand );
-                                transition.setTimerAlfaValue(0.0);
-                                transition.setActivationStatusXTPN(true);
-                            }
-                        } else if(transition.isBetaModeActive()) { // nie jest alfa, to może beta?
-                            double min = transition.getBetaMinValue();
-                            double max = transition.getBetaMaxValue();
-                            double rand = getSafeRandomValueXTPN(transition, min, max);
-                            transition.setTauBetaValue( rand );
-                            transition.setTimerBetaValue(0.0);
-
-                            if(graphicalSimulation) {
-                                for(Arc arc : transition.getOutputArcs()) { //ustaw łuki w tryb produkcji
-                                    arc.arcXTPNbox.setXTPNprodStatus(true);
-                                }
-                            }
-
-                            transition.setActivationStatusXTPN(true);
-                        }
-                        //tu jest else, którego nie ma :) -> nieaktywna, nie wejściowa, może być aktywna,
-                        //  brak alfa i beta -> czyli tranzycja klasyczna, wewnętrzna
-                        //będzie dodana do listy produkcji w computeNextState() tak czy owak
-                        //jakikolwiek powyższy scenariusz by nie był, jest to jednak aktywna tranzycja, więc:
-                        if(graphicalSimulation) { //ustaw zielony kolor łuku - tryb potrzymywania aktywacji
-                            ArrayList<Arc> arcs = transition.getInputArcs();
-                            for (Arc arc : arcs) {
-                                arc.arcXTPNbox.setXTPNactStatus(true);
-                            }
-                        }
-                    } //else nie ma: nie jest wejściowa i nie może być aktywna, bo brakuje tokenów. "niech spierdala".
-                }
-            } else { //tranzycja była do tej pory aktywna, sprawdzamy, czy wciąż w tym stanie może być
-                //tutaj trzeba sprawdzić stan, pod koniec ostatniego mogły zniknąć zbyt stare tokeny:
-                if(transition.isInputTransition()) {
-                    continue; //wejściowa, jak jest aktywna, to pozostanie
-                }
-
-                if(!transition.isActiveTransitionXTPN(sg.getCalculationsAccuracy())) {
-                    transition.deactivateTransitionXTPN(graphicalSimulation);
-                }
+                // Czysta DPN. Pozostawiamy dotychczasowe późne pobranie tokenów.
+                // Źródło nie ma czego pobierać, od początku jest w fazie produkcji.
+                if(transition.isInputTransition())
+                    transition.setProductionStatus_xTPN(true);
+                else
+                    transition.setActivationStatusXTPN(true);
+            } else {
+                if(transition.isInputTransition())
+                    classicalInputOnes.add(new NextXTPNstep(transition, 0, 3));
+                continue; // klasyczne są dodawane w computeNextState()
+            }
+            if(graphicalSimulation) {
+                for(Arc arc : transition.getInputArcs())
+                    arc.arcXTPNbox.setXTPNactStatus(true);
+                if(!transition.isAlphaModeActive())
+                    for(Arc arc : transition.getOutputArcs())
+                        arc.arcXTPNbox.setXTPNprodStatus(true);
             }
         }
         return classicalInputOnes;
     }
 
+    private void deactivate(TransitionXTPN transition) {
+        transition.deactivateTransitionXTPN(graphicalSimulation);
+        if(graphicalSimulation) {
+            for(Arc arc : transition.getOutputArcs())
+                arc.arcXTPNbox.setXTPNprodStatus(false);
+        }
+    }
+
+    /*
+     * Np. E3: po upływie czasu inhibitor już blokuje t. Za chwilę inna tranzycja
+     * zabierze mu token. Jeżeli sprawdzimy aktywność dopiero po całym kroku, t
+     * zachowa zegar, którego mieć już nie powinna. To samo może się zdarzyć
+     * pomiędzy pobraniem i zwrotem tokenów. Tu kasujemy tylko UTRACONE aktywacje.
+     */
+    private void checkLostActivations() {
+        for(TransitionXTPN transition : transitions) {
+            if(transition.isActivated_xTPN() && !isEnabled(transition))
+                deactivate(transition);
+        }
+    }
+
+    private double timeLeft(TransitionXTPN transition) {
+        if(transition.isActivated_xTPN() && transition.isAlphaModeActive())
+            return Math.max(0, transition.getTauAlphaValue() - transition.getTimerAlfaValue());
+        return Math.max(0, transition.getTauBetaValue() - transition.getTimerBetaValue());
+    }
+
+
     /**
-     * Metoda oblicza minimalny czas do zmiany stanu sieci. W liście zwraca informacje o tych
-     * miejscach/tranzycjach, w których w tym minimalnym czasie następuje jakaś zmiana.
-     * @return (<b>ArrayList[NextXTPNstep]</b>) wektor elementów do zmiany w następnym stanie.
+     * Oblicza minimalny czas do zmiany i zbiera wszystkie remisy. Zachowujemy stary
+     * układ list: 0 dojrzewanie, 1 osiągnięcie gammaMax, 2 pobranie, 3 produkcja,
+     * 4 klasyczne wejściowe (informacyjnie), 5 wszystkie klasyczne, 6 InfoNode.
      */
     public ArrayList<ArrayList<NextXTPNstep>> computeNextState() {
         ArrayList<ArrayList<NextXTPNstep>> stateVector = new ArrayList<>();
@@ -257,259 +327,321 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
         ArrayList<NextXTPNstep> placesAging = new ArrayList<>();
         ArrayList<NextXTPNstep> transProdStart = new ArrayList<>();
         ArrayList<NextXTPNstep> transProdEnd = new ArrayList<>();
-        //ArrayList<NextXTPNstep> transInputClassical = null; //new ArrayList<>(); //wypełnione później, poza metodą
         ArrayList<NextXTPNstep> transOtherClassical = new ArrayList<>();
-        double currentMinTime = Double.MAX_VALUE;
+        double currentMinTime = boundaryStep ? 0.0 : Double.POSITIVE_INFINITY;
 
-        for(PlaceXTPN place : places) { //znajdź najmniejszy czas do zmiany w miejscach
-            if(!place.isGammaModeActive() || place.accessMultiset().isEmpty()) {
-                //czyli nie dotyczy miejsc klasycznych, lub pusty multizbiór
+        // Najpierw zbieramy najbliższe terminy dla każdego miejsca i tranzycji.
+        // Dopiero na końcu odrzucamy późniejsze. Ten sam warunek dotyczy także DPN.
+        for(PlaceXTPN place : places) {
+            if(!place.isGammaModeActive() || place.accessMultiset().isEmpty())
                 continue;
-            }
-
             double gammaMin = place.getGammaMinValue();
             double gammaMax = place.getGammaMaxValue();
-            double timeDifference;
+            double oldest = place.accessMultiset().get(0);
+            if(!atBoundary(place, oldest)) {
+                double timeDifference = gammaMax - oldest;
+                placesAging.add(new NextXTPNstep(place, timeDifference, 1));
+                currentMinTime = Math.min(currentMinTime, timeDifference);
+            }
 
-            //założenie: na liście tokeny zawsze od największych, do najmniejszych
-            boolean closestToGammaMaxSearchMakesNoSense = false;
-
+            // Wystarczy pierwszy niedojrzały token. Wszystkie równie stare tokeny
+            // dojrzeją razem z nim w updateNetTime().
             for(double kappa : place.accessMultiset()) {
-                if(kappa < gammaMin) { //obliczanie minimalnego czasu do dorośnięcia tokenu
-                    timeDifference = gammaMin - kappa;
-                    assert (timeDifference >= 0);
-                    if(timeDifference > currentMinTime) {
-                        break; // dalej już tylko mniejsze, koniec dla multizbioru
-                        //jeżeli czas do dorośnięcia jest większy niż aktualny najmniejszy czas do zmiany, to
-                        //zostawiamy token w spokoju. Ponieważ kolejne tokeny będa tylko mniejsze, to timeDifference
-                        //będzie tylko coraz większy względem currentMinTime, więc break.
-                    }
-
-                    if(currentMinTime - timeDifference > 0 &&
-                            !(Math.abs(currentMinTime - timeDifference) < sg.getCalculationsAccuracy())) {
-                        //czyli currentMinTime > timeDifference ALE nieprawdą jest, że różnica między nimi jest mniejsza
-                        //niż dokładność obliczeń.
-                        //wcześniejsze rekordy, jeśli istnieją, zajdą za późniejszy czas:
-                        placesMaturity.clear();
-                        placesAging.clear();
-                        //transProdStart.clear(); //na tym etapie są jeszcze puste, pozostawić ten komentarz
-                        //transProdEnd.clear();
-                        currentMinTime = timeDifference;
-                    }
-                    //token dojrzeje za timeDifference, podtyp 0
+                if(!mature(kappa, gammaMin)) {
+                    double timeDifference = gammaMin - kappa;
                     placesMaturity.add(new NextXTPNstep(place, timeDifference, 0));
-                    continue;
-                }
-
-                if( (kappa < gammaMax) && !closestToGammaMaxSearchMakesNoSense ) { //obliczanie minimalnego czasu do usunięcia tokenu
-                    timeDifference = gammaMax - kappa;
-                    assert (timeDifference >= 0);
-                    if(timeDifference > currentMinTime) {
-                        closestToGammaMaxSearchMakesNoSense = true; //kolejne będą tylko mniejsze
-                        continue;
-                        //jeżeli czas do usunięcia tokenu jest większy niż aktualny najmniejszy czas do zmiany, to
-                        //zostawiamy token w spokoju.
-                    }
-
-                    if(currentMinTime - timeDifference > 0 &&
-                            !(Math.abs(currentMinTime - timeDifference) < sg.getCalculationsAccuracy())) {
-                        //czyli currentMinTime > timeDifference ALE nieprawdą jest, że różnica między nimi jest mniejsza
-                        //niż dokładność obliczeń.
-                        //wcześniejsze rekordy, jeśli istnieją, zajdą za późniejszy czas:
-                        placesMaturity.clear();
-                        placesAging.clear();
-                        //transProdStart.clear(); //na tym etapie są jeszcze puste, pozostawić ten komentarz
-                        //transProdEnd.clear();
-                        currentMinTime = timeDifference;
-                    }
-                    //token zniknie za timeDifference, podtyp 1
-                    placesAging.add(new NextXTPNstep(place, timeDifference, 1));
+                    currentMinTime = Math.min(currentMinTime, timeDifference);
+                    break;
                 }
             }
         }
 
-        for(TransitionXTPN transition : transitions) { //znajdź najmniejszy czas do zmiany w tranzycjach
-            //podtyp: 0 - timeToMature, 1 - timeToDie, 2 - transProdStarts, 3 - transProdEnds; 4 - classical transition
-            //znajdujemy wszystkie tranzycje klasyczne, które są niezależne od czasu:
-            if(!transition.isAlphaModeActive() && !transition.isBetaModeActive()) { //tranzycje klasyczne
-                if(transition.isActiveTransitionXTPN(sg.getCalculationsAccuracy())) { //jeśli jest aktywna
-                    transOtherClassical.add(new NextXTPNstep(transition, 0, 4)); //do aktywacji i uruchomienia, podtyp 4
+        int inputClassical = 0;
+        for(TransitionXTPN transition : transitions) {
+            if(!transition.isAlphaModeActive() && !transition.isBetaModeActive()) {
+                if(isEnabled(transition)) {
+                    transOtherClassical.add(new NextXTPNstep(transition, 0, 4));
+                    if(transition.isInputTransition())
+                        inputClassical++;
                 }
                 continue;
             }
 
-            double tauAlpha = transition.getTauAlphaValue();
-            double tauBeta = transition.getTauBetaValue();
-            double timerAlpha = transition.getTimerAlfaValue();
-            double timerBeta = transition.getTimerBetaValue();
-            double timeDifference;
-
-            //special case: pure-DPN:
-            if(!transition.isAlphaModeActive() && transition.isActivated_xTPN()) {
-                //czyli w revalidateNetState() stwierdzono że: nie jest wejściowa, nie była aktywna, ale już jest (tokeny)
-                //oraz nie ma Alfy - ustawiono status Activated ale jeszcze bez timerów
-                timeDifference = tauBeta - timerBeta; //"maximum firing mode DPN"
-                if(currentMinTime - timeDifference > 0 &&
-                        !(Math.abs(currentMinTime - timeDifference) < sg.getCalculationsAccuracy())) {
-                    placesMaturity.clear();
-                    placesAging.clear();
-                    transProdStart.clear();
-                    transProdEnd.clear();
-                    currentMinTime = timeDifference;
-                }
-                transProdStart.add(new NextXTPNstep(transition, timeDifference, 2));
+            if(!transition.isActivated_xTPN() && !transition.isProducing_xTPN())
                 continue;
-            }
-
-            //tylko dla Alfa-TPN i to tych aktywnych:
-            if(transition.isAlphaModeActive() && transition.isActivated_xTPN()) {
-                timeDifference = tauAlpha - timerAlpha;
-                assert (timeDifference >= 0);
-                if(timeDifference > currentMinTime) {
-                    continue;
-                    //jeżeli czas do aktywacji jest większy niż aktualny najmniejszy czas do zmiany, to
-                    //zostawiamy tranzycję w spokoju.
-                }
-
-                if(currentMinTime - timeDifference > 0 &&
-                        !(Math.abs(currentMinTime - timeDifference) < sg.getCalculationsAccuracy())) {
-                    //czyli currentMinTime > timeDifference ALE nieprawdą jest, że różnica między nimi jest mniejsza
-                    //niż dokładność obliczeń.
-
-                    // wcześniejsze rekordy, jeśli istnieją, zajdą za późniejszy czas, więc reset:
-                    placesMaturity.clear();
-                    placesAging.clear();
-                    transProdStart.clear();
-                    transProdEnd.clear();
-                    currentMinTime = timeDifference;
-                }
-                //tranzycja XTPN uruchomi się za timeDifference, podtyp 2
-                transProdStart.add(new NextXTPNstep(transition, timeDifference, 2));
-
-                if(!transition.isBetaModeActive()) {
-                    //jeśli nie ma trybu beta, tylko Alfa, czyli TPN, dodaj do listy tych, które wyprodukują też tokeny
-                    transProdEnd.add(new NextXTPNstep(transition, timeDifference, 3)); //produkcja ASAP
-                }
-                continue;
-            }
-
+            double timeDifference = timeLeft(transition);
+            currentMinTime = Math.min(currentMinTime, timeDifference);
             if(transition.isProducing_xTPN()) {
-                if(transition.isBetaModeActive() ) { //produkująca tranzycja XTPN
-                    timeDifference = tauBeta - timerBeta;
-                    assert (timeDifference >= 0);
-                    if(timeDifference > currentMinTime) {
-                        continue;
-                        //jeżeli czas do zakończenia produkcji jest większy niż aktualny najmniejszy czas do zmiany, to
-                        //zostawiamy tranzycję w spokoju.
-                    }
-                    if(currentMinTime - timeDifference > 0 &&
-                            !(Math.abs(currentMinTime - timeDifference) < sg.getCalculationsAccuracy())) {
-                        //czyli currentMinTime > timeDifference ALE nieprawdą jest, że różnica między nimi jest mniejsza
-                        //niż dokładność obliczeń.
-                        // wcześniejsze rekordy, jeśli istnieją, zajdą za późniejszy czas:
-                        placesMaturity.clear();
-                        placesAging.clear();
-                        transProdStart.clear();
-                        transProdEnd.clear();
-                        currentMinTime = timeDifference;
-                    }
-                    //tranzycja XTPN wyprodukuje tokeny za timeDifference, podtyp 3
+                transProdEnd.add(new NextXTPNstep(transition, timeDifference, 3));
+            } else {
+                transProdStart.add(new NextXTPNstep(transition, timeDifference, 2));
+                // TPN produkuje od razu. W czystej DPN w tej chwili upływa beta,
+                // czyli pobranie i zwrot następują w tym samym kroku (B1 oraz B2).
+                if(!transition.isBetaModeActive() || !transition.isAlphaModeActive())
                     transProdEnd.add(new NextXTPNstep(transition, timeDifference, 3));
-                } else { //czysty TPN, bez bety
-                    currentMinTime = 0.0;
-                    transProdEnd.add(new NextXTPNstep(transition, 0.0, 3)); //produkcja ASAP
-                }
             }
         }
+
+        if(currentMinTime == Double.POSITIVE_INFINITY)
+            currentMinTime = 0.0;
+
+        keepEarliest(placesMaturity, currentMinTime);
+        keepEarliest(placesAging, currentMinTime);
+        keepEarliest(transProdStart, currentMinTime);
+        keepEarliest(transProdEnd, currentMinTime);
         stateVector.add(placesMaturity);
         stateVector.add(placesAging);
         stateVector.add(transProdStart);
         stateVector.add(transProdEnd);
-        stateVector.add(null); //miejsce na klasyczne aktywne wejściowe
-        stateVector.add(transOtherClassical); //miejsce na klasyczne aktywne wewnętrzne / wyjściowe
+        stateVector.add(new ArrayList<>()); // listę wejściowych wstawia wywołujący
+        stateVector.add(transOtherClassical);
 
-        int elements = placesMaturity.size() + placesAging.size() + transProdStart.size() + transProdEnd.size();
+        // Gdy jedyną aktywną tranzycją jest klasyczna wewnętrzna, to też jest praca (CL).
+        // Wejściowe z listy 5 zostaną już doliczone przy wstawianiu listy 4.
+        int elements = placesMaturity.size() + placesAging.size() + transProdStart.size()
+                + transProdEnd.size() + transOtherClassical.size() - inputClassical;
         ArrayList<NextXTPNstep> specialVector = new ArrayList<>();
-
-        if(currentMinTime == Double.MAX_VALUE) {
-            currentMinTime = 0;
-        }
-
-        if( (currentMinTime > Double.MAX_VALUE - 1) && !transOtherClassical.isEmpty()) {
-            //znaleziono tylko aktywne klasyczne, nic więcej
-            currentMinTime = 0;
-        }
-
         specialVector.add(new NextXTPNstep(null, currentMinTime, elements));
-        //ostatnia, piąta lista zawiera tylko jeden wpis, informujący ile obiektów
-        //NextXTPNstep łącznie wpisano do tej pory oraz jaki jest minimalny czas.
         stateVector.add(specialVector);
         return stateVector;
     }
 
-    /**
-     * Metoda zwiększa czas wszystkich czasowych komponentów sieci XTPN o zadaną wielkość.
-     * @param tau (<b>double</b>) wartość czasu o którą aktualizowana jest cała sieć.
-     */
-    public void updateNetTime(double tau) {
-        for(PlaceXTPN place : places) {
-            if(place.isGammaModeActive()) { //tylko dla miejsc czasowych
-                place.incTokensTime_XTPN(tau);
-            }
-        }
-        for(TransitionXTPN transition : transitions) {
-            if(transition.getTimerAlfaValue() >= 0) {
-                transition.updateTimerAlfaValue(tau);
-            }
-            if(transition.getTimerBetaValue() >= 0) {
-                transition.updateTimerBetaValue(tau);
-            }
-        }
+    private void keepEarliest(ArrayList<NextXTPNstep> list, double min) {
+        // Nie dołączamy dodatniego opóźnienia do operacji zeroczasowych.
+        list.removeIf(step -> min == 0 ? step.timeToChange > 0 : !sameTime(step.timeToChange, min));
     }
 
     /**
-     * Każda tranzycja, która tu trafia zmienia status na rozpoczęcie produkcji. Tranzycje XTPN dostają nowy czasu
-     * tau-beta, wszystkie inne tylko: transition.setProductionStatus_xTPN(true);
-     * @param launchedTransitions (<b>ArrayList[ArrayList[Transition]]</b>) podwójna lista tranzycji które się uruchomiły: XTPN i klasyczne
+     * Metoda zwiększa czas wszystkich czasowych komponentów sieci o tau.
+     * Tu nie usuwamy tokenów w wieku równym gammaMax.
+     */
+    public void updateNetTime(double tau) {
+        plan = null; // od tej chwili plan jest już wykonywany przez klienta
+        makBeforeTake.clear();
+        activeBeforeStep.clear();
+        zeroSteps = tau == 0 ? zeroSteps + 1 : 0;
+        for(PlaceXTPN place : places) {
+            if(place.isGammaModeActive() && tau > 0)
+                place.incTokensTime_XTPN(tau);
+        }
+        for(TransitionXTPN transition : transitions) {
+            if(transition.isActivated_xTPN())
+                activeBeforeStep.put(transition, true);
+            if(transition.getTimerAlfaValue() >= 0)
+                transition.updateTimerAlfaValue(tau);
+            if(transition.getTimerBetaValue() >= 0)
+                transition.updateTimerBetaValue(tau);
+        }
+        if(tau > 0)
+            checkLostActivations();
+    }
+
+    /*
+     * State w trybie czasu nie ma limitu liczby kroków. Np. klasyczna pętla z samym
+     * łukiem odczytu może pozostać w tej samej chwili dowolnie długo. To bezpiecznik
+     * symulatora, nie dowód cyklu i nie definicja semantyki sieci.
+     */
+    boolean noTimeProgress() {
+        return zeroSteps >= 10000;
+    }
+
+    private boolean takesTokens(Arc arc) {
+        if(arc.getArcType() == Arc.TypeOfArc.INHIBITOR)
+            return false;
+        return arc.getArcType() != Arc.TypeOfArc.READARC || !sg.isXTPNreadArcDontTakeTokens();
+    }
+
+    private boolean mature(double kappa, double gammaMin) {
+        return kappa >= gammaMin || kappa + sg.getCalculationsAccuracy() > gammaMin;
+    }
+
+    private int available(PlaceXTPN place) {
+        if(!place.isGammaModeActive())
+            return place.getNonReservedTokensNumber();
+        int matureTokens = 0;
+        for(double kappa : place.accessMultiset()) {
+            if(!mature(kappa, place.getGammaMinValue()))
+                break;
+            matureTokens++;
+        }
+        return matureTokens;
+    }
+
+    /*
+     * Wagi łuków jednego pobrania ustalamy PRZED zmianą któregokolwiek miejsca.
+     * Dla zwykłego przypadku (jeden łuk z miejsca) warunek jest taki sam jak
+     * w TransitionXTPN.isActiveTransitionXTPN(). Tutaj uwzględniamy także wagę
+     * funkcyjną i sumę żądań kilku łuków pobierających z tego samego miejsca.
+     */
+    private static class InputData {
+        ArrayList<Arc> arcs;
+        int[] weights;
+        int multiplier = 1;
+    }
+
+    private InputData checkInputs(TransitionXTPN transition) {
+        if(transition.isKnockedOut() || transition.isProducing_xTPN())
+            return null;
+
+        InputData input = new InputData();
+        input.arcs = transition.getInputArcs();
+        input.weights = new int[input.arcs.size()];
+        IdentityHashMap<PlaceXTPN, Integer> required = new IdentityHashMap<>();
+        int multiplier = Integer.MAX_VALUE;
+        boolean anyInput = false;
+        for(int i=0; i<input.arcs.size(); i++) {
+            Arc arc = input.arcs.get(i);
+            PlaceXTPN place = (PlaceXTPN) arc.getStartNode();
+            int weight = arc.getWeight();
+            if(transition.fpnExtension.isFunctional())
+                weight = FunctionsTools.getFunctionalArcWeight(transition, arc, place);
+            input.weights[i] = weight;
+            int tokens = available(place);
+            if(arc.getArcType() == Arc.TypeOfArc.INHIBITOR) {
+                if(tokens >= weight)
+                    return null;
+                continue; // inhibitor nie jest substratem dla MAK
+            }
+
+            if(weight <= 0)
+                continue; // nie wywołuj removeTokensForProduction_XTPN(0,...)
+            int demand = weight;
+            if(takesTokens(arc)) {
+                int previous = required.getOrDefault(place, 0);
+                if(previous > tokens - weight)
+                    return null;
+                demand += previous;
+                required.put(place, demand);
+            }
+            if(demand > tokens)
+                return null;
+            multiplier = Math.min(multiplier, tokens / demand);
+            anyInput = true;
+        }
+        if(anyInput)
+            input.multiplier = Math.max(1, multiplier);
+        return input;
+    }
+
+    private boolean isEnabled(TransitionXTPN transition) {
+        return checkInputs(transition) != null;
+    }
+
+    /**
+     * Wspólna część consumeTokensSubphase (State) i prepareSubtractPhaseGraphics (Graphical).
+     * Obie klasy dostają te same listy. Zostawiamy też trzecią, odrzuconych, dla historii State.
+     */
+    ArrayList<ArrayList<TransitionXTPN>> consumeTokensSubphase(
+            ArrayList<TransitionXTPN> consumingTokensTransitionsXTPN,
+            ArrayList<TransitionXTPN> consumingTokensTransitionsClassical,
+            ArrayList<TransitionXTPN> producingTokensTransitionsAll, double time) {
+        ArrayList<ArrayList<TransitionXTPN>> launchedTransitions = new ArrayList<>();
+        ArrayList<TransitionXTPN> launchedXTPN = new ArrayList<>();
+        ArrayList<TransitionXTPN> launchedClassical = new ArrayList<>();
+        ArrayList<TransitionXTPN> deactivated = new ArrayList<>();
+
+        // Kandydaci są już w losowej kolejności. Wygrana pierwszej tranzycji
+        // może oznaczać, że dla drugiej nie wystarczyło tokenów.
+        for(TransitionXTPN transition : consumingTokensTransitionsXTPN) {
+            if(transition.isActivated_xTPN() && takeTokens(transition)) {
+                launchedXTPN.add(transition);
+            } else {
+                deactivate(transition);
+                deactivated.add(transition);
+                producingTokensTransitionsAll.remove(transition);
+            }
+        }
+
+        // Jeśli zostały same klasyczne, przynajmniej jedna powinna się uruchomić.
+        int producedXTPN = producingTokensTransitionsAll.size() - consumingTokensTransitionsClassical.size();
+        boolean mustFireSOMETHING = launchedXTPN.isEmpty() && producedXTPN == 0 && time == 0.0;
+        for(TransitionXTPN transition : consumingTokensTransitionsClassical) {
+            boolean mustFire = mustFireSOMETHING && launchedClassical.isEmpty();
+            if(!mustFire && !transition.isImmediateXTPN() && generator.nextInt(100) < 50) {
+                deactivate(transition);
+                producingTokensTransitionsAll.remove(transition);
+                continue;
+            }
+            if(takeTokens(transition)) {
+                launchedClassical.add(transition);
+            } else {
+                deactivate(transition);
+                deactivated.add(transition);
+                producingTokensTransitionsAll.remove(transition);
+            }
+        }
+        launchedTransitions.add(launchedXTPN);
+        launchedTransitions.add(launchedClassical);
+        launchedTransitions.add(deactivated);
+        return launchedTransitions;
+    }
+
+    private boolean takeTokens(TransitionXTPN transition) {
+        InputData input = checkInputs(transition);
+        if(input == null)
+            return false;
+
+        // Zapisujemy liczbę możliwych uruchomień przed zabraniem ostatniego tokenu.
+        if(globalMAK || transition.isMassActionKineticsActiveXTPN())
+            makBeforeTake.put(transition, input.multiplier);
+
+        transition.readArcReturnVector.clear();
+        if(graphicalSimulation)
+            transition.setLaunching(true);
+        for(int i=0; i<input.arcs.size(); i++) {
+            Arc arc = input.arcs.get(i);
+            int weight = input.weights[i];
+            if(!takesTokens(arc) || weight <= 0)
+                continue; // dotyczy również klasycznych w sieci xTPN (R2b)
+            if(graphicalSimulation) {
+                arc.setSimulationForwardDirection(true);
+                arc.setTransportingTokens(true);
+            }
+            PlaceXTPN place = (PlaceXTPN) arc.getStartNode();
+            ArrayList<Double> removedTokens = place.removeTokensForProduction_XTPN(weight, 0, generator);
+            if(arc.getArcType() == Arc.TypeOfArc.READARC)
+                transition.readArcReturnVector.add(new TransitionXTPN.TokensBack(place, weight, removedTokens));
+        }
+        return true;
+    }
+
+
+    /**
+     * Każda tranzycja, która tu trafia, zmienia status na rozpoczęcie produkcji.
+     * Tranzycje XTPN dostają nowy czas tau-beta. Dla DPN termin beta już nadszedł.
      */
     public void endSubtractPhase(ArrayList<ArrayList<TransitionXTPN>> launchedTransitions) {
         ArrayList<TransitionXTPN> launchedXTPN = launchedTransitions.get(0);
         ArrayList<TransitionXTPN> launchedClassical = launchedTransitions.get(1);
-
         for(TransitionXTPN transition : launchedXTPN) {
             transition.setLaunching(false);
-            if(Math.abs(transition.getTauAlphaValue() - transition.getTimerAlfaValue()) < sg.getCalculationsAccuracy()) {
-                //jeśli timerAlfa = tauAlfa
-                if(transition.isBetaModeActive()) {
-                    if(transition.getTimerBetaValue() >= 0) {
-                        transition.setProductionStatus_xTPN(true); //samo zrobi activation=false
-                        transition.setTauAlphaValue(-1.0);
-                        transition.setTimerAlfaValue(-1.0);
-                    } else {
-                        //czas na przejście w stan Beta
-                        transition.setProductionStatus_xTPN(true); //samo zrobi activation=false
-                        double min = transition.getBetaMinValue();
-                        double max = transition.getBetaMaxValue();
-                        double rand = getSafeRandomValueXTPN(transition, min, max);
-                        transition.setTauBetaValue(rand);
-                        transition.setTimerBetaValue(0.0);
-                        transition.setTauAlphaValue(-1.0);
-                        transition.setTimerAlfaValue(-1.0);
-                    }
-                    if(graphicalSimulation) {
-                        for(Arc arc : transition.getOutputArcs()) {
-                            arc.arcXTPNbox.setXTPNprodStatus(true);
-                        }
-                    }
-                } else { //czysty TPN
-                    transition.setProductionStatus_xTPN(true);
-                }
+            if(transition.isAlphaModeActive() && transition.isBetaModeActive()) {
+                double min = transition.getBetaMinValue();
+                double max = transition.getBetaMaxValue();
+                double rand = getSafeRandomValueXTPN(transition, min, max);
+                transition.setTauBetaValue(rand);
+                transition.setTimerBetaValue(0.0);
+            }
+            transition.setTauAlphaValue(-1.0);
+            transition.setTimerAlfaValue(-1.0);
+            transition.setProductionStatus_xTPN(true); //samo zrobi activation=false
+
+            if(graphicalSimulation) {
+                for(Arc arc : transition.getInputArcs())
+                    arc.arcXTPNbox.setXTPNactStatus(false);
+                for(Arc arc : transition.getOutputArcs())
+                    arc.arcXTPNbox.setXTPNprodStatus(true);
             }
         }
-        for(TransitionXTPN transition : launchedClassical) {
-            transition.setProductionStatus_xTPN(true); //samo ustawi false na activationStatus
-        }
+        for(TransitionXTPN transition : launchedClassical)
+            transition.setProductionStatus_xTPN(true);
+
+        // Gdy za chwilę nastąpi także produkcja, samo sprawdzenie na końcu
+        // całego kroku mogłoby przeoczyć utratę aktywności innej tranzycji.
+        makBeforeTake.clear();
+        checkLostActivations();
     }
+
 
     /**
      * Metoda uruchamia fazę dodawania tokenów do miejsc wyjściowych odpalonych tranzycji. Następnie deaktywuje
@@ -540,58 +672,42 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
                     overlord.log(strB, "warning", true);
                 }
 
-                if(arc.getArcType() == Arc.TypeOfArc.READARC && sg.isXTPNreadArcPreserveTokensLifetime() && place.isGammaModeActive()) {
-                    continue; //jeśli sg.isXTPNreadArcActive() == true i readarc, to zwrotem zajmie się pętla niżej
-                    //która zwraca tokeny do miejsc ze zmodyfikowanym czasem życia.
-                }
-
                 if(arc.getArcType() == Arc.TypeOfArc.READARC) {
-                    //continue; 
+                    if(sg.isXTPNreadArcDontTakeTokens())
+                        continue; //nie pobieraliśmy, więc też nie zwracamy
+                    if(sg.isXTPNreadArcPreserveTokensLifetime() && place.isGammaModeActive())
+                        continue; //zwrotem zajmie się pętla niżej
                 }
-                
-                if(arc.getArcType() == Arc.TypeOfArc.READARC && sg.isXTPNreadArcDontTakeTokens())  {
-                    continue; //tylko jeżeli w ogóle nie pobieramy tokenów z miejsc, to i ich nie zwracamy...
-                }
-
                 int weight = arc.getWeight();
-                if(transition.fpnExtension.isFunctional()) {
+                if(transition.fpnExtension.isFunctional())
                     weight = FunctionsTools.getFunctionalArcWeight(transition, arc, place);
-                }
-                place.addTokens_XTPN(weight, 0.0);
+                if(weight > 0)
+                    place.addTokens_XTPN(weight, 0.0);
             }
 
-            //Zwrot tokenów dla XTPN-read arc
-            if(!sg.isXTPNreadArcDontTakeTokens()) { //jeżeli zabieramy tokeny łukiem odczytu
-                double tau = transition.getTauBetaValue();
-                if(sg.isXTPNreadArcPreserveTokensLifetime()) { //jeśli tryb włączony
-                    if(tau < 0)
-                        tau = 0.0;
+            // R3: doliczamy czas, jaki token spędził POZA miejscem. Dla DPN
+            // pobraliśmy go dopiero teraz, a zatem jego wiek już uwzględnia beta.
+            if(!sg.isXTPNreadArcDontTakeTokens() && sg.isXTPNreadArcPreserveTokensLifetime()) {
+                double tau = 0.0;
+                if(transition.isAlphaModeActive() && transition.isBetaModeActive())
+                    tau = Math.max(0, transition.getTimerBetaValue());
 
-                    for(TransitionXTPN.TokensBack box : transition.readArcReturnVector) {
-                        ArrayList<Double> returnedTokens = new ArrayList<>();
-                        double gammaMax = box.placeBack.getGammaMaxValue();
-                        for(int i=0; i<box.multisetBack.size(); i++) {
-                            if(box.multisetBack.get(i) + tau <= gammaMax) {
-                                returnedTokens.add(box.multisetBack.get(i) + tau);
-                            }
-                        }
-                        box.placeBack.accessMultiset().addAll(returnedTokens);
-                        Collections.sort(box.placeBack.accessMultiset());
-                        Collections.reverse(box.placeBack.accessMultiset());
-
-                        box.placeBack.addTokensNumber(returnedTokens.size());
-                        box.Clear();
+                for(TransitionXTPN.TokensBack box : transition.readArcReturnVector) {
+                    if(!box.placeBack.isGammaModeActive())
+                        continue; //miejsce klasyczne dostało już tokeny wyżej
+                    double gammaMax = box.placeBack.getGammaMaxValue();
+                    for(double age : box.multisetBack) {
+                        double newAge = age + tau;
+                        if(newAge <= gammaMax || sameTime(newAge, gammaMax))
+                            box.placeBack.addTokens_XTPN(1, Math.min(newAge, gammaMax));
                     }
                 }
-            } 
-            
-            
-            transition.deactivateTransitionXTPN(graphicalSimulation);
-            transition.setActivationStatusXTPN(false);
-            transition.setProductionStatus_xTPN(false);
+            }
+            deactivate(transition);
             transition.readArcReturnVector.clear();
         }
     }
+
 
     /**
      * Metoda tworzy listę tranzycji XTPN, które w tym kroku muszą pobrać tokeny.
@@ -602,7 +718,7 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
         //nextXTPNsteps : [0] places maturity [1] places aging [2] transProdStart [3] transProdEnd
         //              [4] transInputClassical [5] transOtherClassical
         // konsumujące: 2 oraz 5
-        // produkujące: 3, 4 oraz 5
+        // produkujące: 3 oraz 5 (4 jest podzbiorem 5)
         ArrayList<TransitionXTPN> consumingTokensTransitionsXTPN = new ArrayList<>();
         for(NextXTPNstep element : nextXTPNsteps.get(2)) {
             consumingTokensTransitionsXTPN.add((TransitionXTPN) element.nodeTP);
@@ -621,7 +737,7 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
         //nextXTPNsteps : [0] places maturity [1] places aging [2] transProdStart [3] transProdEnd
         //              [4] transInputClassical [5] transOtherClassical
         // konsumujące: 2 oraz 5
-        // produkujące: 3, 4 oraz 5
+        // produkujące: 3 oraz 5 (4 jest podzbiorem 5)
         ArrayList<TransitionXTPN> consumingTokensTransitionsClassical = new ArrayList<>();
         for(NextXTPNstep element : nextXTPNsteps.get(5)) {
             consumingTokensTransitionsClassical.add((TransitionXTPN) element.nodeTP);
@@ -630,40 +746,21 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
         return consumingTokensTransitionsClassical;
     }
 
+
     /**
      * Metoda tworzy listę tranzycji XTPN oraz klasycznych, które w tym kroku wyprodukują tokeny.
-     * @param nextXTPNsteps (<b>ArrayList[ArrayList[NextXTPNstep]]</b>) lista potencjalnych tranzycji.
-     * @return (<b>ArrayList[NextXTPNstep]</b>) lista tranzycji XTPN oraz klasycznych, które wyprodukują tokeny.
+     * Nie sprawdzamy drugi raz zgodności dwóch liczb double. Lista 3 uwzględnia już czyste DPN.
+     * Przegrani w konflikcie zostaną usunięci w consumeTokensSubphase().
      */
     public ArrayList<TransitionXTPN> returnProducingTransVector(ArrayList<ArrayList<NextXTPNstep>> nextXTPNsteps) {
-        //nextXTPNsteps : [0] places maturity [1] places aging [2] transProdStart [3] transProdEnd
-        //              [4] transInputClassical [5] transOtherClassical
-        // konsumujące: 2 oraz 5
-        // produkujące: 3, 4 oraz 5
         ArrayList<TransitionXTPN> producingTokensTransitions = new ArrayList<>();
-        for(NextXTPNstep element : nextXTPNsteps.get(3)) {
+        for(NextXTPNstep element : nextXTPNsteps.get(3))
             producingTokensTransitions.add((TransitionXTPN) element.nodeTP);
-        }
-        //poniższy kod już niepotrzebny, tranzycja i tak jest pod .get(5), a wektor spod .get(4) służy tylko
-        //do tego, aby wiedzieć czy to nie koniec symulacji i jest cokolwiek do uruchomienia
-        //for(NextXTPNstep element : nextXTPNsteps.get(4)) {
-        //    producingTokensTransitions.add((TransitionXTPN) element.nodeTP);
-        //}
-        for(NextXTPNstep element : nextXTPNsteps.get(5)) {
+        for(NextXTPNstep element : nextXTPNsteps.get(5))
             producingTokensTransitions.add((TransitionXTPN) element.nodeTP);
-        }
-
-        for(NextXTPNstep element : nextXTPNsteps.get(2)) { //dla czystych DPN które są w .get(2) czyli zabierają tokeny
-            if( !((TransitionXTPN)element.nodeTP).isAlphaModeActive() && ((TransitionXTPN)element.nodeTP).isBetaModeActive() ) {
-                if(((TransitionXTPN)element.nodeTP).getTimerBetaValue() == ((TransitionXTPN)element.nodeTP).getTauBetaValue()) {
-                    producingTokensTransitions.add((TransitionXTPN) element.nodeTP);
-                }
-            }
-        }
-
         return producingTokensTransitions;
-        //Collections.shuffle(producingTokensTransitionsAll); //bez sensu, przy produkcji kolejność dowolna
     }
+
 
     /**
      * Zwraca wartość losową pomiędzy min a max, jeśli są takie same, wtedy zwraca min. Chodzi o to, że
@@ -675,17 +772,23 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
      * @return (<b>double</b>) - wartość losowa [min, max) lub min jeśli są równe.
      */
     private double getSafeRandomValueXTPN(TransitionXTPN transition, double min, double max) {
-        double range =  max - min;
-        if(range < sg.getCalculationsAccuracy()) { //alfaMin=Max lub zero
-            return min;
-        } else {
-            if(transition.isMassActionKineticsActiveXTPN() || globalMAK) {
-                double denominator = transition.maxFiresPossible();
-                return generator.nextDouble(min, max) / denominator;
-            } else
-                return generator.nextDouble(min, max);
+        double range = max - min;
+        if(range <= 0 || range < sg.getCalculationsAccuracy())
+            return min; // pozostawiamy dotychczasowe stałe czasy także przy MAK
+
+        double rand = generator.nextDouble(min, max);
+        if(transition.isMassActionKineticsActiveXTPN() || globalMAK) {
+            Integer denominator = makBeforeTake.get(transition);
+            if(denominator == null) {
+                // Losowanie przy aktywacji. Nie było jeszcze pobrania.
+                InputData input = checkInputs(transition);
+                denominator = input == null ? 1 : input.multiplier;
+            }
+            rand /= Math.max(1, denominator);
         }
+        return rand;
     }
+
 
     /**
      * Zwraca aktualnie ustawiony generator liczb pseudolosowych.

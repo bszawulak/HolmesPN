@@ -105,7 +105,15 @@ public class HolmesSimXTPN extends JFrame {
 
     //XTPN:
     StateSimDataContainer simDataBox = new StateSimDataContainer();
+    // Parametry WYKONANEJ serii. Po zakończeniu użytkownik może już ustawiać następną.
     private boolean isTimeSimulationXTPN = false;
+    private int recordedEvery = 1;
+    private int requestedReps = 1;
+    private boolean timeAxisAvailable = true;
+    private boolean stopRequested = false;
+    private JPanel XTPNoptionsPanel;
+    private JButton clearDataButton;
+    private JButton cancelButton;
     private JLabel placeSimSteps = null;
     private JLabel placeSimTime = null;
     private JLabel placeSimCompTime = null;
@@ -192,16 +200,30 @@ public class HolmesSimXTPN extends JFrame {
         acqDataButton.setFocusPainted(false);
         acqDataButton.setIcon(Tools.getResIcon32("/icons/stateSim/computeData.png"));
         acqDataButton.setToolTipText(lang.getText("HSXTPNwin_entry007t"));
-        acqDataButton.addActionListener(actionEvent -> acquireDataFromSimulation());
+        //acqDataButton.addActionListener(actionEvent -> acquireDataFromSimulation());
+
+        acqDataButton.addActionListener(
+                holmes.petrinet.simulators.xtpn.XTPNStateTests.action(
+                        this, dataAcquisitionPanel, this::acquireDataFromSimulation
+                )
+        );
+
         dataAcquisitionPanel.add(acqDataButton);
 
-        HolmesRoundedButton cancelButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry008") //Cancel
+        cancelButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry008") //Cancel
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
         cancelButton.setText(lang.getText("HSXTPNwin_entry008t")); //STOP
         cancelButton.setIcon(Tools.getResIcon32("/icons/simulationKnockout/stopIcon.png"));
         cancelButton.setBounds(posXda, posYda+45, 110, 30);
         cancelButton.setMargin(new Insets(0, 0, 0, 0));
-        cancelButton.addActionListener(actionEvent -> ssim.setCancelStatus(true));
+        cancelButton.setEnabled(false);
+        cancelButton.addActionListener(actionEvent -> {
+            if (isWorkInProgress() && !stopRequested) {
+                stopRequested = true;
+                cancelButton.setEnabled(false);
+                ssim.setCancelStatus(true);
+            }
+        });
 
         cancelButton.setFocusPainted(false);
         dataAcquisitionPanel.add(cancelButton);
@@ -236,7 +258,7 @@ public class HolmesSimXTPN extends JFrame {
         selStateLabel.setBounds(posXda+530, posYda, 40, 20);
         dataAcquisitionPanel.add(selStateLabel);
 
-        JButton clearDataButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry012") //Clear all data
+        clearDataButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry012") //Clear all data
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
         clearDataButton.setBounds(posXda+550, posYda, 110, 40);
         clearDataButton.setIcon(Tools.getResIcon32("/icons/stateSim/clearData.png"));
@@ -246,6 +268,7 @@ public class HolmesSimXTPN extends JFrame {
             clearPlacesChart();
             clearTransitionsChart();
             clearAllData();
+            fillPlacesAndTransitionsData();
         });
         dataAcquisitionPanel.add(clearDataButton);
 
@@ -262,7 +285,7 @@ public class HolmesSimXTPN extends JFrame {
         dataAcquisitionPanel.add(progressBar);
 
 
-        JPanel XTPNoptionsPanel = new JPanel(null);
+        XTPNoptionsPanel = new JPanel(null);
         XTPNoptionsPanel.setBackground(Color.WHITE);
         XTPNoptionsPanel.setBorder(BorderFactory.createTitledBorder(lang.getText("HSXTPNwin_entry014"))); //XTPN sim options
         XTPNoptionsPanel.setBounds(posXda+670, posYda-20, 380, 110);
@@ -275,8 +298,7 @@ public class HolmesSimXTPN extends JFrame {
         labelReps.setBounds(internalX, internalY, 70, 20);
         XTPNoptionsPanel.add(labelReps);
 
-        //int repValue = overlord.simSettings.simRepetitions_XTPN;
-        placeRepsSpinnerModel = new SpinnerNumberModel(1, 1, 100, 10);
+        placeRepsSpinnerModel = new SpinnerNumberModel(overlord.simSettings.getSimRepetitions_XTPN(), 1, 100, 1);
         JSpinner placesRepsSpinner = new JSpinner(placeRepsSpinnerModel);
         placesRepsSpinner.setBounds(internalX+70, internalY, 50, 20);
         placesRepsSpinner.addChangeListener(e -> {
@@ -292,7 +314,7 @@ public class HolmesSimXTPN extends JFrame {
         qSimXTPNRecordStepsCheckbox = new JCheckBox(lang.getText("HSXTPNwin_entry016")); //Sel. steps
         qSimXTPNRecordStepsCheckbox.setBackground(Color.WHITE);
         qSimXTPNRecordStepsCheckbox.setBounds(internalX+130, internalY, 90, 20);
-        qSimXTPNRecordStepsCheckbox.setSelected(overlord.simSettings.isTimeSimulation_XTPN());
+        qSimXTPNRecordStepsCheckbox.setSelected(overlord.simSettings.isPartialRecordingSteps());
         qSimXTPNRecordStepsCheckbox.addItemListener(e -> {
             if(doNotUpdate)
                 return;
@@ -318,7 +340,7 @@ public class HolmesSimXTPN extends JFrame {
         qSimXTPNCompStatsCheckbox = new JCheckBox(lang.getText("HSXTPNwin_entry017")); //Comp. stats
         qSimXTPNCompStatsCheckbox.setBackground(Color.WHITE);
         qSimXTPNCompStatsCheckbox.setBounds(internalX+130, internalY, 90, 20);
-        qSimXTPNCompStatsCheckbox.setSelected(overlord.simSettings.isTimeSimulation_XTPN());
+        qSimXTPNCompStatsCheckbox.setSelected(overlord.simSettings.isStatsRecorded());
         qSimXTPNCompStatsCheckbox.addItemListener(e -> {
             if(doNotUpdate)
                 return;
@@ -339,6 +361,7 @@ public class HolmesSimXTPN extends JFrame {
         JSpinner placesStepsSpinner = new JSpinner(placeStepsSpinnerModel);
         placesStepsSpinner.setBounds(internalX+45, internalY, 90, 20);
         placesStepsSpinner.addChangeListener(e -> {
+            if(doNotUpdate) return;
             JSpinner spinner = (JSpinner) e.getSource();
             int tmp = (int) spinner.getValue();
             overlord.simSettings.setSimSteps_XTPN(tmp);
@@ -349,8 +372,8 @@ public class HolmesSimXTPN extends JFrame {
         labelPInterval.setBounds(internalX+140, internalY, 50, 20);
         XTPNoptionsPanel.add(labelPInterval);
 
-        int placeStepsInterval = (int)overlord.simSettings.getSimSteps_XTPN ()/10;
-        intervalPlaceStepsSpinnerModel = new SpinnerNumberModel(placesStepsInterval, 0, placeStepsInterval, 100);
+        // Interwał musi być dodatni także dla K < 10 lub K = 0. Nie zależy od K/10.
+        intervalPlaceStepsSpinnerModel = new SpinnerNumberModel(placesStepsInterval, 1, 100000000, 1);
         placesStepsIntervalSpinner = new JSpinner(intervalPlaceStepsSpinnerModel);
         placesStepsIntervalSpinner.setBounds(internalX+190, internalY, 60, 20);
         placesStepsIntervalSpinner.addChangeListener(e -> {
@@ -358,8 +381,7 @@ public class HolmesSimXTPN extends JFrame {
                 return;
 
             JSpinner spinner = (JSpinner) e.getSource();
-            int tmp = (int) spinner.getValue();
-            placesStepsInterval = tmp;
+            placesStepsInterval = Math.max(1, (int) spinner.getValue());
             clearPlacesChart();
         });
         XTPNoptionsPanel.add(placesStepsIntervalSpinner);
@@ -390,6 +412,7 @@ public class HolmesSimXTPN extends JFrame {
         JSpinner placesTimeSpinner = new JSpinner(placeTimeSpinnerModel);
         placesTimeSpinner.setBounds(internalX+45, internalY, 90, 20);
         placesTimeSpinner.addChangeListener(e -> {
+            if(doNotUpdate) return;
             JSpinner spinner = (JSpinner) e.getSource();
             int tmp = (int) spinner.getValue();
             overlord.simSettings.setSimTime_XTPN( tmp );
@@ -400,14 +423,12 @@ public class HolmesSimXTPN extends JFrame {
         labelPTimeInterval.setBounds(internalX+140, internalY, 50, 20);
         XTPNoptionsPanel.add(labelPTimeInterval);
 
-        int placeTimeMaxInterval = (int)overlord.simSettings.getSimTime_XTPN() / 100;
-        SpinnerModel intervalPlaceTimeSpinnerModel = new SpinnerNumberModel(placesTimeInterval, 0, placeTimeMaxInterval, 10);
+        SpinnerModel intervalPlaceTimeSpinnerModel = new SpinnerNumberModel(placesTimeInterval, 1, 1000000, 1);
         placesTimeIntervalSpinner = new JSpinner(intervalPlaceTimeSpinnerModel);
         placesTimeIntervalSpinner.setBounds(internalX+190, internalY, 60, 20);
         placesTimeIntervalSpinner.addChangeListener(e -> {
             JSpinner spinner = (JSpinner) e.getSource();
-            int tmp = (int) spinner.getValue();
-            placesTimeInterval = tmp;
+            placesTimeInterval = Math.max(1, (int) spinner.getValue());
             clearPlacesChart();
         });
         XTPNoptionsPanel.add(placesTimeIntervalSpinner);
@@ -492,7 +513,7 @@ public class HolmesSimXTPN extends JFrame {
         addPlaceButton.setIcon(Tools.getResIcon16("/icons/stateSim/addChart.png"));
         addPlaceButton.setToolTipText(lang.getText("HSXTPNwin_entry028t"));
         addPlaceButton.addActionListener(actionEvent -> {
-            if(simDataBox == null)
+            if(simDataBox == null || simDataBox.avgTokens.isEmpty())
                 return;
 
             int selected = placesCombo.getSelectedIndex();
@@ -500,7 +521,7 @@ public class HolmesSimXTPN extends JFrame {
                 try {
                     String name = Objects.requireNonNull(placesCombo.getSelectedItem()).toString();
                     int sel = action.getRealNodeID(name);
-                    if(sel == -1) return; //komunikat błędu podany już z metody getRealTransID
+                    if(sel < 0 || sel >= placesInChart.size()) return; //komunikat błędu podany już z metody getRealTransID
 
                     name = trimNodeName(name);
                     placesInChart.set(sel, 1);
@@ -524,7 +545,7 @@ public class HolmesSimXTPN extends JFrame {
         removePlaceButton.setIcon(Tools.getResIcon16("/icons/stateSim/removeChart.png"));
         removePlaceButton.setToolTipText(lang.getText("HSXTPNwin_entry029t"));
         removePlaceButton.addActionListener(actionEvent -> {
-            if(simDataBox == null)
+            if(simDataBox == null || simDataBox.avgTokens.isEmpty())
                 return;
 
             int selected = placesCombo.getSelectedIndex();
@@ -532,7 +553,7 @@ public class HolmesSimXTPN extends JFrame {
                 try {
                     String name = Objects.requireNonNull(placesCombo.getSelectedItem()).toString();
                     int sel = action.getRealNodeID(name);
-                    if(sel == -1) return; //komunikat błędu podany już z metody getRealTransID
+                    if(sel < 0 || sel >= placesInChart.size()) return; //komunikat błędu podany już z metody getRealTransID
 
                     name = trimNodeName(name);
                     placesInChart.set(sel, -1);
@@ -593,15 +614,15 @@ public class HolmesSimXTPN extends JFrame {
 
 
         placeSimSteps = new JLabel(lang.getText("HSXTPNwin_entry033")); //Place simulation steps:
-        placeSimSteps.setBounds(posXchart+620, posYchart-60, 200, 20);
+        placeSimSteps.setBounds(posXchart+620, posYchart-60, 255, 20);
         placesChartOptionsPanel.add(placeSimSteps);
 
         placeSimTime = new JLabel(lang.getText("HSXTPNwin_entry034")); //Place simulation time:
-        placeSimTime.setBounds(posXchart+620, posYchart-40, 200, 20);
+        placeSimTime.setBounds(posXchart+620, posYchart-40, 255, 20);
         placesChartOptionsPanel.add(placeSimTime);
 
         placeSimCompTime = new JLabel(lang.getText("HSXTPNwin_entry035")); //Simulation computing time:
-        placeSimCompTime.setBounds(posXchart+620, posYchart-20, 230, 20);
+        placeSimCompTime.setBounds(posXchart+620, posYchart-20, 255, 20);
         placesChartOptionsPanel.add(placeSimCompTime);
 
         //************************************************************************************************************
@@ -715,13 +736,12 @@ public class HolmesSimXTPN extends JFrame {
         label1.setBounds(posXchart+280, posYchart+2, 70, 20);
         transChartOptionsPanel.add(label1);
 
-        int mValue = (int)overlord.simSettings.getSimSteps_XTPN () / 10;
-        SpinnerModel intervSpinnerModel = new SpinnerNumberModel(transInterval, 1, mValue, 10);
+        SpinnerModel intervSpinnerModel = new SpinnerNumberModel(transInterval, 1, 100000000, 1);
         transIntervalSpinner = new JSpinner(intervSpinnerModel);
         transIntervalSpinner.setBounds(posXchart+330, posYchart+3, 60, 20);
         transIntervalSpinner.addChangeListener(e -> {
-            JSpinner spinner = (JSpinner) e.getSource();
-            transInterval = (int) spinner.getValue();
+            if(doNotUpdate) return;
+            transInterval = Math.max(1, (int) transIntervalSpinner.getValue());
             clearTransitionsChart();
         });
         transChartOptionsPanel.add(transIntervalSpinner);
@@ -759,7 +779,7 @@ public class HolmesSimXTPN extends JFrame {
         addTransitionButton.setIcon(Tools.getResIcon16("/icons/stateSim/addChart.png"));
         addTransitionButton.setToolTipText(lang.getText("HSXTPNwin_entry047t"));
         addTransitionButton.addActionListener(actionEvent -> {
-            if(simDataBox == null)
+            if(simDataBox == null || simDataBox.avgFired.isEmpty())
                 return;
 
             int selected = transitionsCombo.getSelectedIndex();
@@ -767,7 +787,7 @@ public class HolmesSimXTPN extends JFrame {
                 try {
                     String name = Objects.requireNonNull(transitionsCombo.getSelectedItem()).toString();
                     int sel = action.getRealNodeID(name);
-                    if(sel == -1) return; //komunikat błędu podany już z metody getRealTransID
+                    if(sel < 0 || sel >= transInChart.size()) return; //komunikat błędu podany już z metody getRealTransID
                     name = trimNodeName(name);
 
                     transInChart.set(sel, 1);
@@ -791,7 +811,7 @@ public class HolmesSimXTPN extends JFrame {
         removeTransitionButton.setIcon(Tools.getResIcon16("/icons/stateSim/removeChart.png"));
         removeTransitionButton.setToolTipText(lang.getText("HSXTPNwin_entry048t"));
         removeTransitionButton.addActionListener(actionEvent -> {
-            if(simDataBox == null)
+            if(simDataBox == null || simDataBox.avgFired.isEmpty())
                 return;
 
             int selected = transitionsCombo.getSelectedIndex();
@@ -799,7 +819,7 @@ public class HolmesSimXTPN extends JFrame {
                 try {
                     String name = Objects.requireNonNull(transitionsCombo.getSelectedItem()).toString();
                     int sel = action.getRealNodeID(name);
-                    if(sel == -1) return; //komunikat błędu podany już z metody getRealTransID
+                    if(sel < 0 || sel >= transInChart.size()) return; //komunikat błędu podany już z metody getRealTransID
                     name = trimNodeName(name);
 
                     transInChart.set(sel, -1);
@@ -935,7 +955,7 @@ public class HolmesSimXTPN extends JFrame {
      */
     private JPanel createPlacesChartPanel() {
         String chartTitle = lang.getText("HSXTPNwin_entry057"); //Places dynamics
-        String xAxisLabel = lang.getText("HSXTPNwin_entry058"); //Step
+        String xAxisLabel = placeAxisTitle();
         String yAxisLabel = lang.getText("HSXTPNwin_entry059"); //Tokens
         boolean showLegend = true;
         boolean createTooltip = true;
@@ -964,64 +984,73 @@ public class HolmesSimXTPN extends JFrame {
         }
 
         @SuppressWarnings("unchecked")
-        java.util.List<XYSeries> x = placesSeriesDataSet.getSeries();
+        List<XYSeries> x = placesSeriesDataSet.getSeries();
         for(XYSeries xys : x) {
             if(xys.getKey().equals(name))
                 return;
         }
 
-        XYSeries series = new XYSeries(name);
-        //ArrayList<Integer> test = new ArrayList<Integer>();
+        boolean byTime = isTimeSimulationXTPN && timeAxisAvailable;
+        int interval = Math.max(1, byTime ? placesTimeInterval : placesStepsInterval);
+        XYSeries series = new XYSeries(name, false, true);
+        int size = simDataBox.fullTokensHistory.size();
 
-        if(isTimeSimulationXTPN) {
-            int step = 0;
-            int intervalIteration = 1;
+        // Każdy punkt jest średnią z zapisanych obserwacji w jednym przedziale.
+        // Np. chwile 3, 6, 9 i liczby tokenów 1, 2, 3 przy interwale 10
+        // dają punkt (9, 2). Nie wolno przypisać mu czasu następnego zdarzenia.
+        int first = 0;
+        while(first < size) {
+            double group = placeGroup(first, interval, byTime);
+            double sum = 0;
+            int end = first;
+            do {
+                sum += simDataBox.fullTokensHistory.get(end).get(selPlaceID);
+                end++;
+            } while(end < size && placeGroup(end, interval, byTime) == group);
 
-            while(step < simDataBox.fullTokensHistory.size()) {
-
-                if(simDataBox.avgTimeForStep.get(step) < intervalIteration * placesTimeInterval) {
-                    double value = 0.0;
-                    int getIndex = 0;
-                    while(simDataBox.avgTimeForStep.get(step) < intervalIteration * placesTimeInterval) {
-                        value += simDataBox.fullTokensHistory.get(step).get(selPlaceID);
-                        step++;
-                        getIndex = step;
-
-                        if(step >= simDataBox.avgTimeForStep.size()) {
-                            getIndex = simDataBox.avgTimeForStep.size()-1;
-                            break;
-                        }
-                    }
-                    series.add((Number)simDataBox.avgTimeForStep.get(getIndex), value);
-                } else {
-                    intervalIteration++;
-                }
-
-            }
-        } else {
-            int interval = placesStepsInterval;
-            int maxStep =  simDataBox.fullTokensHistory.size()-interval-1;
-
-            if(simDataBox.fullTokensHistory.size() > 10*interval) {
-                for(int step=0; step<maxStep; step+=interval) {
-
-                    double value = 0;
-                    for(int j=0; j<interval; j++) {
-                        value += simDataBox.fullTokensHistory.get(step+j).get(selPlaceID);
-                    }
-                    value = value / interval;
-
-                    //int value = placesRawData.get(step).get(selPlaceID);
-                    series.add(step, value);
-                }
-            } else {
-                for(int step = 0; step<simDataBox.fullTokensHistory.size(); step++) {
-                    double value = simDataBox.fullTokensHistory.get(step).get(selPlaceID);
-                    series.add(step, value);
-                }
-            }
+            double lastX = byTime ? simDataBox.avgTimeForStep.get(end-1) : stepOfRow(end-1);
+            series.add(lastX, sum / (end-first));
+            first = end; // również po ostatnim, niepełnym przedziale
         }
         placesSeriesDataSet.addSeries(series);
+        showSinglePoint(placesChart, series.getItemCount() == 1);
+    }
+
+    private double placeGroup(int row, int interval, boolean byTime) {
+        if(byTime) {
+            // [0, I), [I, 2I), ... Wyznaczamy przedział wprost. Nie odwiedzamy
+            // pustych przedziałów pomiędzy odległymi zdarzeniami.
+            return Math.floor(simDataBox.avgTimeForStep.get(row) / interval);
+        }
+        return stepGroup(row, interval);
+    }
+
+    private long stepOfRow(int row) {
+        // XTPNStateSeries zapisuje krok 1, 1+n, 1+2n, ... . Przy braku
+        // zdarzeń jedynym wierszem jest obserwacja stanu początkowego.
+        if(simDataBox.simSteps == 0) return 0;
+        return 1L + (long)row * recordedEvery;
+    }
+
+    private long stepGroup(int row, int interval) {
+        // Dla interwału 100 są to kroki 1..100, 101..200, itd.
+        return Math.max(0L, stepOfRow(row)-1) / interval;
+    }
+
+    private String placeAxisTitle() {
+        String step = lang.getText("HSXTPNwin_entry058");
+        if(!isTimeSimulationXTPN) return step;
+        String time = lang.getText("HDWT_entry038XTPNsim");
+        if(!timeAxisAvailable) return step + " (" + time + " ↓)";
+        if(simDataBox != null && simDataBox.simReps > 1)
+            return "avg(" + time + ")";
+        return time;
+    }
+
+    // JFreeChart domyślnie rysuje samą linię. Dla jednego punktu linia nie istnieje.
+    private void showSinglePoint(JFreeChart chart, boolean single) {
+        if(chart.getXYPlot().getRenderer() instanceof org.jfree.chart.renderer.xy.XYLineAndShapeRenderer renderer)
+            renderer.setBaseShapesVisible(single);
     }
 
     /**
@@ -1030,7 +1059,7 @@ public class HolmesSimXTPN extends JFrame {
      */
     private void removePlaceSeries(String name) {
         @SuppressWarnings("unchecked")
-        java.util.List<XYSeries> x = placesSeriesDataSet.getSeries();
+        List<XYSeries> x = placesSeriesDataSet.getSeries();
         for(XYSeries xys : x) {
             if(xys.getKey().equals(name)) {
                 placesSeriesDataSet.removeSeries(xys);
@@ -1212,7 +1241,7 @@ public class HolmesSimXTPN extends JFrame {
      */
     private JPanel createTransChartPanel() {
         String chartTitle = lang.getText("HSXTPNwin_entry060");  //Transitions dynamics
-        String xAxisLabel = lang.getText("HSXTPNwin_entry061");  //Transition
+        String xAxisLabel = lang.getText("HSXTPNwin_entry058");  //Step
         String yAxisLabel = lang.getText("HSXTPNwin_entry062"); //Firing
         boolean showLegend = true;
         boolean createTooltip = true;
@@ -1240,31 +1269,31 @@ public class HolmesSimXTPN extends JFrame {
             transitionsSeriesDataSet.removeAllSeries(); // ??
         }
 
-        java.util.List<XYSeries> x = transitionsSeriesDataSet.getSeries();
+        List<XYSeries> x = transitionsSeriesDataSet.getSeries();
         for(XYSeries xys : x) {
             if(xys.getKey().equals(name))
                 return;
         }
 
-        XYSeries series = new XYSeries(name);
-
-
-        for(int step=0; step<simDataBox.transitionsSimHistory.get(selTransID).size(); step++) {
-            if(transInterval > (simDataBox.transitionsSimHistory.get(selTransID).size()/10)) {
-                transInterval = simDataBox.transitionsSimHistory.get(selTransID).size()/10;
-
-            }
-            double value = 0; //suma odpaleń w przedziale czasu
-            for(int i=0; i<transInterval; i++) {
-                value += simDataBox.transitionsSimHistory.get(selTransID).get(step+i).fired;
-            }
-            series.add(step, value);
-            step += transInterval;
-
-            if(transInterval>1)
-                step--;
+        XYSeries series = new XYSeries(name, false, true);
+        var history = simDataBox.transitionsSimHistory.get(selTransID);
+        int interval = Math.max(1, transInterval);
+        int first = 0;
+        // Tutaj interesuje nas liczba zakończeń produkcji w zapisanych krokach.
+        // Nie dzielimy jej przez szerokość przedziału jak liczby tokenów w miejscu.
+        while(first < history.size()) {
+            long group = stepGroup(first, interval);
+            double fired = 0;
+            int end = first;
+            do {
+                fired += history.get(end).fired;
+                end++;
+            } while(end < history.size() && stepGroup(end, interval) == group);
+            series.add((double)stepOfRow(end-1), fired);
+            first = end;
         }
         transitionsSeriesDataSet.addSeries(series);
+        showSinglePoint(transitionsChart, series.getItemCount() == 1);
     }
 
     /**
@@ -1464,23 +1493,26 @@ public class HolmesSimXTPN extends JFrame {
      * Metoda wypełnia komponenty rozwijalne danymi o miejscach i tranzycjach.
      */
     private void fillPlacesAndTransitionsData() {
+        if (isWorkInProgress()) return;
         doNotUpdate = true;
-
-        placeRepsSpinnerModel.setValue(overlord.simSettings.getRepetitions());  //reps
-        qSimXTPNRecordStepsCheckbox.setSelected(overlord.simSettings.isPartialRecordingSteps());  //simSettings.setRecordSomeSteps
-        selStepsSpinnerModel.setValue(overlord.simSettings.getRecordedSteps()); //simSettings.setRecordedSteps
-        qSimXTPNCompStatsCheckbox.setSelected(overlord.simSettings.isStatsRecorded()); //simSettings.setRecordStatictis
-
-        placeStepsSpinnerModel.setValue((int)overlord.simSettings.getSimSteps_XTPN()); //steps
-        qSimXTPNStatsTimeCheckbox.setSelected(overlord.simSettings.isTimeSimulation_XTPN() );
-        placeTimeSpinnerModel.setValue((int)overlord.simSettings.getSimTime_XTPN()); //simSettings.setSimMaxTime_XTPN
-
-        doNotUpdate = false;
+        try {
+            // getRepetitions() należy do zwykłego symulatora. Stan jego pola nie mówi,
+            // ile powtórzeń wykonał XTPNStateSeries.
+            placeRepsSpinnerModel.setValue(overlord.simSettings.getSimRepetitions_XTPN());
+            qSimXTPNRecordStepsCheckbox.setSelected(overlord.simSettings.isPartialRecordingSteps());
+            selStepsSpinnerModel.setValue(overlord.simSettings.getRecordedSteps());
+            qSimXTPNCompStatsCheckbox.setSelected(overlord.simSettings.isStatsRecorded());
+            placeStepsSpinnerModel.setValue((int)overlord.simSettings.getSimSteps_XTPN());
+            qSimXTPNStatsTimeCheckbox.setSelected(overlord.simSettings.isTimeSimulation_XTPN());
+            placeTimeSpinnerModel.setValue((int)overlord.simSettings.getSimTime_XTPN());
+        } finally {
+            doNotUpdate = false;
+        }
 
         if(simDataBox == null)
             simDataBox = new StateSimDataContainer();
 
-        selStateLabel.setText(""+overlord.getWorkspace().getProject().accessStatesManager().selectedStatePN);
+        selStateLabel.setText(""+overlord.getWorkspace().getProject().accessStatesManager().selectedStateXTPN);
 
         ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
         if(places== null || places.isEmpty()) {
@@ -1520,11 +1552,10 @@ public class HolmesSimXTPN extends JFrame {
         }
 
         ArrayList<Transition> transitions = overlord.getWorkspace().getProject().getTransitions();
-        if(transitions== null || transitions.isEmpty())
-            return;
-
         transitionsCombo.removeAllItems();
         transitionsCombo.addItem("---");
+        if(transitions == null || transitions.isEmpty())
+            return;
 
         if(simDataBox.avgFired.size() == transitions.size()) {
             if(!sortedT) {
@@ -1552,11 +1583,11 @@ public class HolmesSimXTPN extends JFrame {
     }
 
     /**
-     * Metoda wywoływana w wątku, symuluje daną liczbę kroków sieci, a następnie
-     * pobiera tablice i wektory danych z obiektu symulatora do struktur wewnętrznych
-     * obiektu klasy HolmesStateSimulator - czyli podokna programu głównego.
+     * Po zatwierdzeniu ustawień uruchamia symulację w osobnym wątku.
+     * Wynik wraca przez completeSimulationProcedures_Mk1().
      */
     private void acquireDataFromSimulation() {
+        if(isWorkInProgress() || !commitOptions()) return;
         if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != GraphicalSimulator.SimulatorMode.STOPPED) {
             JOptionPane.showMessageDialog(ego,
                     lang.getText("HSXTPNwin_entry063"), lang.getText("HSXTPNwin_entry063t"), JOptionPane.ERROR_MESSAGE);
@@ -1575,62 +1606,117 @@ public class HolmesSimXTPN extends JFrame {
         clearTransitionsChart();
         clearPlacesChart();
         clearAllData();
+        fillPlacesAndTransitionsData();
 
-        progressBar.setMaximum(overlord.simSettings.getSimSteps());
-
-        boolean success = ssim.initiateSim(overlord.simSettings);
-        if(!success)
+        if(!ssim.initiateSim(overlord.simSettings))
             return;
 
-        //zablokuj kilka elementów okna symulatora
-        setSimWindowComponentsStatus(false);
-        setWorkInProgress(true);
+        requestedReps = overlord.simSettings.getSimRepetitions_XTPN();
+        isTimeSimulationXTPN = overlord.simSettings.isTimeSimulation_XTPN();
+        recordedEvery = overlord.simSettings.isPartialRecordingSteps()
+                ? Math.max(1, overlord.simSettings.getRecordedSteps()) : 1;
 
         ssim.setThreadDetails(4, this, overlord.simSettings, progressBar);
-        Thread myThread = new Thread(ssim);
-        myThread.start();
+        setWorkInProgress(true);
+        setSimWindowComponentsStatus(false);
+        Thread myThread = new Thread(ssim, "Holmes-State-xTPN");
+        myThread.setUncaughtExceptionHandler((thread, error) ->
+                SwingUtilities.invokeLater(() -> simulationFailed(error)));
+        try {
+            myThread.start();
+        } catch (RuntimeException error) {
+            simulationFailed(error);
+        }
     }
 
-    /**
-     * Blokuje komponenty na czas symulacji.
-     * @param value (<b>boolean</b>) true, jeżeli mają być aktywne.
-     */
-    private void setSimWindowComponentsStatus(boolean value) {
-        acqDataButton.setEnabled(value);
-        stateManagerButton.setEnabled(value);
-        overlord.getFrame().setEnabled(value);
+    /** Uwzględnij też liczbę dopiero co wpisaną w edytorze JSpinner. */
+    private boolean commitOptions() {
+        for(Component component : XTPNoptionsPanel.getComponents()) {
+            if(component instanceof JSpinner spinner) {
+                try {
+                    spinner.commitEdit();
+                } catch (java.text.ParseException ex) {
+                    Toolkit.getDefaultToolkit().beep();
+                    spinner.getEditor().requestFocusInWindow();
+                    return false;
+                }
+            }
+        }
+        // Przy wpisaniu tej samej wartości nie zawsze przychodzi ChangeEvent.
+        overlord.simSettings.setSimRepetitions_XTPN((int)placeRepsSpinnerModel.getValue());
+        return true;
     }
 
-    /**
-     * Metoda wywoływana zdalnie, kiedy wątek symulacji głównej (Simple) zakończy obliczenia
-     * @param result (<b>StateSimDataContainer</b>) obiekt danych symulacji.
-     */
-    public void completeSimulationProcedures_Mk1(StateSimDataContainer result) {
-        simDataBox = result;
+    private void setSimWindowComponentsStatus(boolean enabled) {
+        acqDataButton.setEnabled(enabled);
+        stateManagerButton.setEnabled(enabled);
+        clearDataButton.setEnabled(enabled);
+        cancelButton.setEnabled(!enabled);
+        for(Component option : XTPNoptionsPanel.getComponents())
+            option.setEnabled(enabled);
+        transIntervalSpinner.setEnabled(enabled);
+        overlord.getFrame().setEnabled(enabled);
+    }
 
-        isTimeSimulationXTPN = overlord.simSettings.isTimeSimulation_XTPN(); //czy symulacja była po krokach czy po czasie
-
-        placesInChart = new ArrayList<Integer>();
-        placesInChartStr  = new ArrayList<String>();
-        for(int i=0; i<overlord.getWorkspace().getProject().getPlaces().size(); i++) {
-            placesInChart.add(-1);
-            placesInChartStr.add("");
-        }
-
-        transInChart = new ArrayList<Integer>();
-        transInChartStr  = new ArrayList<String>();
-        for(int i=0; i<overlord.getWorkspace().getProject().getTransitions().size(); i++) {
-            transInChart.add(-1);
-            transInChartStr.add("");
-        }
-
-        placeSimSteps.setText(lang.getText("HSXTPNwin_entry065")+" " + simDataBox.avgTimeForStep.size());
-        placeSimTime.setText(lang.getText("HSXTPNwin_entry066")+" " + Tools.cutValue( simDataBox.avgTimeForStep.get( simDataBox.avgTimeForStep.size() -  1)));
-        placeSimCompTime.setText(lang.getText("HSXTPNwin_entry067")+" " + Tools.getTime( simDataBox.compTime ) );
-
-        fillPlacesAndTransitionsData();
-        setSimWindowComponentsStatus(true);
+    private void simulationFailed(Throwable error) {
         setWorkInProgress(false);
+        setSimWindowComponentsStatus(true);
+        clearAllData();
+        fillPlacesAndTransitionsData();
+        progressBar.setString(lang.getText("error"));
+        overlord.log("HolmesSimXTPN: " + error, "error", true);
+    }
+
+    /** Wywołanie z przypadku 4 w StateSimulatorXTPN.run(). Swing obsługujemy na EDT. */
+    public void completeSimulationProcedures_Mk1(StateSimDataContainer result) {
+        if(!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(() -> completeSimulationProcedures_Mk1(result));
+            return;
+        }
+        setWorkInProgress(false);
+        try {
+            simDataBox = result;
+            clearPlacesChart();
+            clearTransitionsChart();
+
+            // Średnie czasu w wierszach mogą pochodzić z różnych zbiorów powtórzeń.
+            // Jeżeli czas się cofa, nie sortuj punktów i nie udawaj jednej trajektorii.
+            // Używamy wtedy numeru kroku i interwału krokowego.
+            timeAxisAvailable = true;
+            if(isTimeSimulationXTPN && result.simReps > 1) {
+                for(int i=1; i<result.avgTimeForStep.size(); i++) {
+                    if(result.avgTimeForStep.get(i) < result.avgTimeForStep.get(i-1)) {
+                        timeAxisAvailable = false;
+                        break;
+                    }
+                }
+            }
+            placesChart.getXYPlot().getDomainAxis().setLabel(placeAxisTitle());
+
+            // simSteps i simTime są średnimi po powtórzeniach. Liczba wierszy
+            // może być znacznie mniejsza od liczby wykonanych kroków (Sel. steps).
+            String avg = result.simReps > 1 ? " avg " : " ";
+            DecimalFormat format = new DecimalFormat("0.#######");
+            placeSimSteps.setText(lang.getText("HSXTPNwin_entry065") + avg + format.format(result.simSteps));
+            placeSimTime.setText(lang.getText("HSXTPNwin_entry066") + avg + format.format(result.simTime));
+            placeSimCompTime.setText(lang.getText("HSXTPNwin_entry067") + " " + Tools.getTime(result.compTime));
+            placeSimSteps.setToolTipText(placeSimSteps.getText());
+            placeSimTime.setToolTipText(placeSimTime.getText());
+
+            // R z wyniku, nie z pola ustawień. Po STOP ostatnie uwzględnione
+            // powtórzenie może być niepełne, nawet gdy R jest równe żądanej liczbie.
+            String status = "R = " + (int)result.simReps + " / " + requestedReps;
+            if(stopRequested || result.simReps < requestedReps)
+                status = lang.getText("GS_entry005t") + "   " + status;
+            if(recordedEvery > 1)
+                status += "   " + lang.getText("HSXTPNwin_entry016") + " × " + recordedEvery;
+            if(!timeAxisAvailable)
+                status += "   " + placeAxisTitle();
+            progressBar.setString(status);
+            fillPlacesAndTransitionsData();
+        } finally {
+            setSimWindowComponentsStatus(true);
+        }
     }
 
     /**
@@ -1639,12 +1725,23 @@ public class HolmesSimXTPN extends JFrame {
     private void clearAllData() {
         ssim = new StateSimulatorXTPN();
         simDataBox = null;
-
         placesInChart.clear();
         placesInChartStr.clear();
-
         transInChart.clear();
         transInChartStr.clear();
+        timeAxisAvailable = true;
+        isTimeSimulationXTPN = false;
+        recordedEvery = 1;
+        stopRequested = false;
+        placeSimSteps.setToolTipText(null);
+        placeSimTime.setToolTipText(null);
+        placeSimSteps.setText(lang.getText("HSXTPNwin_entry033"));
+        placeSimTime.setText(lang.getText("HSXTPNwin_entry034"));
+        placeSimCompTime.setText(lang.getText("HSXTPNwin_entry035"));
+        progressBar.setString(null);
+        progressBar.setMaximum(100);
+        progressBar.setValue(0);
+        placesChart.getXYPlot().getDomainAxis().setLabel(placeAxisTitle());
     }
 
     /**
@@ -1723,8 +1820,8 @@ public class HolmesSimXTPN extends JFrame {
             }
         });
 
-        addWindowListener(new java.awt.event.WindowAdapter() {
-            public void windowClosing(java.awt.event.WindowEvent windowEvent) {
+        addWindowListener(new WindowAdapter() {
+            public void windowClosing(WindowEvent windowEvent) {
                 if(isWorkInProgress()) {
                     JOptionPane.showMessageDialog(ego, lang.getText("HSXTPNwin_entry068"),
                             lang.getText("HSXTPNwin_entry068t"),JOptionPane.INFORMATION_MESSAGE);
@@ -1765,37 +1862,26 @@ public class HolmesSimXTPN extends JFrame {
      * Reset okna symulatora.
      */
     public void resetSimWindow() {
-        doNotUpdate = true;
+        if(isWorkInProgress()) return;
         clearTransitionsChart();
         clearPlacesChart();
         clearAllData();
         fillPlacesAndTransitionsData();
-
-        transInterval = 100;
-        placesStepsInterval = 100;
         transChartType = 0;
         placesChartType = 0;
-
-        int mValue = overlord.simSettings.getSimSteps()/10;
-        SpinnerModel intervSpinnerModel = new SpinnerNumberModel(100, 0, mValue, 10);
-        transIntervalSpinner.setModel(intervSpinnerModel);
-
-        //SpinnerModel intervSpinnerModel2 = new SpinnerNumberModel(100, 0, mValue, 10);
-        //placesStepsIntervalSpinner.setModel(intervSpinnerModel2);
-
-        placesStepsIntervalSpinner.setValue(placesStepsInterval);
-        placesTimeIntervalSpinner.setValue(placesTimeInterval);
-
-        doNotUpdate = false;
+        transInterval = 100;
+        placesStepsInterval = 100;
+        placesTimeInterval = 10;
+        updateIntervalSpinner();
     }
 
+    // Zachowujemy metodę publiczną. Nie podmieniamy modeli na zależne od
+    // liczby kroków symulatora zwykłych sieci i nie przywracamy minimum 0.
     public void updateIntervalSpinner() {
-        int mValue = overlord.simSettings.getSimSteps()/10;
-        SpinnerModel intervSpinnerModel = new SpinnerNumberModel(100, 0, mValue, 10);
-        transIntervalSpinner.setModel(intervSpinnerModel);
-
-        SpinnerModel intervSpinnerModel2 = new SpinnerNumberModel(100, 0, mValue, 10);
-        placesStepsIntervalSpinner.setModel(intervSpinnerModel2);
+        if(isWorkInProgress()) return;
+        transIntervalSpinner.setValue(Math.max(1, transInterval));
+        placesStepsIntervalSpinner.setValue(Math.max(1, placesStepsInterval));
+        placesTimeIntervalSpinner.setValue(Math.max(1, placesTimeInterval));
     }
 
     public JFrame getFrame() {

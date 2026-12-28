@@ -14,8 +14,13 @@ import static holmes.analyse.XTPN.MaxTokensBoundCalculatorV3.Support.*;
  * duration and is not a reachability or liveness certificate.
  *
  * All direct target inputs must be NORMAL. Read/inhibitor inputs are rejected
- * before recognition of a source target. Producer requirements, external
- * competitor inputs and competitor outputs remain omitted and are reported.
+ * before recognition of a source target. Producer requirements and external
+ * competitor inputs remain omitted. NORMAL competitor outputs into prePlaces
+ * are retained and added only when that competitor finishes a started
+ * production. Outputs outside prePlaces remain omitted.
+ *
+ * This patch changes only internal competitor production. Public calls,
+ * time scaling, horizon estimates and the endpoint-tested counter are retained.
  *
  * Requires MaxTokensBoundCalculatorV3.java, which contains shared support.
  * Neither class uses V2 or mutates the Holmes net.
@@ -58,7 +63,11 @@ public final class ActivationAnalyzerXTPNV3 {
     }
     @FunctionalInterface
     public interface ObservationListener {
-        /** Before competitor starts; counter is in scaled steps. */
+        /**
+         * Before competitor starts; counter is in scaled steps.
+         * A retained output with beta=0 also triggers an observation before
+         * further starts. The same scaledStep can therefore occur more than once.
+         */
         void observe(long scaledStep,long counter,boolean active);
     }
     public static final class AnalysisModel {
@@ -67,9 +76,26 @@ public final class ActivationAnalyzerXTPNV3 {
         private final boolean includeCompetitors;
         private final FrozenNet frozen;
         private final ScaledNet data;
-        private AnalysisModel(RawFlow target,TimingScenario scenario,boolean include,FrozenNet frozen) {
+        // Copied at prepare(); with... methods never reread output arcs.
+        private final Map<TransitionXTPN,int[]> retainedCompetitorOutputs;
+        private final int[][] competitorOutputWeights;
+        private final boolean hasRetainedCompetitorOutputs;
+        private AnalysisModel(RawFlow target,TimingScenario scenario,boolean include,FrozenNet frozen,
+                              Map<TransitionXTPN,int[]> outputs) {
             this.target=target; this.scenario=scenario; includeCompetitors=include; this.frozen=frozen;
             data=scaleNet(frozen,scenario==TimingScenario.FAVORABLE_TO_TARGET,include,target);
+            Map<TransitionXTPN,int[]> copy=new LinkedHashMap<>();
+            for(Map.Entry<TransitionXTPN,int[]> e:outputs.entrySet())
+                copy.put(e.getKey(),e.getValue().clone());
+            retainedCompetitorOutputs=Collections.unmodifiableMap(copy);
+            competitorOutputWeights=new int[data.consumers.size()][];
+            boolean hasOutputs=false;
+            for(int i=0;i<data.consumers.size();i++) {
+                int[] weights=copy.get(data.consumers.get(i).raw.transition);
+                competitorOutputWeights[i]=weights==null?new int[data.places.size()]:weights.clone();
+                for(int w:competitorOutputWeights[i]) if(w>0) hasOutputs=true;
+            }
+            hasRetainedCompetitorOutputs=hasOutputs;
         }
         public TransitionXTPN getTarget() { return target.transition; }
         public TimingScenario getTimingScenario() { return scenario; }
@@ -98,14 +124,15 @@ public final class ActivationAnalyzerXTPNV3 {
         /** Reuses the frozen snapshot, including captured names; no live reads. */
         public AnalysisModel withTimingScenario(TimingScenario timing) {
             require(timing!=null,"scenario must not be null");
-            return new AnalysisModel(target,timing,includeCompetitors,frozen);
+            return new AnalysisModel(target,timing,includeCompetitors,frozen,retainedCompetitorOutputs);
         }
         public AnalysisModel withCompetitors(boolean included) {
-            return new AnalysisModel(target,scenario,included,frozen);
+            return new AnalysisModel(target,scenario,included,frozen,retainedCompetitorOutputs);
         }
         public AnalysisModel withCompetitorOrder(List<TransitionXTPN> order) {
             require(includeCompetitors,"Competitors are disabled");
-            return new AnalysisModel(target,scenario,true,frozen.withConsumers(reorder(frozen.consumers,order)));
+            return new AnalysisModel(target,scenario,true,
+                    frozen.withConsumers(reorder(frozen.consumers,order)),retainedCompetitorOutputs);
         }
     }
     public static final class HorizonEstimate {
@@ -207,14 +234,16 @@ public final class ActivationAnalyzerXTPNV3 {
             addNeighbours(neighbours(place,true,warnings),prod,p,places.size(),target);
             addNeighbours(neighbours(place,false,warnings),cons,p,places.size(),target);
         }
+        Map<TransitionXTPN,int[]> competitorOutputs=new LinkedHashMap<>();
         for(Map.Entry<TransitionXTPN,int[]> e:cons.entrySet()) {
             int[] output=prod.get(e.getKey());
-            if(output!=null) for(int p=0;p<output.length;p++) {
+            if(output==null) continue;
+            for(int p=0;p<output.length;p++)
                 require(!(output[p]>0 && e.getValue()[p]>0),
                         label(e.getKey())+" has opposite NORMAL arcs to "+rawPlaces.get(p).label);
-                if(output[p]>0) warnings.add("Competitor production into retained place is omitted: "
-                        +label(e.getKey())+" -> "+rawPlaces.get(p).label+", weight="+output[p]);
-            }
+            // One transition, one activation/production cycle. Do NOT create an
+            // independent source for these outputs.
+            competitorOutputs.put(e.getKey(),output.clone());
         }
         List<RawFlow> producers=new ArrayList<>(),competitors=new ArrayList<>();
         for(Map.Entry<TransitionXTPN,int[]> e:prod.entrySet()) {
@@ -229,7 +258,7 @@ public final class ActivationAnalyzerXTPNV3 {
         }
         if(include && order!=null) competitors=reorder(competitors,order);
         return new AnalysisModel(new RawFlow(target,targetWeights),scenario,include,
-                new FrozenNet(rawPlaces,producers,competitors,warnings));
+                new FrozenNet(rawPlaces,producers,competitors,warnings),competitorOutputs);
     }
     private static void addNeighbours(Map<TransitionXTPN,Integer> neighbours,Map<TransitionXTPN,int[]> map,
                                       int p,int n,TransitionXTPN target) {
@@ -278,6 +307,9 @@ public final class ActivationAnalyzerXTPNV3 {
         ScaledNet d=model.data;
         if(d.places.isEmpty())
             return new CalculationResult(d.targetAlphaU,true,-1,H,0,d,TerminationReason.SOURCE_TARGET_ANALYTIC);
+        if(model.hasRetainedCompetitorOutputs)
+            return new OutputAwareRun(model,H,options,listener).run();
+        // Keep the original loop for networks with no retained competitor output.
         Engine engine=new Engine(d,options.getMaxStoredTokens());
         long counter=0,maximum=0,first=-1,step=0;
         boolean ever=false;
@@ -300,20 +332,163 @@ public final class ActivationAnalyzerXTPNV3 {
             step++;
         }
     }
+
+    /**
+     * Uses the existing engine for token ages, activity tests and countdown
+     * updates. Only the activation analysis needs the added output handling;
+     * MaxTokensBoundCalculatorV3 and its shared engine are left unchanged.
+     */
+    private static final class OutputAwareRun {
+        private final AnalysisModel model;
+        private final Engine engine;
+        private final ObservationListener listener;
+        private final long horizon;
+        private final boolean[] completed;
+        private long counter=0,maximum=0,first=-1,step=0;
+        private boolean ever=false;
+
+        OutputAwareRun(AnalysisModel model,long horizon,
+                       MaxTokensBoundCalculatorV3.RunOptions options,ObservationListener listener) {
+            this.model=model; this.horizon=horizon; this.listener=listener;
+            engine=new Engine(model.data,options.getMaxStoredTokens());
+            completed=new boolean[model.data.consumers.size()];
+        }
+
+        CalculationResult run() {
+            while(true) {
+                checkCancelled();
+                completeAtCurrentTime();
+                if(observeTarget())
+                    return result(TerminationReason.COUNTER_CAP_REACHED);
+                if(consumeAtCurrentTime())
+                    return result(TerminationReason.COUNTER_CAP_REACHED);
+                boolean before=engine.active(model.target.weights);
+                if(!before) counter=0;
+                if(step==horizon) return result(TerminationReason.HORIZON_REACHED);
+                engine.advanceOneStep();
+                counter=before && engine.active(model.target.weights)?Math.addExact(counter,1):0;
+                step++;
+            }
+        }
+
+        private CalculationResult result(TerminationReason reason) {
+            long value=reason==TerminationReason.COUNTER_CAP_REACHED?model.data.targetAlphaU:maximum;
+            return new CalculationResult(value,ever,first,horizon,step,model.data,reason);
+        }
+
+        /** Positive-beta outputs are added exactly once, at their completion. */
+        private void completeAtCurrentTime() {
+            for(int i=0;i<completed.length;i++)
+                completed[i]=engine.producing[i] && engine.timers[i]==0;
+            engine.completeAtCurrentTime();
+            for(int i=0;i<completed.length;i++) if(completed[i]) produce(i);
+        }
+
+        private boolean observeTarget() {
+            boolean active=engine.active(model.target.weights);
+            if(active) {
+                if(!ever) { ever=true; first=step; }
+                if(counter>maximum) { maximum=counter; first=step; }
+            } else counter=0;
+            if(listener!=null) listener.observe(step,counter,active);
+            return active && maximum>=model.data.targetAlphaU;
+        }
+
+        /**
+         * Retain the existing competitor order. A zero-beta output can enable
+         * a competitor already visited in this pass; revisit the same ordered
+         * list without advancing time. Selected alpha+beta is strictly positive,
+         * so each competitor can start at most once at this time.
+         */
+        private boolean consumeAtCurrentTime() {
+            boolean producedImmediately;
+            do {
+                producedImmediately=false;
+                for(int i=0;i<engine.timers.length;i++) {
+                    checkCancelled();
+                    if(engine.producing[i]) continue;
+                    Flow f=model.data.consumers.get(i);
+                    if(!engine.active(f.weights)) {
+                        engine.timers[i]=f.alpha;
+                    } else if(engine.timers[i]==0) {
+                        for(int p=0;p<f.weights.length;p++) {
+                            int w=f.weights[p];
+                            if(w>0) {
+                                engine.ages.get(p).subList(0,w).clear();
+                                engine.totalTokens-=w;
+                            }
+                        }
+                        engine.producing[i]=f.beta>0;
+                        engine.timers[i]=engine.producing[i]?f.beta:f.alpha;
+
+                        // Check loss of activity AFTER consumption, BEFORE a
+                        // zero-beta output can restore it in the same instant.
+                        if(!engine.active(model.target.weights)) counter=0;
+                        for(int j=0;j<engine.timers.length;j++)
+                            if(!engine.producing[j]
+                                    && !engine.active(model.data.consumers.get(j).weights))
+                                engine.timers[j]=model.data.consumers.get(j).alpha;
+
+                        if(f.beta==0 && produce(i)) {
+                            producedImmediately=true;
+                            // Also records activity at the final tested time,
+                            // and a zero target threshold, before another start.
+                            if(observeTarget()) return true;
+                        }
+                    }
+                }
+            } while(producedImmediately);
+            return false;
+        }
+
+        /** Ordinary outputs only, restricted to the prepared prePlaces. */
+        private boolean produce(int competitor) {
+            int[] weights=model.competitorOutputWeights[competitor];
+            long added=0;
+            for(int w:weights) added=Math.addExact(added,w);
+            if(added==0) return false;
+            engine.checkTokenCapacity(added);
+            // Ages are stored from oldest to youngest; append the new zeros.
+            for(int p=0;p<weights.length;p++)
+                for(int k=0;k<weights[p];k++) engine.ages.get(p).add(0L);
+            engine.totalTokens=Math.addExact(engine.totalTokens,added);
+            return true;
+        }
+    }
+
+    private static String describeRetainedOutputs(AnalysisModel model) {
+        StringBuilder s=new StringBuilder();
+        if(!model.hasRetainedCompetitorOutputs) return s.toString();
+        s.append("Competitor NORMAL outputs into prePlaces (at production completion):\n");
+        for(int i=0;i<model.data.consumers.size();i++) {
+            Flow f=model.data.consumers.get(i);
+            int[] output=model.competitorOutputWeights[i];
+            for(int p=0;p<output.length;p++) if(output[p]>0)
+                s.append("  ").append(f.raw.label).append(" -> ")
+                        .append(model.data.places.get(p).raw.label)
+                        .append(": ").append(output[p]).append('\n');
+        }
+        return s.toString();
+    }
+
     public static String describeModel(AnalysisModel model) {
         require(model!=null,"model must not be null");
         StringBuilder s=new StringBuilder("ACTIVATION-COUNTER LOCAL MODEL\nTarget: ");
         s.append(model.target.label).append("\nTiming: ").append(model.scenario)
                 .append("\nCompetitors included: ").append(model.includeCompetitors)
                 .append("\nTarget alpha: [").append(plain(model.getAlphaL())).append(", ")
-                .append(plain(model.getAlphaU())).append("]\n").append(describe(model.frozen,model.data))
+                .append(plain(model.getAlphaU())).append("]\n")
+                .append(describe(model.frozen,model.data).replace(
+                        "Producer requirements and consumer/competitor outputs are ignored.\n",
+                        "Producer requirements and competitor outputs outside prePlaces are ignored.\n"))
+                .append(describeRetainedOutputs(model))
                 .append("Target NORMAL requirements:\n");
         for(int p=0;p<model.target.weights.length;p++)
             s.append("  ").append(model.frozen.places.get(p).label).append(" -> target: ")
                     .append(model.target.weights[p]).append('\n');
         s.append("Target is held from firing and checked before competitor starts.\n");
         if(!model.includeCompetitors)
-            s.append("Structural competitors remain excluded from producers even when consumption is disabled.\n");
+            s.append("Structural competitors remain excluded from producers when disabled; neither their consumption nor their production is simulated.\n");
         return s.toString();
     }
     public static String formatReport(AnalysisModel model,HorizonEstimate h,CalculationResult r) {

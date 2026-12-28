@@ -428,20 +428,14 @@ public class GraphicalSimulatorXTPN {
                     setSimulationActive(false);
                     return;
                 }
-                //najpierw aktywacja tranzycji wejściowych, jeśli są nieaktywne:
-                ArrayList<SimulatorEngineXTPN.NextXTPNstep> classicalInputTransitions = engineXTPN.revalidateNetState();
-                //teraz obliczamy minimalną zmianę czasu w sieci:
-
-                nextXTPNsteps = engineXTPN.computeNextState();
-                //dodajemy tranzycje wejściowe klasyczne do listy uruchomień w nowym stanie +tau:
-                nextXTPNsteps.set(4, classicalInputTransitions);
-                nextXTPNsteps.get(6).get(0).changeType += classicalInputTransitions.size();
+                nextXTPNsteps = engineXTPN.nextStep();
 
                 //azali, czy jestże coś do rozp... uruchomienia:
                 infoNode = nextXTPNsteps.get(6).get(0); //7-ta lista, pierwszy obiekt (8 wrota...)
                 if(infoNode.changeType == 0) {
                     setSimulationActive(false);
                     stopSimulation();
+                    petriNet.repaintAllGraphPanels(); // exp mogło usunąć ostatni token
                     JOptionPane.showMessageDialog(null, lang.getText("GSXTPN_entry002"),
                             lang.getText("GSXTPN_entry002t"), JOptionPane.INFORMATION_MESSAGE);
                     return;
@@ -536,117 +530,11 @@ public class GraphicalSimulatorXTPN {
         /**
          * Metoda uruchamia fazę odejmowania tokenów z miejsc wejściowych tranzycji XTPN oraz osobno zwykłych.
          * [2022-07-15] Na razie osobno, czyli priorytet mają XTPN nad klasycznymi.
-         * @return (<b>ArrayList[ArrayList[TransitionXTPN]]</b>) podwójna lista tranzycji (XTPN i klasycznych), które zostały uruchomione
+         * @return (<b>ArrayList[ArrayList[TransitionXTPN]]</b>) trzy listy: uruchomione XTPN, klasyczne i odrzucone
          */
         public ArrayList<ArrayList<TransitionXTPN>> prepareSubtractPhaseGraphics() {
-            ArrayList<ArrayList<TransitionXTPN>> launchedTransitions = new ArrayList<>();
-            ArrayList<TransitionXTPN> launchedXTPN = new ArrayList<>();
-            ArrayList<TransitionXTPN> launchedClassical = new ArrayList<>();
-            ArrayList<Arc> arcs;
-
-            //dla : consumingTokensTransitionsXTPN
-            //oraz osobno: consumingTokensTransitionsClassical
-
-            for (TransitionXTPN transition : consumingTokensTransitionsXTPN) { //lista tych, które zabierają tokeny
-                if(transition.isActiveTransitionXTPN(sg.getCalculationsAccuracy())) { //jeżeli jest aktywna, to zabieramy tokeny
-                    transition.setLaunching(true);
-                    arcs = transition.getInputArcs();
-                    for (Arc arc : arcs) {
-                        if(arc.getArcType() == Arc.TypeOfArc.READARC && sg.isXTPNreadArcDontTakeTokens())  {
-                            continue; //tylko jeżeli w ogóle nie pobieramy tokenów z miejsc, to i ich nie zwracamy...
-                        }
-                        
-                        
-                        arc.setSimulationForwardDirection(true); //zawsze dla tego symulatora (nie działamy wstecz)
-                        arc.setTransportingTokens(true);
-                        PlaceXTPN place = (PlaceXTPN) arc.getStartNode(); //miejsce, z którego zabieramy
-                        if(arc.getArcType() == TypeOfArc.INHIBITOR) {
-                            arc.setTransportingTokens(false);
-                        }  else { //teraz określamy ile zabrać
-                            if(arc.getArcType() == Arc.TypeOfArc.READARC && sg.isXTPNreadArcDontTakeTokens()) {
-                                continue; //nie zabieraj tokenu!
-                            }
-                            
-                            int weight = arc.getWeight();
-                            if(transition.fpnExtension.isFunctional()) {
-                                weight = FunctionsTools.getFunctionalArcWeight(transition, arc, place);
-                            }
-                            //zapisz aktualne czasy zabieranych tokenów
-                            ArrayList<Double> removedTokens = place.removeTokensForProduction_XTPN(weight, 0, engineXTPN.getGenerator());
-                            if(arc.getArcType() == TypeOfArc.READARC) {
-                                transition.readArcReturnVector.add(new TransitionXTPN.TokensBack(place, weight, removedTokens));
-                            }
-                        }
-                    }
-                    launchedXTPN.add(transition);
-                } else {
-                    transition.deactivateTransitionXTPN(true);
-                    transition.setActivationStatusXTPN(false);
-                    transition.setProductionStatus_xTPN(false);
-                    for(Arc arc : transition.getOutputArcs()) {
-                        arc.arcXTPNbox.setXTPNprodStatus(false);
-                    }
-                    producingTokensTransitionsAll.remove(transition);
-                }
-            }
-
-            //mechanizm bezpieczeństwa, COŚ musi się uruchomić w tym kroku, jeżeli tutaj jesteśmy:
-            boolean mustFireSOMETHING = false;
-            int activatedXTPN = consumingTokensTransitionsXTPN.size();
-            int producedXTPN = producingTokensTransitionsAll.size() - 1;
-            //minus 1, bo ta sama tranzycja w consumingTokensTransitionsClassical na pewno jest w producingTokensTransitionsAll
-            //skoro to klasyczna (NAWET, gdy jest wejściowa)
-            double time = infoNode.timeToChange;
-
-            if(activatedXTPN == 0 && producedXTPN == 0 && time == 0.0) { //XTPN components - dead
-                mustFireSOMETHING = true;
-            }
-            int fireClassSoFar = 0;
-
-            //for (TransitionXTPN transition : consumingTokensTransitionsClassical) { //lista tych, które zabierają tokeny
-            for (Iterator<TransitionXTPN> iteratorTrans = consumingTokensTransitionsClassical.iterator(); iteratorTrans.hasNext(); ) {
-                TransitionXTPN transition = iteratorTrans.next();
-
-                if(mustFireSOMETHING && fireClassSoFar == 0) {
-                    //czyli: MUSIMY coś uruchomić i jeszcze NIC nie uruchomiliśmy:
-                    //NIC... najważniejszy, że else zostanie zignorowany, potem już możemy być uczciwi
-                } else { //tu bawimy się w bycie uczciwym (chyba, że tranzycja immediate)
-                    if ((engineXTPN.getGenerator().nextInt(100) < 50) && !transition.isImmediateXTPN()) {
-                        //non immediate classical: 50% chances to fire
-                        transition.deactivateTransitionXTPN(true);
-                        producingTokensTransitionsAll.remove(transition);
-                        iteratorTrans.remove();
-                        continue;
-                    }
-                }
-
-                if(transition.isActiveTransitionXTPN(sg.getCalculationsAccuracy())) { //jeżeli jest aktywna, to zabieramy tokeny
-                    fireClassSoFar++;
-                    transition.setLaunching(true);
-                    arcs = transition.getInputArcs();
-                    for (Arc arc : arcs) {
-                        arc.setSimulationForwardDirection(true); //zawsze dla tego symulatora
-                        arc.setTransportingTokens(true);
-                        PlaceXTPN place = (PlaceXTPN) arc.getStartNode(); //miejsce, z którego zabieramy
-                        if(arc.getArcType() == TypeOfArc.INHIBITOR) {
-                            arc.setTransportingTokens(false);
-                        }  else { //teraz określamy ile
-                            int weight = arc.getWeight();
-                            if(transition.fpnExtension.isFunctional()) {
-                                weight = FunctionsTools.getFunctionalArcWeight(transition, arc, place);
-                            }
-                            place.removeTokensForProduction_XTPN(weight, 0, engineXTPN.getGenerator());
-                        }
-                    }
-                    launchedClassical.add(transition);
-                } else {
-                    transition.deactivateTransitionXTPN(true);
-                    producingTokensTransitionsAll.remove(transition);
-                }
-            }
-            launchedTransitions.add(launchedXTPN);
-            launchedTransitions.add(launchedClassical);
-            return launchedTransitions;
+            return engineXTPN.consumeTokensSubphase(consumingTokensTransitionsXTPN,
+                    consumingTokensTransitionsClassical, producingTokensTransitionsAll, infoNode.timeToChange);
         }
 
         /**
@@ -662,7 +550,7 @@ public class GraphicalSimulatorXTPN {
                 for (Arc arc : arcs) { //read arc...
                     if(arc.getArcType() == TypeOfArc.INHIBITOR )
                         continue;
-                    if(arc.getArcType() == Arc.TypeOfArc.READARC && sg.isXTPNreadArcDontTakeTokens())  {
+                    if(arc.getArcType() == TypeOfArc.READARC && sg.isXTPNreadArcDontTakeTokens())  {
                         continue; //tylko jeżeli w ogóle nie pobieramy tokenów z miejsc, to i ich nie zwracamy...
                     }
 

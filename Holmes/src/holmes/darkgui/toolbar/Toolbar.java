@@ -63,6 +63,8 @@ public class Toolbar extends JPanel {
         this.add(s2);
         
         createAnalysisBar();
+
+        this.add(holmes.petrinet.simulators.xtpn.XTPNBatchTests.button(overlord));
     }
 
     /**

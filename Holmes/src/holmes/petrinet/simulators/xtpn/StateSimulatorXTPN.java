@@ -38,8 +38,8 @@ public class StateSimulatorXTPN implements Runnable {
     ArrayList<ArrayList<TransitionXTPN>> transitionsAfterSubtracting = new ArrayList<>();
     
     private int simulationType;    //aktywny tryb symulacji
-    private boolean readyToSimulate = false;
-    private boolean terminate = false;
+    private volatile boolean readyToSimulate = false;
+    private volatile boolean terminate = false;
     public double simStepsCounter = 0;
     public double simTimeCounter = 0;
     public double simLastTimeChange = 0.0;
@@ -178,20 +178,22 @@ public class StateSimulatorXTPN implements Runnable {
      * Główna metoda przetwarzająca krok symulacji oraz zapisująca historię stanów tranzycji.
      * @return (<b>ArrayList[ArrayList[Double]]</b>) - dwa wektory: placesTokensVector oraz placesTimeVector.
      */
-    private ArrayList<ArrayList<Double>> processSimStep() {
+    protected ArrayList<ArrayList<Double>> processSimStep() {
         ArrayList<Double> placesTokensVector = new ArrayList<>();
         ArrayList<Double> placesTimeVector = new ArrayList<>();
         ArrayList<ArrayList<Double>> placesResultVectors = new ArrayList<>();
         placesResultVectors.add(placesTokensVector);
         placesResultVectors.add(placesTimeVector);
 
-        ArrayList<SimulatorEngineXTPN.NextXTPNstep> classicalInputTransitions = engineXTPN.revalidateNetState();
-        nextXTPNsteps = engineXTPN.computeNextState();
-        nextXTPNsteps.set(4, classicalInputTransitions);
-        nextXTPNsteps.get(6).get(0).changeType += classicalInputTransitions.size();
+        nextXTPNsteps = engineXTPN.nextStep();
         infoNode = nextXTPNsteps.get(6).get(0);
         if (infoNode.changeType == 0) {
             terminate = true;
+        } else if (infoNode.timeToChange == 0 && engineXTPN.noTimeProgress()
+                && sg.isTimeSimulation_XTPN()) {
+            // Dla czasowych metod pomocniczych, które nie przechodzą przez serię.
+            terminate = true;
+            overlord.log("xTPN: 10000 kolejnych kroków bez upływu czasu. Wynik częściowy.", "error", true);
         }
 
         engineXTPN.updateNetTime(infoNode.timeToChange);
@@ -219,7 +221,7 @@ public class StateSimulatorXTPN implements Runnable {
 
         for (TransitionXTPN trans : producingTokensTransitionsAll) {
             trans.simHistoryXTPN.simFiredState++; //wyprodukowały coś w tym kroku, state=3
-            if (trans.isBetaModeActive()) { // wcześniej była w fazie produkcji (DPN/XTPN)
+            if (trans.isBetaModeActive() && (trans.isAlphaModeActive() || trans.isInputTransition())) {
                 trans.simHistoryXTPN.simProductionState++;
                 trans.simHistoryXTPN.simProductionTime += infoNode.timeToChange;
 
@@ -272,7 +274,7 @@ public class StateSimulatorXTPN implements Runnable {
             if (stateChangedTransitions.contains(trans)) //już przetworzona
                 continue;
 
-            if (trans.isActivated_xTPN()) { //jeśli aktywna:
+            if (engineXTPN.wasActiveDuringStep(trans)) { // przed zmianą na końcu przedziału
                 trans.simHistoryXTPN.simActiveState++;
                 trans.simHistoryXTPN.simActiveTime += infoNode.timeToChange;
 
@@ -327,110 +329,8 @@ public class StateSimulatorXTPN implements Runnable {
      * <b>launchedXTPN</b> (.get(0)), <b>launchedClassical</b> (.get(1)) oraz <b>deactivated</b> (.get(2)).
      */
     public ArrayList<ArrayList<TransitionXTPN>> consumeTokensSubphase() {
-        ArrayList<ArrayList<TransitionXTPN>> launchedTransitions = new ArrayList<>();
-        ArrayList<TransitionXTPN> launchedXTPN = new ArrayList<>();
-        ArrayList<TransitionXTPN> launchedClassical = new ArrayList<>();
-        ArrayList<TransitionXTPN> deactivated = new ArrayList<>();
-        ArrayList<Arc> arcs;
-
-        //dla : consumingTokensTransitionsXTPN
-        //oraz osobno: consumingTokensTransitionsClassical
-
-        for (TransitionXTPN transition : consumingTokensTransitionsXTPN) { //lista tych, które zabierają tokeny
-            if (transition.isActiveTransitionXTPN(sg.getCalculationsAccuracy())) { //jeżeli jest aktywna, to zabieramy tokeny
-                //transition.setLaunching(true);
-                arcs = transition.getInputArcs();
-                for (Arc arc : arcs) {
-                    //arc.setSimulationForwardDirection(true); //zawsze dla tego symulatora (nie działamy wstecz)
-                    //arc.setTransportingTokens(true);
-                    PlaceXTPN place = (PlaceXTPN) arc.getStartNode(); //miejsce, z którego zabieramy
-                    if (arc.getArcType() == Arc.TypeOfArc.INHIBITOR) {
-                        //TODO: implement maybe?
-                        //arc.setTransportingTokens(false);
-                    } else { //teraz określamy ile zabrać
-                        if(arc.getArcType() == Arc.TypeOfArc.READARC && sg.isXTPNreadArcDontTakeTokens()) { 
-                            continue; //nie zabieraj tokenu!
-                        }
-                        
-                        int weight = arc.getWeight();
-                        if (transition.fpnExtension.isFunctional()) {
-                            weight = FunctionsTools.getFunctionalArcWeight(transition, arc, place);
-                        }
-                        ArrayList<Double> removedTokens = place.removeTokensForProduction_XTPN(weight, 0, engineXTPN.getGenerator());
-                        if(arc.getArcType() == Arc.TypeOfArc.READARC) {
-                            transition.readArcReturnVector.add(new TransitionXTPN.TokensBack(place, weight, removedTokens));
-                        }
-                    }
-                }
-                launchedXTPN.add(transition);
-            } else {
-                deactivated.add(transition);
-
-                transition.deactivateTransitionXTPN(false);
-                transition.setActivationStatusXTPN(false);
-                transition.setProductionStatus_xTPN(false);
-                producingTokensTransitionsAll.remove(transition);
-            }
-        }
-
-        //mechanizm bezpieczeństwa, COŚ musi się uruchomić w tym kroku, jeżeli tutaj jesteśmy:
-        boolean mustFireSOMETHING = false;
-        int activatedXTPN = consumingTokensTransitionsXTPN.size();
-        int producedXTPN = producingTokensTransitionsAll.size() - 1;
-        //minus 1, bo ta sama tranzycja w consumingTokensTransitionsClassical na pewno jest w producingTokensTransitionsAll
-        //skoro to klasyczna (NAWET, gdy jest wejściowa)
-        double time = infoNode.timeToChange;
-
-        if (activatedXTPN == 0 && producedXTPN == 0 && time == 0.0) { //XTPN components - dead
-            mustFireSOMETHING = true;
-        }
-
-        int fireClassSoFar = 0;
-        for (Iterator<TransitionXTPN> iteratorTrans = consumingTokensTransitionsClassical.iterator(); iteratorTrans.hasNext(); ) {
-            TransitionXTPN transition = iteratorTrans.next();
-
-            if (mustFireSOMETHING && fireClassSoFar == 0) {
-                //czyli: MUSIMY coś uruchomić i jeszcze NIC nie uruchomiliśmy:
-                //NIC... najważniejszy, że else zostanie zignorowany, potem już możemy być uczciwi
-            } else { //tu bawimy się w bycie uczciwym (chyba, że tranzycja immediate)
-                if ((engineXTPN.getGenerator().nextInt(100) < 50) && !transition.isImmediateXTPN()) {
-                    //non immediate classical: 50% chances to fire
-                    transition.deactivateTransitionXTPN(false);
-                    producingTokensTransitionsAll.remove(transition);
-                    iteratorTrans.remove();
-                    continue;
-                }
-            }
-            if (transition.isActiveTransitionXTPN(sg.getCalculationsAccuracy())) { //jeżeli jest aktywna, to zabieramy tokeny
-                fireClassSoFar++;
-                transition.setLaunching(true);
-                arcs = transition.getInputArcs();
-                for (Arc arc : arcs) {
-                    //arc.setSimulationForwardDirection(true); //zawsze dla tego symulatora
-                    //arc.setTransportingTokens(true);
-                    PlaceXTPN place = (PlaceXTPN) arc.getStartNode(); //miejsce, z którego zabieramy
-                    if (arc.getArcType() == Arc.TypeOfArc.INHIBITOR) {
-                        //TODO: implement maybe?
-                        //arc.setTransportingTokens(false);
-                    } else { //teraz określamy ile
-                        int weight = arc.getWeight();
-                        if (transition.fpnExtension.isFunctional()) {
-                            weight = FunctionsTools.getFunctionalArcWeight(transition, arc, place);
-                        }
-                        place.removeTokensForProduction_XTPN(weight, 0, engineXTPN.getGenerator());
-                    }
-                }
-                launchedClassical.add(transition);
-            } else {
-                deactivated.add(transition);
-                transition.deactivateTransitionXTPN(false);
-                producingTokensTransitionsAll.remove(transition);
-            }
-        }
-        launchedTransitions.add(launchedXTPN);
-        launchedTransitions.add(launchedClassical);
-        launchedTransitions.add(deactivated);
-        return launchedTransitions;
+        return engineXTPN.consumeTokensSubphase(consumingTokensTransitionsXTPN,
+                consumingTokensTransitionsClassical, producingTokensTransitionsAll, infoNode.timeToChange);
     }
 
     /**
@@ -448,8 +348,10 @@ public class StateSimulatorXTPN implements Runnable {
                 backupState_MultisetM.addMultiset_K_toMultiset_M(fakeMultiset, 0);
             }
         }
+        engineXTPN.resetStep();
         for (TransitionXTPN trans : transitions) {
-            trans.deactivateTransitionXTPN(false);
+            trans.resetTimeVariables_xTPN();
+            trans.simHistoryXTPN.resetSimVariables_XTPN();
             trans.simHistoryXTPN.cleanHistoryVectors();
         }
     }
@@ -471,10 +373,11 @@ public class StateSimulatorXTPN implements Runnable {
                 place.setTokensNumber((int) tokensNo);
             }
         }
+        engineXTPN.resetStep();
         for (TransitionXTPN trans : transitions) {
-            trans.deactivateTransitionXTPN(false);
+            trans.resetTimeVariables_xTPN();
             trans.simHistoryXTPN.resetSimVariables_XTPN();
-            trans.simHistoryXTPN.cleanHistoryVectors(); //TODO
+            trans.simHistoryXTPN.cleanHistoryVectors();
         }
     }
 
@@ -635,6 +538,10 @@ public class StateSimulatorXTPN implements Runnable {
         int step = 0;
         if (ownSettings.isTimeSimulation_XTPN()) {
             while (simTimeCounter < ownSettings.getSimTime_XTPN()) {
+                if (engineXTPN.noTimeProgress()) {
+                    overlord.log("xTPN: 10000 kolejnych kroków bez upływu czasu. Wynik częściowy.", "error", true);
+                    break;
+                }
                 if (terminate)
                     break;
                 processSimStep();
@@ -676,6 +583,19 @@ public class StateSimulatorXTPN implements Runnable {
      * @return (<b>QuickSimMatrix</b>) obiekt danych z wynikami.
      */
     public StateSimDataContainer simulateNet() {
+        // Wcześniejsze wersje obu pętli zachowałem niżej z przyrostkiem Old.
+        return simulateSeries(sg.isTimeSimulation_XTPN());
+    }
+    
+    public StateSimDataContainer simulateNetSteps() {
+        return simulateSeries(false);
+    }
+    
+    public StateSimDataContainer simulateNetTime() {
+        return simulateSeries(true);
+    }
+    
+    private StateSimDataContainer simulateSeries(boolean byTime) {
         StateSimDataContainer resMatrix = new StateSimDataContainer();
         if (!readyToSimulate) {
             JOptionPane.showMessageDialog(null, lang.getText("SSXTPN_entry001"),
@@ -684,25 +604,21 @@ public class StateSimulatorXTPN implements Runnable {
         }
 
         createBackupState(); //zapis p-stanu
-
-        if(sg.isTimeSimulation_XTPN()) {
-            resMatrix = simulateNetTime();
-        } else {
-            resMatrix = simulateNetSteps();
+        try {
+            return new XTPNStateSeries(this, engineXTPN, sg, transitions, places,
+                    () -> !readyToSimulate).simulate(byTime);
+        } finally {
+            readyToSimulate = false;
+            terminate = false;
+            restoreInternalMarkingZero();
         }
-
-        SimulatorGlobals ssg = overlord.simSettings;
-
-        readyToSimulate = false;
-        restoreInternalMarkingZero(); //restore p-state
-        return resMatrix;
     }
 
     /**
      * Metoda symulacji po liczbie kroków.
      * @return (<b>QuickSimMatrix</b>) obiekt danych z wynikami.
      */
-    public StateSimDataContainer simulateNetSteps() {
+    private StateSimDataContainer simulateNetStepsOld() {
         StateSimDataContainer resMatrix = new StateSimDataContainer();
         ArrayList<Double> averageTransFire = new ArrayList<>();
         ArrayList<ArrayList<Double>> tokensInSteps = new ArrayList<>();
@@ -962,7 +878,7 @@ public class StateSimulatorXTPN implements Runnable {
      * Metoda symulacji po czasie. Działa w ramach powtórzeń tak, że piersze powtórzenie wyznacza maks. liczbę kroków symulacji.
      * @return (<b>QuickSimMatrix</b>) obiekt danych z wynikami.
      */
-    public StateSimDataContainer simulateNetTime() {
+    private StateSimDataContainer simulateNetTimeOld() {
         StateSimDataContainer resMatrix = new StateSimDataContainer();
         ArrayList<Double> averageTransFire = new ArrayList<>();
         ArrayList<ArrayList<Double>> tokensInSteps = new ArrayList<>();
