@@ -315,13 +315,14 @@ public class GraphPanel extends JComponent {
 			}
 		}
 		
-		for (Node n : getNodes()) {
-			n.draw(g2d, this.sheetId, eds);	
-		}
-		
+		// Kolejność na ekranie jest niezależna od kolejności w pliku i w macierzach.
+		ArrayList<Node> paintOrder = new ArrayList<>(getNodes());
+		paintOrder.sort(java.util.Comparator.comparingInt(Node::getID));
+		for (Node n : paintOrder)
+			n.draw(g2d, this.sheetId, eds);
+
 		ArrayList<ArrayList<Node>> elements = petriNet.getPNelements();
-		
-		for (Node n : getNodes()) {
+		for (Node n : paintOrder) {
 			n.drawName(g2d, this.sheetId, elements.get(0), elements.get(1), elements.get(2), elements.get(3));
 		}
 		
@@ -975,8 +976,20 @@ public class GraphPanel extends JComponent {
 		JOptionPane.showMessageDialog(this, message, "Portal editing", JOptionPane.WARNING_MESSAGE);
 	}
 
-	private boolean portalEditBlocked() {
-		String msg = "Stop the simulation before editing portals.";
+	boolean removePortalBreaks() {
+		Object[] options = {"Keep", "Remove"};
+		return JOptionPane.showOptionDialog(this, "Keep or remove the existing breakpoints?",
+				"Arc breakpoints", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
+				null, options, options[0]) == 1;
+	}
+
+	void showReadArcInfo(String message) {
+		JOptionPane.showOptionDialog(this, message, "Read arc created", JOptionPane.DEFAULT_OPTION,
+				JOptionPane.INFORMATION_MESSAGE, null, new Object[]{"OK"}, "OK");
+	}
+
+	boolean portalEditBlocked() {
+		String msg = "Stop the simulation before editing portals or paired arcs.";
 		if (isSimulationActive()) {
 			warnPortalEdit(msg);
 			return true;
@@ -997,12 +1010,23 @@ public class GraphPanel extends JComponent {
 
 		String oldPath = PortalEdits.describe(arc.getStartLocation()) + " -> " + PortalEdits.describe(arc.getEndLocation());
 		String newPath = PortalEdits.describe(start) + " -> " + PortalEdits.describe(end);
-		String what = arc.getArcType() == TypeOfArc.READARC ? "both directions of the read arc" : "this arc";
+		Arc partner = arc.getVisualPartner();
+		String what = arc.isDoubleArc() ? "both directions of the double arc"
+				: partner != null ? "both directions of the read arc" : "this arc";
 		if (!confirmPortalEdit("Move existing arc", "An arc already exists:\n" + oldPath
 				+ "\n\nMove " + what + " to the following locations?\n" + newPath) || portalEditBlocked())
 			return;
 
-		if (PortalEdits.redirect(this, arc, start, end, mode)) {
+		boolean hasBreaks = !arc.accessBreaks().isEmpty() || (partner != null && !partner.accessBreaks().isEmpty());
+		boolean remove = hasBreaks && removePortalBreaks();
+		if (portalEditBlocked())
+			return;
+		if (arc.getVisualPartner() == partner && PortalEdits.redirect(this, arc, start, end, mode)) {
+			if (remove) {
+				arc.clearBreakPoints();
+				if (partner != null)
+					partner.clearBreakPoints();
+			}
 			overlord.markNetChange();
 			repaint();
 		} else {
@@ -1486,13 +1510,8 @@ public class GraphPanel extends JComponent {
 				} else if(arcType == DrawModes.XINHIBITOR) {
 					drawnArc = new Arc(clickedLocation, TypeOfArc.INHIBITOR);
 					drawnArc.arcXTPNbox.setXTPNinhibitorStatus(true);
-				}else if(arcType == DrawModes.READARC) {
-					if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
-						JOptionPane.showMessageDialog(null, lang.getText("GP_entry015"),
-								lang.getText("GP_entry016"), JOptionPane.WARNING_MESSAGE);
-					} else {
-						drawnArc = new Arc(clickedLocation, TypeOfArc.READARC);
-					}
+				} else if (arcType == DrawModes.READARC) {
+					drawnArc = new Arc(clickedLocation, TypeOfArc.READARC);
 				} else if(arcType == DrawModes.ARC_INHIBITOR) {
 					if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
 						JOptionPane.showMessageDialog(null, lang.getText("GP_entry017"),
@@ -1586,20 +1605,6 @@ public class GraphPanel extends JComponent {
 					boolean proceed = true;
 
 					boolean duplicate = isArcDuplicated(drawnArc.getStartLocation(), clickedLocation);
-					if (!duplicate && isReverseArcPresent(drawnArc.getStartLocation(), clickedLocation)) {
-						if(arcType == DrawModes.ARC) {
-							//JOptionPane.showMessageDialog(null, "Please use Read Arc drawing mode to draw a read-arc!", "Problem", JOptionPane.WARNING_MESSAGE);
-							//proceed = true;
-						} else if(arcType == DrawModes.READARC) {
-							JOptionPane.showMessageDialog(null, lang.getText("GP_entry025"), lang.getText("problem"),
-									JOptionPane.WARNING_MESSAGE);
-							proceed = false;
-						} else {
-							//JOptionPane.showMessageDialog(null, "Non-standard arc leading in reverse direction!", "Problem", 
-							//	JOptionPane.WARNING_MESSAGE);
-							//proceed = false;
-						}
-					}
 
 					if(clickedLocation.getSheetID() > 0) {
 						ArrayList<MetaNode> metas = overlord.getWorkspace().getProject().getMetaNodes();
@@ -1630,53 +1635,9 @@ public class GraphPanel extends JComponent {
 									JOptionPane.WARNING_MESSAGE);
 							clearDrawnArc();
 						} else {
-							//overlord.getWorkspace().getProject().restoreMarkingZero();
-							TypeOfArc thisArc = convertType(arcType);
-							
-							Arc arc = new Arc(IdGenerator.getNextId(), drawnArc.getStartLocation(), clickedLocation, thisArc);
-							
-							if(arcType == DrawModes.ARC) {
-								if(arc.getArcType() != TypeOfArc.READARC) //ważne dla tworzenia read-arc poprzez nałożenie ręczne 2 łuków!
-									arc.setArcType(TypeOfArc.NORMAL); 
-								getArcs().add(arc);
-							} else if(arcType == DrawModes.XARC) {
-								if(arc.getArcType() != TypeOfArc.READARC)
-									arc.setArcType(TypeOfArc.NORMAL);
-								arc.arcXTPNbox.setXTPNstatus(true);
-								getArcs().add(arc);
-							} else if(arcType == DrawModes.XINHIBITOR) {
-								arc.setArcType(TypeOfArc.INHIBITOR);
-								arc.arcXTPNbox.setXTPNinhibitorStatus(true);
-								getArcs().add(arc);
-							} else if(arcType == DrawModes.READARC) {
-								//arc.setArcType(TypesOfArcs.INHIBITOR);
-								getArcs().add(arc);
-								Arc arc2 = new Arc(IdGenerator.getNextId(), clickedLocation, drawnArc.getStartLocation(), TypeOfArc.READARC);
-								getArcs().add(arc2);
-								arc.setArcType(TypeOfArc.READARC);
-								arc2.setArcType(TypeOfArc.READARC);
-							} else if(arcType == DrawModes.ARC_INHIBITOR) {
-								arc.setArcType(TypeOfArc.INHIBITOR);
-								//arc.clearBreakPoints();
-								getArcs().add(arc);
-							} else if(arcType == DrawModes.ARC_RESET) {
-								arc.setArcType(TypeOfArc.RESET);
-								getArcs().add(arc);
-							} else if(arcType == DrawModes.ARC_EQUAL) {
-								arc.setArcType(TypeOfArc.EQUAL);
-								getArcs().add(arc);
-							} else if(arcType == DrawModes.CARC) {
-								arc.setArcType(TypeOfArc.COLOR);
-								getArcs().add(arc);
-							}
+							ElementLocation start = drawnArc.getStartLocation();
 							clearDrawnArc();
-
-//							int arcSheet = arc.getStartLocation().getSheetID();
-//							if(arcSheet > 0) {
-//								overlord.subnetsHQ.addMetaArc(arc);
-//							}
-							overlord.reset.reset2ndOrderData(true);
-							overlord.markNetChange();
+							ArcPairEditor.finish(GraphPanel.this, start, clickedLocation, arcType);
 						}
 					}
 					else {
@@ -1894,8 +1855,10 @@ public class GraphPanel extends JComponent {
 	}
 
 	public TypeOfArc convertType(DrawModes arcType) {
-		if(arcType == DrawModes.ARC_INHIBITOR)
+		if (arcType == DrawModes.ARC_INHIBITOR || arcType == DrawModes.XINHIBITOR)
 			return TypeOfArc.INHIBITOR;
+		else if (arcType == DrawModes.CARC)
+			return TypeOfArc.COLOR;
 		else if(arcType == DrawModes.ARC_EQUAL)
 			return TypeOfArc.EQUAL;
 		else if(arcType == DrawModes.ARC_RESET)

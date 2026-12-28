@@ -156,8 +156,10 @@ public class ProjectWriter {
 		}
 	}
 
-	/** Tylko niezależne NORMAL w przeciwnych kierunkach między dokładnie tymi samymi EL. */
+	/** Jawna para DOUBLE oraz niezależne przeciwne NORMAL ze starszych importerów. */
 	private String directedSuffix(Arc arc) {
+		if (arc.isDoubleArc())
+			return "_DIRECTED";
 		if (arc.getEndLocation() == null || arc.getArcType() != TypeOfArc.NORMAL || arc.getPairedArc() != null)
 			return "";
 		for (Arc other : arc.getEndLocation().getOutArcs()) {

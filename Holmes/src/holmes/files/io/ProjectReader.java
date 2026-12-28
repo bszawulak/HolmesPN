@@ -5,6 +5,8 @@ import java.awt.Point;
 import java.io.*;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.stream.Collectors;
 
 import holmes.darkgui.GUIManager;
@@ -510,13 +512,18 @@ public class ProjectReader {
 			while(!((buffer.readLine()).contains("<Arcs data block>"))) //przewiń do łuków
 				;
 
+			int firstArc = arcs.size();
+			HashSet<Arc> directed = new HashSet<>();
 			while(!(line = buffer.readLine()).contains("Arcs data block end")) {
 				Arc newArc = parseArcLine(line, places, transitions, metanodes);
 				if(newArc != null) {
 					arcsProcessed++;
 					arcs.add(newArc);
+					if (line.contains("_DIRECTED"))
+						directed.add(newArc);
 				}
 			}
+			restoreArcPairs(firstArc, directed);
 			
 			for(Transition transition : transitions) { //aktywacja wektorów funkcji
 				transition.fpnExtension.checkFunctions(arcs, places);
@@ -1452,6 +1459,71 @@ public class ProjectReader {
 		}
 	}
 	
+	/** Para dotyczy węzłów na danym arkuszu. Pierwszy rekord określa oba EL. */
+	private void restoreArcPairs(int firstArc, HashSet<Arc> directed) {
+		record PairKey(Node place, Node transition, int sheet) {}
+		LinkedHashMap<PairKey, ArrayList<Arc>> groups = new LinkedHashMap<>();
+		for (int i = firstArc; i < arcs.size(); i++) {
+			Arc arc = arcs.get(i);
+			if (arc.getArcType() != TypeOfArc.NORMAL && arc.getArcType() != TypeOfArc.READARC)
+				continue;
+			Node start = arc.getStartNode(), end = arc.getEndNode();
+			int sheet = arc.getStartLocation().getSheetID();
+			if (sheet != arc.getEndLocation().getSheetID()
+					|| !(start instanceof Place && end instanceof Transition
+							|| start instanceof Transition && end instanceof Place)) {
+				keepSingleArc(arc);
+				continue;
+			}
+			PairKey key = start instanceof Place ? new PairKey(start, end, sheet) : new PairKey(end, start, sheet);
+			groups.computeIfAbsent(key, k -> new ArrayList<>(2)).add(arc);
+		}
+
+		for (ArrayList<Arc> group : groups.values()) {
+			Arc first = group.get(0);
+			if (group.size() != 2 || first.getStartNode() != group.get(1).getEndNode()) {
+				for (Arc arc : group)
+					keepSingleArc(arc);
+				continue;
+			}
+			Arc second = group.get(1);
+			boolean split = first.getStartLocation() != second.getEndLocation()
+					|| first.getEndLocation() != second.getStartLocation();
+			boolean readTag = first.getArcType() == TypeOfArc.READARC || second.getArcType() == TypeOfArc.READARC;
+			boolean asDouble = directed.contains(first) || directed.contains(second)
+					|| first.getWeight() != second.getWeight() || (split && !readTag);
+			if (split)
+				alignReverseArc(first, second);
+			Arc.restorePair(first, second, asDouble);
+			if (split || (readTag && asDouble))
+				overlord.log("Loaded " + first.getStartNode().getName() + " <-> " + first.getEndNode().getName()
+						+ " as a " + (asDouble ? "double arc" : "read arc")
+						+ (split ? " at the first stored locations" : "") + ". Both weights were preserved.", "warning", true);
+		}
+	}
+
+	/** Brak jednoznacznego partnera nie upoważnia do dodania ani usunięcia łuku. */
+	private void keepSingleArc(Arc arc) {
+		if (arc.getArcType() == TypeOfArc.READARC) {
+			arc.setArcType(TypeOfArc.NORMAL);
+			overlord.log("No unique reverse arc for " + arc.getStartNode().getName() + " -> "
+					+ arc.getEndNode().getName() + ". Kept this arc as a normal arc.", "warning", true);
+		}
+	}
+
+	private void alignReverseArc(Arc first, Arc second) {
+		if (second.getStartLocation() != first.getEndLocation()) {
+			second.getStartLocation().removeOutArc(second);
+			second.modifyStartLocation(first.getEndLocation());
+			second.getStartLocation().addOutArc(second);
+		}
+		if (second.getEndLocation() != first.getStartLocation()) {
+			second.getEndLocation().removeInArc(second);
+			second.modifyEndLocation(first.getStartLocation());
+			second.getEndLocation().addInArc(second);
+		}
+	}
+
 	/**
 	 * Metoda czytające dane o łukach z pliku projektu Holmes.
 	 * @param line String - ostatnio przeczytana linia
@@ -1470,12 +1542,12 @@ public class ProjectReader {
 			String[] tab = line.split(";");
 
 			String typeLine = tab[0];
-			boolean inferReadArc = !typeLine.endsWith("_DIRECTED");
 			TypeOfArc arcType = TypeOfArc.NORMAL;
 			if(typeLine.contains("COLOR")) {
 				arcType = TypeOfArc.COLOR;
 			} else if(typeLine.contains("READARC")) {
 				arcType = TypeOfArc.READARC;
+				XTPNarc = XTPNdataMode;
 			} else if(typeLine.contains("INHIBITOR")) {
 				arcType = TypeOfArc.INHIBITOR;
 			} else if(typeLine.contains("RESET")) {
@@ -1563,7 +1635,7 @@ public class ProjectReader {
 					
 					ElementLocation pEL = places.get(placeIndex).getElementLocations().get(placeElLoc);
 					ElementLocation tEL = transitions.get(transIndex).getElementLocations().get(transElLoc);
-					Arc newArc = new Arc(pEL, tEL, "", weight, arcType, inferReadArc);
+					Arc newArc = new Arc(pEL, tEL, "", weight, arcType, false);
 					if(XTPNarc)
 						newArc.arcXTPNbox.setXTPNstatus(true);
 					if(XTPNinh)
@@ -1669,7 +1741,7 @@ public class ProjectReader {
 						
 						ElementLocation tEL = transitions.get(transIndex).getElementLocations().get(transElLoc);
 						ElementLocation pEL = places.get(placeIndex).getElementLocations().get(placeElLoc);
-						Arc newArc = new Arc(tEL, pEL, "", weight, arcType, inferReadArc);
+						Arc newArc = new Arc(tEL, pEL, "", weight, arcType, false);
 						if(XTPNarc)
 							newArc.arcXTPNbox.setXTPNstatus(true);
 						if(XTPNinh)

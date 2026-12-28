@@ -80,5 +80,8 @@ public class ArcPopupMenu extends NodePopupMenu {
 		}.yesWeCan(a));
 		menuItem.setEnabled(notMetaArc);
 		add(menuItem);
+
+		if (a.getArcType() == Arc.TypeOfArc.READARC && a.getPairedArc() != null)
+			this.addMenuItem("Create double arc", "", e -> holmes.graphpanel.ArcPairEditor.createDoubleArc(a));
 	}
 }

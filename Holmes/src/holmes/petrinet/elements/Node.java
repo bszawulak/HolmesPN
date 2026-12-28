@@ -557,7 +557,12 @@ public abstract class Node extends PetriNetElement {
 	 * 		której obszar rysowania zawiera wybrany punkt na wybranym arkuszu.
 	 */
 	public ElementLocation getLocationWhichContains(Point point, int sheetId, int additionalRange) {
-		for (ElementLocation e : this.getNodeLocations(sheetId)) {
+		// Ostatnia narysowana lokalizacja jest na wierzchu.
+		ArrayList<ElementLocation> locations = getElementLocations();
+		for (int i = locations.size() - 1; i >= 0; i--) {
+			ElementLocation e = locations.get(i);
+			if (e.getSheetID() != sheetId)
+				continue;
 			if (e.getPosition().x - getRadius() - additionalRange < point.x && e.getPosition().y - getRadius() - additionalRange < point.y
 					&& e.getPosition().x + getRadius() + additionalRange > point.x && e.getPosition().y + getRadius() + additionalRange > point.y)
 				return e;

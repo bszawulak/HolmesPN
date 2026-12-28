@@ -31,7 +31,7 @@ final class PortalEdits {
 			double distance = p.distanceSq(q);
 			boolean overlaps = node instanceof Place ? distance < diameter * diameter
 					: Math.abs(p.x - q.x) < diameter && Math.abs(p.y - q.y) < diameter;
-			if (overlaps && distance < best) {
+			if (overlaps && distance <= best) {
 				nearest = other;
 				best = distance;
 			}
@@ -41,9 +41,9 @@ final class PortalEdits {
 
 	static String describe(ElementLocation el) {
 		Node node = el.getParentNode();
-		int number = node.getElementLocations().indexOf(el) + 1;
+		String prefix = node.isPortal() ? "portal[" + node.getElementLocations().indexOf(el) + "] " : "";
 		Point p = el.getPosition();
-		return node.getName() + " [EL" + number + " at " + p.x + ", " + p.y + "]";
+		return node.getName() + "[" + prefix + "location: " + p.x + ", " + p.y + "]";
 	}
 
 	private static boolean onSheet(GraphPanel panel, ElementLocation el) {
@@ -88,13 +88,17 @@ final class PortalEdits {
 		return compatible ? match : null;
 	}
 
-	/** Łuk odczytu to dwa obiekty o przeciwnych kierunkach. Nie wolno rozdzielić pary. */
-	private static boolean validPair(Arc a) {
-		Arc b = a.getPairedArc();
-		if (a.getArcType() != TypeOfArc.READARC)
-			return b == null;
-		return b != null && b != a && b.getPairedArc() == a && b.getArcType() == TypeOfArc.READARC
-				&& b.getStartLocation() == a.getEndLocation() && b.getEndLocation() == a.getStartLocation();
+	/** READARC i DOUBLE wymagają dokładnie tych samych dwóch EL. */
+	static boolean validPair(Arc a) {
+		Arc b = a.getVisualPartner();
+		if (b == null)
+			return a.getArcType() != TypeOfArc.READARC;
+		if (b == a || b.getVisualPartner() != a || b.getArcType() != a.getArcType()
+				|| b.getStartLocation() != a.getEndLocation() || b.getEndLocation() != a.getStartLocation())
+			return false;
+		if (a.getArcType() == TypeOfArc.READARC)
+			return a.getPairedArc() == b && b.getPairedArc() == a && a.getWeight() == b.getWeight();
+		return a.getArcType() == TypeOfArc.NORMAL && a.isDoubleArc() && b.isDoubleArc();
 	}
 
 	private static List<Arc> outgoing(ElementLocation el, Arc a) {
@@ -134,7 +138,7 @@ final class PortalEdits {
 	static boolean redirect(GraphPanel panel, Arc a, ElementLocation start, ElementLocation end, DrawModes mode) {
 		if (a == null || findArc(panel, start, end, mode) != a || !canMove(panel, a, start, end))
 			return false;
-		Arc pair = a.getPairedArc();
+		Arc pair = a.getVisualPartner();
 		if (pair != null && (Collections.frequency(panel.getArcs(), pair) != 1
 				|| !canMove(panel, pair, end, start)))
 			return false;
@@ -190,7 +194,11 @@ final class PortalEdits {
 		if (affected.size() != localCount || affected.stream().distinct().count() != localCount)
 			return false;
 
-		// Obie części ewentualnego READARC są już w affected. Każdą przenosimy raz.
+		// Lista ma obejmować obie części każdej pary.
+		for (Arc a : affected) {
+			if (a.getVisualPartner() != null && !affected.contains(a.getVisualPartner()))
+				return false;
+		}
 		for (Arc a : affected) {
 			move(a, a.getStartLocation() == source ? target : a.getStartLocation(),
 					a.getEndLocation() == source ? target : a.getEndLocation());

@@ -1522,27 +1522,19 @@ public final class InvariantsTools {
 	 * @return boolean - true jeśli istnieje łuk podwójny
 	 */
 	public static boolean isDoubleArc(Arc arc) {
-		Node startN = arc.getStartNode();
-		Node endN = arc.getEndNode();
-		
-		for(Arc a : endN.getOutputArcs()) {
-			if(a.getEndNode() == startN) {
-				return true;
-			}
-		}
-		return false;
+		return arc != null && arc.isDoubleArc();
 	}
-	
+
 	public static Arc getPairedArc(Arc arc) {
-		Node startN = arc.getStartNode();
-		Node endN = arc.getEndNode();
-		
-		for(Arc a : endN.getOutputArcs()) {
-			if(a.getEndNode() == startN) {
-				return a;
-			}
+		if (arc == null)
+			return null;
+		// Panel CPN nadal potrzebuje drugiego zestawu wag barw.
+		if (arc.getArcType() == TypeOfArc.COLOR && arc.getEndNode() != null) {
+			for (Arc other : arc.getEndNode().getOutputArcs())
+				if (other.getArcType() == TypeOfArc.COLOR && other.getEndNode() == arc.getStartNode())
+					return other;
 		}
-		return null;
+		return arc.getDoubleArcPartner();
 	}
 	
 	/**

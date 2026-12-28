@@ -405,11 +405,11 @@ public class InvariantsCalculator implements Runnable {
 
 
             int oldValue = globalIncidenceMatrix.get(tPosition).get(pPosition);
-            if (oldValue != 0) { //detekcja łuków podwójnych
-                ArrayList<Integer> hiddenReadArc = new ArrayList<>();
-                hiddenReadArc.add(pPosition);
-                hiddenReadArc.add(tPosition);
-                doubleArcs.add(hiddenReadArc);
+            if (oneArc.isDoubleArc() && oneArc.getStartNode() instanceof Place) {
+                ArrayList<Integer> pair = new ArrayList<>();
+                pair.add(pPosition);
+                pair.add(tPosition);
+                doubleArcs.add(pair);
             }
 
             globalIncidenceMatrix.get(tPosition).set(pPosition, oldValue + incidenceValue); //TODO:... uwaga na to!

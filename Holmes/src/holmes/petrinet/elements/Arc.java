@@ -38,9 +38,10 @@ public class Arc extends PetriNetElement {
     public boolean isTransportingTokens = false;
     private int graphicalSimulationSteps = 0;
     private boolean simulationForwardDirection = true;
-    //read-arc parameters:
+    // READARC ma wspólną wagę. DOUBLE to dwa kierunki NORMAL związane graficznie.
     private Arc pairedArc;
     private boolean isMainArcOfPair = false;
+    private Arc doubleArcPartner;
 
 
     /** Dekompozycja do wora, wór do jeziora. */
@@ -91,7 +92,7 @@ public class Arc extends PetriNetElement {
         this(startPosition, endPosition, comment, weight, type, true);
     }
 
-    /** Przy odczycie jawnie niezależnego łuku NORMAL nie odtwarzamy z niego READARC. */
+    /** false odkłada parowanie do chwili odczytania wszystkich danych projektu. */
     public Arc(ElementLocation startPosition, ElementLocation endPosition, String comment, int weight,
                TypeOfArc type, boolean inferReadArc) {
         this(startPosition, type);
@@ -100,8 +101,8 @@ public class Arc extends PetriNetElement {
         this.checkIsCorect(endPosition);
         this.setComment(comment);
         this.setWeight(weight);
-        if (type != TypeOfArc.NORMAL || inferReadArc)
-            this.lookForArcPair();
+        if (inferReadArc)
+            lookForArcPair(true);
     }
 
     /**
@@ -118,44 +119,53 @@ public class Arc extends PetriNetElement {
         this.breakPoints = new ArrayList<>();
     }
 
-    /**
-     * Metoda sprawdza, czy aktualny łuk jest łukiem odczytu (read-arc). Jeśli tak, ustala wartość obiektu łuku
-     */
+    /** Interaktywne domknięcie przejmuje wagę istniejącego kierunku. */
     private void lookForArcPair() {
-        if (this.getArcType() == TypeOfArc.META_ARC)
+        lookForArcPair(false);
+    }
+
+    private void lookForArcPair(boolean importing) {
+        if (arcType != TypeOfArc.NORMAL && arcType != TypeOfArc.READARC)
             return;
-
-        if (this.getArcType() != TypeOfArc.NORMAL) { //LOAD PROJECT SUBROUTINE
-            if (this.getArcType() == TypeOfArc.READARC) {
-                for (Arc a : this.getEndLocation().getOutArcs()) {
-                    if (a.getEndLocation() == this.getStartLocation()) {
-                        if (a.getArcType() != TypeOfArc.READARC)
-                            continue; //load project purpose
-
-                        a.setMainArcOfPair(true);
-                        a.setPairedArc(this);
-                        this.setPairedArc(a);
-                    }
-                }
+        for (Arc other : getEndLocation().getOutArcs()) {
+            if (other == this || other.getEndLocation() != getStartLocation()
+                    || other.getVisualPartner() != null)
+                continue;
+            if (other.arcType == arcType) {
+                restorePair(other, this, importing && other.weight != weight);
+                return;
             }
-            handleComplexArcGraphics(null);
-            return;
+            if (arcType == TypeOfArc.NORMAL && other.arcType != TypeOfArc.READARC)
+                handleComplexArcGraphics(other);
         }
+    }
 
-        ArrayList<Arc> candidates = this.getEndLocation().getOutArcs();
-        for (Arc a : candidates) {
-            if (a.getEndLocation() == this.getStartLocation()) {
-                if (a.getArcType() != TypeOfArc.NORMAL) {//tylko normal + normal = readarc
-                    handleComplexArcGraphics(a);
-                    continue;
+    /** Pierwszy argument to kierunek istniejący wcześniej lub pierwszy w pliku. */
+    public static void restorePair(Arc first, Arc second, boolean asDouble) {
+        if (first == null || second == null || first == second
+                || first.getStartLocation() == null || first.getEndLocation() == null
+                || first.getStartLocation() != second.getEndLocation()
+                || first.getEndLocation() != second.getStartLocation()
+                || first.getStartLocation().getSheetID() != first.getEndLocation().getSheetID()
+                || !first.acceptsPartner(second) || !second.acceptsPartner(first))
+            throw new IllegalArgumentException("Expected two opposite arcs at the same locations.");
 
-                }
-                a.setMainArcOfPair(true);
-                a.setPairedArc(this);
-                this.setPairedArc(a);
-            }
-        }
-        //TODO: flaga readarc?
+        first.arcType = second.arcType = asDouble ? TypeOfArc.NORMAL : TypeOfArc.READARC;
+        first.pairedArc = asDouble ? null : second;
+        second.pairedArc = asDouble ? null : first;
+        first.doubleArcPartner = asDouble ? second : null;
+        second.doubleArcPartner = asDouble ? first : null;
+        // Writer zapisuje najpierw P → T, chociaż łamana mogła powstać na T → P.
+        boolean useSecondPath = first.breakPoints.isEmpty() && !second.breakPoints.isEmpty();
+        first.isMainArcOfPair = !asDouble && !useSecondPath;
+        second.isMainArcOfPair = !asDouble && useSecondPath;
+        if (!asDouble)
+            second.weight = first.weight;
+    }
+
+    private boolean acceptsPartner(Arc other) {
+        return (arcType == TypeOfArc.NORMAL || arcType == TypeOfArc.READARC)
+                && (getVisualPartner() == null || getVisualPartner() == other);
     }
 
     /**
@@ -199,8 +209,8 @@ public class Arc extends PetriNetElement {
      */
     public void setWeight(int weight) {
         this.weight = weight;
-        //if (pairedArc != null && isMainArcOfPair)
-        //	pairedArc.setWeight(weight);
+        if (arcType == TypeOfArc.READARC && pairedArc != null)
+            pairedArc.weight = weight;
     }
 
     /**
@@ -231,7 +241,7 @@ public class Arc extends PetriNetElement {
             case 3 -> this.arcColoredBox.weight3yellow = w;
             case 4 -> this.arcColoredBox.weight4grey = w;
             case 5 -> this.arcColoredBox.weight5black = w;
-            default -> this.weight = w;
+            default -> setWeight(w);
         }
     }
     
@@ -563,16 +573,17 @@ public class Arc extends PetriNetElement {
         return pairedArc;
     }
 
-    /**
-     * Metoda ustawia wartość pairedArc jeśli łuk jest łukiem odczytu.
-     * @param pairedArc (<b>Arc</b>) łuk odczytu.
-     */
-    private void setPairedArc(Arc pairedArc) {
-        if (this.getArcType() == TypeOfArc.META_ARC)
-            return;
+    public boolean isDoubleArc() {
+        return doubleArcPartner != null;
+    }
 
-        this.pairedArc = pairedArc;
-        this.arcType = TypeOfArc.READARC;
+    public Arc getDoubleArcPartner() {
+        return doubleArcPartner;
+    }
+
+    /** Edycja geometrii i usuwanie obejmują obie części obu rodzajów par. */
+    public Arc getVisualPartner() {
+        return pairedArc != null ? pairedArc : doubleArcPartner;
     }
 
     /**
@@ -581,14 +592,6 @@ public class Arc extends PetriNetElement {
      */
     public boolean isMainArcOfPair() {
         return isMainArcOfPair;
-    }
-
-    /**
-     * Metoda pozwala ustalić wartość flagi, czy łuk jest głównym w parze (read-arc)
-     * @param isMainArcOfPair (<b>boolean</b>) true jeśli jest; false w przeciwnym wypadku.
-     */
-    private void setMainArcOfPair(boolean isMainArcOfPair) {
-        this.isMainArcOfPair = isMainArcOfPair;
     }
 
     /**

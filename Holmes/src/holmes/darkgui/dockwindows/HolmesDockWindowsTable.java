@@ -1210,6 +1210,29 @@ public class HolmesDockWindowsTable extends JPanel {
         panel.repaint();
     }
 
+    private void addPortalId(ElementLocation location, JLabel localId, JLabel globalTitle,
+                             JLabel globalId, int rowWidth) {
+        Node node = location.getParentNode();
+        if (!node.isPortal())
+            return;
+        int index = node.getElementLocations().indexOf(location);
+        if (index < 0)
+            return;
+
+        int x = localId.getX();
+        int y = localId.getY();
+        int h = localId.getHeight();
+        localId.setSize(35, h);
+        globalTitle.setText("gID:");
+        globalTitle.setFont(localId.getFont().deriveFont(Font.BOLD));
+        globalTitle.setBounds(x + 35, y, 30, h);
+        globalId.setBounds(x + 65, y, 40, h);
+        JLabel portalId = new JLabel("portal id: " + index);
+        portalId.setFont(localId.getFont());
+        portalId.setBounds(x + 105, y, rowWidth - 105, h);
+        components.add(portalId);
+    }
+
     //**************************************************************************************
     //*********************************                  ***********************************
     //*********************************     MIEJSCE      ***********************************
@@ -1257,6 +1280,7 @@ public class HolmesDockWindowsTable extends JPanel {
         idLabel4.setBounds(columnB_posX + 60, columnB_Y, 50, 20);
         idLabel4.setFont(normalFont);
         components.add(idLabel4);
+        addPortalId(location, idLabel2, idLabel3, idLabel4, colBCompLength);
 
         // NAME
         JLabel nameLabel = new JLabel(lang.getText("HDWT_entry042place"), JLabel.LEFT);
@@ -1719,6 +1743,7 @@ public class HolmesDockWindowsTable extends JPanel {
         idLabel4.setBounds(columnB_posX + 120, columnB_Y, 50, 20);
         idLabel4.setFont(normalFont);
         components.add(idLabel4);
+        addPortalId(location, idLabel2, idLabel3, idLabel4, colBCompLength);
 
         // XTPN-place NAME
         JLabel nameLabel = new JLabel(lang.getText("HDWT_entry057XTPNplace"), JLabel.LEFT);
@@ -2388,6 +2413,7 @@ public class HolmesDockWindowsTable extends JPanel {
         idLabel4.setBounds(columnB_posX + 60, columnB_Y, 50, 20);
         idLabel4.setFont(normalFont);
         components.add(idLabel4);
+        addPortalId(location, idLabel2, idLabel3, idLabel4, colBCompLength);
 
         // CLASSICAL TRANSITION NAME:
         JLabel nameLabel = new JLabel(lang.getText("HDWT_entry086trans"), JLabel.LEFT);
@@ -2822,6 +2848,7 @@ public class HolmesDockWindowsTable extends JPanel {
         idLabel4.setBounds(columnB_posX + 60, columnB_Y, 50, 20);
         idLabel4.setFont(normalFont);
         components.add(idLabel4);
+        addPortalId(location, idLabel2, idLabel3, idLabel4, colBCompLength);
 
         // COLOR-TRANSITION NAME:
         JLabel nameLabel = new JLabel(lang.getText("HDWT_entry098Ctrans"), JLabel.LEFT);
@@ -3199,6 +3226,7 @@ public class HolmesDockWindowsTable extends JPanel {
         idLabel4.setBounds(columnB_posX + 60, columnB_Y, 50, 20);
         idLabel4.setFont(normalFont);
         components.add(idLabel4);
+        addPortalId(location, idLabel2, idLabel3, idLabel4, colBCompLength);
 
         // SPN TRANSITION NAME:
         JLabel nameLabel = new JLabel(lang.getText("HDWT_entry113SPNtrans"), JLabel.LEFT);
@@ -3657,6 +3685,7 @@ public class HolmesDockWindowsTable extends JPanel {
         idLabel4.setBounds(columnB_posX + 60, columnB_Y, 50, 20);
         idLabel4.setFont(normalFont);
         components.add(idLabel4);
+        addPortalId(location, idLabel2, idLabel3, idLabel4, colBCompLength);
 
         // TIME TRANSITION NAME
         JLabel nameLabel = new JLabel(lang.getText("HDWT_entry125TPNtrans"), JLabel.LEFT);
@@ -4114,6 +4143,7 @@ public class HolmesDockWindowsTable extends JPanel {
         idLabel4.setBounds(columnB_posX + 120, columnB_Y, 50, 20);
         idLabel4.setFont(normalFont);
         components.add(idLabel4);
+        addPortalId(location, idLabel2, idLabel3, idLabel4, colBCompLength);
 
         // XTPN transition name
         JLabel nameLabel = new JLabel(lang.getText("HDWT_entry139XTPNtrans"), JLabel.LEFT);
@@ -5299,6 +5329,17 @@ public class HolmesDockWindowsTable extends JPanel {
     //*********************************                  ***********************************
     //**************************************************************************************
 
+    private void addPairWeightEditor(Arc arc, String caption, int x, int spinnerX, int y) {
+        JLabel label = new JLabel(caption);
+        label.setBounds(x, y, spinnerX - x, 20);
+        components.add(label);
+
+        JSpinner spinner = new JSpinner(new SpinnerNumberModel(arc.getWeight(), 0, Integer.MAX_VALUE, 1));
+        spinner.setBounds(spinnerX, y, 90, 20);
+        spinner.addChangeListener(e -> setWeight((int) spinner.getValue(), arc));
+        components.add(spinner);
+    }
+
     /**
      * Metoda pomocnicza konstruktora odpowiedzialna za utworzenie podokna właściwości łuku sieci.
      *
@@ -5357,39 +5398,26 @@ public class HolmesDockWindowsTable extends JPanel {
         columnB_Y += 20;
         components.add(CreationPanel);
 
-        if (((Arc) element).getArcType() != TypeOfArc.RESET && ((Arc) element).getArcType() != TypeOfArc.COLOR) {
-            if (((Arc) element).getArcType() == TypeOfArc.READARC && pairedArc != null) {
-                String type1 = "T-->P";
-                String type2 = "P-->T";
-                if (((Arc) element).getStartNode() instanceof Place) {
-                    type1 = "P-->T";
-                    type2 = "T-->P";
-                }
-                JLabel weightLabel = new JLabel(lang.getText("HDWT_entry184arc") + type1 + ")", JLabel.LEFT);
-                weightLabel.setBounds(columnA_posX, columnA_Y += 20, 100, 20);
-                components.add(weightLabel);
-
-                SpinnerModel weightSpinnerModel = new SpinnerNumberModel(arc.getWeight(), 0, Integer.MAX_VALUE, 1);
-                JSpinner weightSpinner = new JSpinner(weightSpinnerModel);
-                weightSpinner.setBounds(columnB_posX - 10, columnB_Y += 20, colBCompLength / 3, 20);
-                weightSpinner.addChangeListener(e -> {
-                    int tokenz = (int) ((JSpinner) e.getSource()).getValue();
-                    setWeight(tokenz, (Arc) element);
+        Arc doublePartner = arc.isDoubleArc() ? arc.getDoubleArcPartner() : null;
+        boolean readPair = arc.getArcType() == TypeOfArc.READARC && pairedArc != null
+                && pairedArc.getPairedArc() == arc && pairedArc.getArcType() == TypeOfArc.READARC;
+        if (arc.getArcType() != TypeOfArc.RESET && arc.getArcType() != TypeOfArc.COLOR) {
+            if (doublePartner != null) {
+                Arc pt = arc.getStartNode() instanceof Place ? arc : doublePartner;
+                Arc tp = pt == arc ? doublePartner : arc;
+                addPairWeightEditor(pt, "Weight (P → T)", columnA_posX, columnB_posX + 10, columnA_Y += 20);
+                addPairWeightEditor(tp, "Weight (T → P)", columnA_posX, columnB_posX + 10, columnA_Y += 20);
+                columnB_Y = columnA_Y;
+            } else if (readPair) {
+                addPairWeightEditor(arc, "Weight (P ↔ T)", columnA_posX, columnB_posX + 10, columnA_Y += 20);
+                JCheckBox createDouble = new JCheckBox("Create double arc");
+                createDouble.setBounds(columnA_posX, columnA_Y += 20, colBCompLength, 20);
+                createDouble.addActionListener(e -> {
+                    if (createDouble.isSelected() && !holmes.graphpanel.ArcPairEditor.createDoubleArc(arc))
+                        createDouble.setSelected(false);
                 });
-                components.add(weightSpinner);
-
-                JLabel weightLabel2 = new JLabel(lang.getText("HDWT_entry184arc") + type2 + ")", JLabel.LEFT);
-                weightLabel2.setBounds(columnA_posX, columnA_Y += 20, 100, 20);
-                components.add(weightLabel2);
-
-                SpinnerModel weightSpinnerModel2 = new SpinnerNumberModel(pairedArc.getWeight(), 0, Integer.MAX_VALUE, 1);
-                JSpinner weightSpinner2 = new JSpinner(weightSpinnerModel2);
-                weightSpinner2.setBounds(columnB_posX - 10, columnB_Y += 20, colBCompLength / 3, 20);
-                weightSpinner2.addChangeListener(e -> {
-                    int tokenz = (int) ((JSpinner) e.getSource()).getValue();
-                    setWeight(tokenz, pairedArc);
-                });
-                components.add(weightSpinner2);
+                components.add(createDouble);
+                columnB_Y = columnA_Y;
             } else {
                 JLabel weightLabel = new JLabel(lang.getText("HDWT_entry185arc"), JLabel.LEFT);
                 weightLabel.setBounds(columnA_posX, columnA_Y += 20, 80, 20);
@@ -5415,24 +5443,20 @@ public class HolmesDockWindowsTable extends JPanel {
         typeArcLabel.setBounds(columnA_posX, columnA_Y += 20, colACompLength, 20);
         components.add(typeArcLabel);
 
-        JLabel typeArcLabel2 = new JLabel(arc.getArcType().toString());
+        JLabel typeArcLabel2 = new JLabel(doublePartner != null ? "DOUBLE" : arc.getArcType().toString());
         typeArcLabel2.setFont(normalFont);
         typeArcLabel2.setBounds(columnB_posX - 40, columnB_Y += 20, colACompLength + 40, 20);
         components.add(typeArcLabel2);
 
-        JLabel readArcLabel = new JLabel(lang.getText("HDWT_entry187arc"), JLabel.LEFT);
-        readArcLabel.setBounds(columnA_posX, columnA_Y += 20, colACompLength, 20);
+        JLabel readArcLabel = new JLabel(doublePartner != null ? "Partner ID:" : lang.getText("HDWT_entry187arc"), JLabel.LEFT);
+        readArcLabel.setBounds(columnA_posX, columnA_Y += 20, 90, 20);
         components.add(readArcLabel);
 
-
         String txt = lang.getText("HDWT_entry188arc");
-        if (pairedArc != null) {
+        if (doublePartner != null)
+            txt = Integer.toString(doublePartner.getID());
+        else if (readPair)
             txt = lang.getText("HDWT_entry189arc") + pairedArc.getID() + "]";
-        } else {
-            if (InvariantsTools.isDoubleArc(arc)) {
-                txt = lang.getText("HDWT_entry190arc");
-            }
-        }
 
         JLabel readArcLabel2 = new JLabel(txt);
         readArcLabel2.setFont(normalFont);
@@ -9069,6 +9093,7 @@ public class HolmesDockWindowsTable extends JPanel {
     private void setWeight(int weight, Arc arc) {
         if (mode == ARC || mode == XARC) {
             arc.setWeight(weight);
+            overlord.markNetChange();
             repaintGraphPanel();
         }
     }

@@ -872,6 +872,11 @@ public final class ElementDraw {
 
 		Stroke sizeStroke = g.getStroke();
 		ArrayList<Point> breakPoints = arc.accessBreaks();
+		if (arc.getPairedArc() != null && !arc.isMainArcOfPair()) {
+			// Drugi grot ma stykać się z tą samą łamaną, także po edycji punktów.
+			breakPoints = new ArrayList<>(arc.getPairedArc().accessBreaks());
+			java.util.Collections.reverse(breakPoints);
+		}
 		int breaks = breakPoints.size();
 
 		Point startP = new Point(arc.getStartLocation().getPosition());
@@ -1190,7 +1195,25 @@ public final class ElementDraw {
 					arc.getColorWeight(3)+","+arc.getColorWeight(4)+","+arc.getColorWeight(5);
 		}
 		
-		if (arc.getWeight() > 1 || arc.getArcType() == TypeOfArc.COLOR) {
+		if (arc.isDoubleArc()) {
+			// Opis przy kierunku wejściowym i wyjściowym, również dla wagi 1.
+			boolean pt = arc.getStartNode() instanceof Place;
+			String text = (pt ? "P→T " : "T→P ") + wTxt;
+			g.setFont(new Font("Tahoma", Font.PLAIN, 14));
+			int x = (startP.x + endP.x) / 2;
+			int y = (startP.y + endP.y) / 2;
+			if (breaks > 0) {
+				Point middle = breakPoints.get((breaks - 1) / 2);
+				x = middle.x;
+				y = middle.y;
+			}
+			if (Math.abs(endP.x - startP.x) < 70)
+				x += 12;
+			else
+				x -= g.getFontMetrics().stringWidth(text) / 2;
+			g.drawString(text, x, y + (pt ? -7 : 19));
+		} else if ((arc.getPairedArc() == null || arc.isMainArcOfPair())
+				&& (arc.getWeight() > 1 || arc.getArcType() == TypeOfArc.COLOR)) {
 			if(!arc.accessBreaks().isEmpty()) {
 				Point breakP = arc.accessBreaks().get(0);
 

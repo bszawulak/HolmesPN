@@ -226,26 +226,18 @@ public class SelectionManager {
 			this.deselectElementLocation(el);
 	}
 
-	/**
-	 * Metoda zwraca pierwszą lokalizację wierzchołka, dla której spełniony jest warunek
-	 * przecięcia z podanym w parametrze punktem. Metoda przeszukuje wszystkie lokalizacje
-	 * ElementLocation wszystkich wierzchołków zawartych na danym arkuszu, dla których
-	 * odległość punktu przekazanego w parametrze od punktu środkowego pozycji Point danej
-	 * lokalizacji wierzchołka ElementLocation.Postion jest mniejsza od promienia danego wierzchołka.
-	 * @param p (<b>Point</b>) - punkt dla którego będą sprawdzane warunki przecięcia
-	 * @param additionalRange (<b>int</b>) [2022-07] dodatkowy zakres wyszukiwania w pixelach, do tej pory
-	 *                        tego nie było, więc tak jakby 0 dla działania domyślnego.
-	 * @return (<b>ElementLocation</b>) - dla którego warunek przecięcia został spełniony. Jeśli taka
-	 * 		lokalizacja nie została znaleziona, zwracana jest wartość null
-	 */
+	/** Przy nakładaniu wybieramy największy gID, a wewnątrz węzła największy indeks EL. */
 	public ElementLocation getPossiblySelectedElementLocation(Point p, int additionalRange) {
-		for (Node n : this.getGraphPanelNodes()) {
-			int sheetID = this.getGraphPanel().getSheetId();
-			ElementLocation el = n.getLocationWhichContains(p, sheetID, additionalRange);
-			if (el != null)
-				return el;
+		int sheetID = getGraphPanel().getSheetId();
+		ElementLocation top = null;
+		for (Node n : getGraphPanelNodes()) {
+			if (top != null && n.getID() < top.getParentNode().getID())
+				continue;
+			ElementLocation hit = n.getLocationWhichContains(p, sheetID, additionalRange);
+			if (hit != null)
+				top = hit;
 		}
-		return null;
+		return top;
 	}
 
 	/**
@@ -439,17 +431,9 @@ public class SelectionManager {
 			i.remove();
 		}
 
-		for (Iterator<Arc> i = this.getSelectedArcs().iterator(); i.hasNext();) {
-			Arc a = i.next();
-			
-			this.getGraphPanelArcs().remove(a);
-			a.unlinkElementLocations();
-			if (a.getPairedArc() != null) {
-				Arc arc = a.getPairedArc();
-				arc.unlinkElementLocations();
-				getGraphPanelArcs().remove(arc);
-			}
-			i.remove();
+		for (Arc a : new ArrayList<>(getSelectedArcs())) {
+			if (getGraphPanelArcs().contains(a))
+				removeArcAndPartner(a);
 		}
 		
 //		overlord.subnetsHQ.validateMetaArcs(sheetsModified, false, false);
@@ -681,7 +665,7 @@ public class SelectionManager {
 		parent.getTextsLocations(GUIManager.locationMoveType.GAMMA).add(newNameEL);
 		parent.getTextsLocations(GUIManager.locationMoveType.TAU).add(newNameEL);
 		parent.setPortal(true);
-		
+		invokeActionListener();
 		getGraphPanel().repaint();
 	}
 	
@@ -961,11 +945,11 @@ public class SelectionManager {
 	 * 		Jeśli takiego łuku nie znaleziono, zostaje zwrócona wartość null
 	 */
 	public Arc getPossiblySelectedArc(Point p) {
-		for (Arc a : this.getGraphPanelArcs()) {
-			if (a.getLocationSheetId() == this.getGraphPanel().getSheetId())
-				if (a.checkIntersection(p)) {
-					return a;
-				}
+		for (Arc a : getGraphPanelArcs()) {
+			if (a.getPairedArc() != null && !a.isMainArcOfPair())
+				continue;
+			if (a.getLocationSheetId() == getGraphPanel().getSheetId() && a.checkIntersection(p))
+				return a;
 		}
 		return null;
 	}
@@ -1013,16 +997,23 @@ public class SelectionManager {
 	 */
 	public void deleteArc(Arc arc) {
 		overlord.markNetChange();
+		removeArcAndPartner(arc);
+		getGraphPanel().repaint();
+		invokeActionListener();
+	}
+
+	private void removeArcAndPartner(Arc arc) {
+		Arc partner = arc.getVisualPartner();
+		removeArcPart(arc);
+		if (partner != null)
+			removeArcPart(partner);
+	}
+
+	private void removeArcPart(Arc arc) {
 		arc.unlinkElementLocations();
-		this.deselectArc(arc);
-		this.getGraphPanelArcs().remove(arc);
-		this.getGraphPanel().repaint();
-		if (arc.getPairedArc() != null) { // jeśli to read-arc, usuń też łuk sparowany
-			Arc a = arc.getPairedArc();
-			a.unlinkElementLocations();
-			getGraphPanelArcs().remove(a);
-		}
-		this.invokeActionListener();
+		getSelectedArcs().remove(arc);
+		arc.setSelected(false);
+		getGraphPanelArcs().remove(arc);
 	}
 
 	// ================================================================================

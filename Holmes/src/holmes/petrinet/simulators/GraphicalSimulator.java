@@ -299,6 +299,10 @@ public class GraphicalSimulator {
 			
 			// odejmij odpowiednią liczbę tokenów:
 			for (Arc arc : arcs) {
+				if (arc.getArcType() == TypeOfArc.READARC) {
+					arc.setTransportingTokens(false);
+					continue;
+				}
 				arc.setSimulationForwardDirection(!backtracking);
 				arc.setTransportingTokens(true);
 				Place place;
@@ -387,6 +391,10 @@ public class GraphicalSimulator {
 		}
 		transition.setLaunching(true);
 		for (Arc arc : arcs) {
+			if (arc.getArcType() == TypeOfArc.READARC) {
+				arc.setTransportingTokens(false);
+				continue;
+			}
 			arc.setSimulationForwardDirection(!backtracking);
 			arc.setTransportingTokens(true);
 			Place place;
@@ -469,8 +477,7 @@ public class GraphicalSimulator {
 				arcs = tran.getInputArcs();
 			
 			for (Arc arc : arcs) {
-				//if(arc.getArcType() == TypeOfArc.INHIBITOR || arc.getArcType() == TypeOfArc.READARC)
-				if(arc.getArcType() == TypeOfArc.INHIBITOR )
+				if (arc.getArcType() == TypeOfArc.INHIBITOR || arc.getArcType() == TypeOfArc.READARC)
 					continue;
 				
 				arc.setSimulationForwardDirection(!backtracking);
@@ -503,8 +510,7 @@ public class GraphicalSimulator {
 		tran.setLaunching(true);
 
 		for (Arc arc : arcs) {
-			//if(arc.getArcType() == TypeOfArc.INHIBITOR || arc.getArcType() == TypeOfArc.READARC)
-			if(arc.getArcType() == TypeOfArc.INHIBITOR)
+			if (arc.getArcType() == TypeOfArc.INHIBITOR || arc.getArcType() == TypeOfArc.READARC)
 				continue;
 
 			arc.setSimulationForwardDirection(!backtracking);
@@ -530,9 +536,9 @@ public class GraphicalSimulator {
 				arcs = transition.getInputArcs();
 			//dodaj odpowiednią liczbę tokenów do miejsc
 			for (Arc arc : arcs) {
-				//if(arc.getArcType() == TypeOfArc.READARC)
-				//	;//continue;
-				
+				if (arc.getArcType() == TypeOfArc.READARC)
+					continue;
+
 				Place place;
 				if (!backtracking)
 					place = (Place) arc.getEndNode();
