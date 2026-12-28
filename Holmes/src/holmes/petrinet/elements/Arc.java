@@ -88,14 +88,20 @@ public class Arc extends PetriNetElement {
      * @param weight (<b>int</b>) waga łuku.
      */
     public Arc(ElementLocation startPosition, ElementLocation endPosition, String comment, int weight, TypeOfArc type) {
-        this(startPosition, type);
+        this(startPosition, endPosition, comment, weight, type, true);
+    }
 
+    /** Przy odczycie jawnie niezależnego łuku NORMAL nie odtwarzamy z niego READARC. */
+    public Arc(ElementLocation startPosition, ElementLocation endPosition, String comment, int weight,
+               TypeOfArc type, boolean inferReadArc) {
+        this(startPosition, type);
         this.setID(IdGenerator.getNextId());
         this.setEndLocation(endPosition);
         this.checkIsCorect(endPosition);
         this.setComment(comment);
         this.setWeight(weight);
-        this.lookForArcPair();
+        if (type != TypeOfArc.NORMAL || inferReadArc)
+            this.lookForArcPair();
     }
 
     /**

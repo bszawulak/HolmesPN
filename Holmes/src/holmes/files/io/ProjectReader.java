@@ -1468,10 +1468,13 @@ public class ProjectReader {
 		try {
 			line = line.replace(" ", "");
 			String[] tab = line.split(";");
-			
+
 			String typeLine = tab[0];
+			boolean inferReadArc = !typeLine.endsWith("_DIRECTED");
 			TypeOfArc arcType = TypeOfArc.NORMAL;
-			if(typeLine.contains("READARC")) {
+			if(typeLine.contains("COLOR")) {
+				arcType = TypeOfArc.COLOR;
+			} else if(typeLine.contains("READARC")) {
 				arcType = TypeOfArc.READARC;
 			} else if(typeLine.contains("INHIBITOR")) {
 				arcType = TypeOfArc.INHIBITOR;
@@ -1560,7 +1563,7 @@ public class ProjectReader {
 					
 					ElementLocation pEL = places.get(placeIndex).getElementLocations().get(placeElLoc);
 					ElementLocation tEL = transitions.get(transIndex).getElementLocations().get(transElLoc);
-					Arc newArc = new Arc(pEL, tEL, "", weight, arcType);
+					Arc newArc = new Arc(pEL, tEL, "", weight, arcType, inferReadArc);
 					if(XTPNarc)
 						newArc.arcXTPNbox.setXTPNstatus(true);
 					if(XTPNinh)
@@ -1666,7 +1669,7 @@ public class ProjectReader {
 						
 						ElementLocation tEL = transitions.get(transIndex).getElementLocations().get(transElLoc);
 						ElementLocation pEL = places.get(placeIndex).getElementLocations().get(placeElLoc);
-						Arc newArc = new Arc(tEL, pEL, "", weight, arcType);
+						Arc newArc = new Arc(tEL, pEL, "", weight, arcType, inferReadArc);
 						if(XTPNarc)
 							newArc.arcXTPNbox.setXTPNstatus(true);
 						if(XTPNinh)
@@ -2455,6 +2458,7 @@ public class ProjectReader {
 
 		rise.getElementLocations().clear();
 		for(ElementLocation elementLocation : place.getElementLocations()) {
+			elementLocation.setParentNode(rise);
 			rise.getElementLocations().add(elementLocation);
 		}
 		rise.getTextsLocations(GUIManager.locationMoveType.NAME).clear();
@@ -2500,6 +2504,7 @@ public class ProjectReader {
 
 		rise.getElementLocations().clear();
 		for(ElementLocation elementLocation : transition.getElementLocations()) {
+			elementLocation.setParentNode(rise);
 			rise.getElementLocations().add(elementLocation);
 		}
 		rise.getTextsLocations(GUIManager.locationMoveType.NAME).clear();

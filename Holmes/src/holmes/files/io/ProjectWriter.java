@@ -156,6 +156,18 @@ public class ProjectWriter {
 		}
 	}
 
+	/** Tylko niezależne NORMAL w przeciwnych kierunkach między dokładnie tymi samymi EL. */
+	private String directedSuffix(Arc arc) {
+		if (arc.getEndLocation() == null || arc.getArcType() != TypeOfArc.NORMAL || arc.getPairedArc() != null)
+			return "";
+		for (Arc other : arc.getEndLocation().getOutArcs()) {
+			if (other.getEndLocation() == arc.getStartLocation() && other.getArcType() == TypeOfArc.NORMAL
+					&& other.getPairedArc() == null)
+				return "_DIRECTED";
+		}
+		return "";
+	}
+
 	/**
 	 * Metoda realizująca zapis danych o strukturze sieci do pliku projektu.
 	 * @param bw (<b>BufferedWriter</b>) obiekt zapisujący.
@@ -418,6 +430,7 @@ public class ProjectWriter {
 							arcType = "XTPN";
 						if(arc.arcXTPNbox.isXTPNinhibitor())
 							arcType = "XINH";
+						arcType += directedSuffix(arc);
 
 						Node endNode = arc.getEndNode();
 						if (endNode instanceof Transition) {
@@ -498,6 +511,7 @@ public class ProjectWriter {
 						String arcType = "" + arc.getArcType();
 						if(arc.arcXTPNbox.isXTPN())
 							arcType = "XTPN";
+						arcType += directedSuffix(arc);
 
 						Node endNode = arc.getEndNode();
 						if (endNode instanceof Place) {

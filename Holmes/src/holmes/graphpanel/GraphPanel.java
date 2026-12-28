@@ -964,15 +964,101 @@ public class GraphPanel extends JComponent {
 		}
 	}
 
+	/** Nowe komunikaty są niezależne od ustawień językowych JVM i Holmesa. */
+	boolean confirmPortalEdit(String title, String message) {
+		Object[] options = {"Yes", "No"};
+		return JOptionPane.showOptionDialog(this, message, title, JOptionPane.YES_NO_OPTION,
+				JOptionPane.QUESTION_MESSAGE, null, options, options[1]) == 0;
+	}
+
+	void warnPortalEdit(String message) {
+		JOptionPane.showMessageDialog(this, message, "Portal editing", JOptionPane.WARNING_MESSAGE);
+	}
+
+	private boolean portalEditBlocked() {
+		String msg = "Stop the simulation before editing portals.";
+		if (isSimulationActive()) {
+			warnPortalEdit(msg);
+			return true;
+		}
+		return overlord.reset.isSimulatorActiveWarning(msg, "Portal editing")
+				|| overlord.reset.isXTPNSimulatorActiveWarning(msg, "Portal editing");
+	}
+
+	private void offerArcMove(ElementLocation start, ElementLocation end, DrawModes mode) {
+		Arc arc = PortalEdits.findArc(this, start, end, mode);
+		if (arc == null) {
+			warnPortalEdit("An arc already exists in this direction.\n"
+					+ "To move it, use the matching arc tool and a different portal on this sheet.");
+			return;
+		}
+		if (portalEditBlocked())
+			return;
+
+		String oldPath = PortalEdits.describe(arc.getStartLocation()) + " -> " + PortalEdits.describe(arc.getEndLocation());
+		String newPath = PortalEdits.describe(start) + " -> " + PortalEdits.describe(end);
+		String what = arc.getArcType() == TypeOfArc.READARC ? "both directions of the read arc" : "this arc";
+		if (!confirmPortalEdit("Move existing arc", "An arc already exists:\n" + oldPath
+				+ "\n\nMove " + what + " to the following locations?\n" + newPath) || portalEditBlocked())
+			return;
+
+		if (PortalEdits.redirect(this, arc, start, end, mode)) {
+			overlord.markNetChange();
+			repaint();
+		} else {
+			warnPortalEdit("The arc or its connections are inconsistent. No arc was moved.");
+		}
+	}
+
 	/**
 	 * Prywatna klasa wewnątrz GraphPanel, zajmująca się realizacją funkcji programu
 	 * wywoływanych za pomocą myszy.
 	 */
 	private class MouseHandler extends MouseAdapter {
+		private ElementLocation draggedPortal;
+		private Point portalOrigin;
+
+		private boolean onlySelected(ElementLocation el) {
+			List<ElementLocation> selected = getSelectionManager().getSelectedElementLocations();
+			return selected.size() == 1 && selected.get(0) == el && getSelectionManager().getSelectedArcs().isEmpty();
+		}
+
+		private void finishPortalDrag(MouseEvent e) {
+			ElementLocation source = draggedPortal;
+			Point origin = portalOrigin;
+			// Okno modalne uruchamia własną pętlę zdarzeń. Nie zostawiamy aktywnego gestu.
+			draggedPortal = null;
+			portalOrigin = null;
+			if (source == null || e.getButton() != MouseEvent.BUTTON1 || getDrawMode() != DrawModes.POINTER
+					|| arcBreakPoint != null || getSelectingRect() != null || !onlySelected(source)
+					|| source.getSheetID() != getSheetId() || source.getPosition().equals(origin))
+				return;
+
+			ElementLocation target = PortalEdits.collision(source);
+			if (target == null)
+				return;
+
+			String question = "Merge the dragged portal of " + source.getParentNode().getName()
+					+ " from (" + origin.x + ", " + origin.y + ") into\n" + PortalEdits.describe(target)
+					+ "?\n\nAll attached arcs will move to the stationary location.";
+			if (!portalEditBlocked() && confirmPortalEdit("Merge portals", question) && !portalEditBlocked()) {
+				if (onlySelected(source) && PortalEdits.merge(GraphPanel.this, source, target)) {
+					overlord.markNetChange();
+					getSelectionManager().selectOneElementLocation(target);
+					return;
+				}
+				warnPortalEdit("The locations, labels or arcs are inconsistent. No portals were merged.");
+			}
+			// No, zamknięcie dialogu lub odmowa operacji. Nie zostawiamy dwóch EL na sobie.
+			source.forceSetPosition(new Point(origin));
+			source.setNotSnappedPosition(new Point(origin));
+			getSelectionManager().dragSelected();
+		}
 		/**
 		 * Metoda aktywowana w momencie puszczenia przycisku myszy.
 		 */
 		public void mouseReleased(MouseEvent e) {
+			finishPortalDrag(e);
 			if(arcBreakPoint != null) {
 				mousePt = e.getPoint();
 				mousePt.setLocation(e.getPoint().getX() * 100 / zoom, e.getPoint().getY() * 100 / zoom);
@@ -1016,6 +1102,8 @@ public class GraphPanel extends JComponent {
 		 * @param e (<b>MouseEvent</b>) obiekt klasy przekazywany w efekcie kliknięcia myszą.
 		 */
 		public void mousePressed(MouseEvent e) {
+			draggedPortal = null;
+			portalOrigin = null;
 			//reset trybu przesuwania napisu:
 			overlord.setNameLocationChangeMode(null, null, GUIManager.locationMoveType.NONE);
 			
@@ -1193,7 +1281,10 @@ public class GraphPanel extends JComponent {
 						|| getDrawMode() == DrawModes.CARC
 						|| getDrawMode() == DrawModes.XARC
 						|| getDrawMode() == DrawModes.XINHIBITOR) {
-					handleArcsDrawing(el, getDrawMode());
+					if (e.getButton() == MouseEvent.BUTTON1)
+						handleArcsDrawing(el, getDrawMode());
+					else
+						clearDrawnArc();
 					
 				} else if (getDrawMode() == DrawModes.ERASER) { //kasowanie czegoś
 					if(overlord.reset.isSimulatorActiveWarning(lang.getText("GP_entry010"), lang.getText("warning")))
@@ -1221,6 +1312,12 @@ public class GraphPanel extends JComponent {
 						getSelectionManager().deselectAllArcs();
 					}
 					clearDrawnArc();
+					if (e.getButton() == MouseEvent.BUTTON1 && getDrawMode() == DrawModes.POINTER
+							&& !e.isShiftDown() && !e.isControlDown() && !e.isAltDown() && !e.isMetaDown()
+							&& onlySelected(el) && el.getParentNode().getElementLocations().size() > 1) {
+						draggedPortal = el;
+						portalOrigin = new Point(el.getPosition());
+					}
 				}
 				if (e.getButton() == MouseEvent.BUTTON3) { //menu kontekstowe węzła
 					if (el.getParentNode().getType() == PetriNetElementType.PLACE) {
@@ -1487,12 +1584,9 @@ public class GraphPanel extends JComponent {
 				//zwykły łuk poza meta-nodami:
 				if (drawnArc.checkIsCorect(clickedLocation)) {
 					boolean proceed = true;
-					
-					if(isArcDuplicated(drawnArc.getStartLocation(), clickedLocation)) {
-						JOptionPane.showMessageDialog(null,  lang.getText("GP_entry024"),
-								lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-						proceed = false;
-					} else if(isReverseArcPresent(drawnArc.getStartLocation(), clickedLocation)) {
+
+					boolean duplicate = isArcDuplicated(drawnArc.getStartLocation(), clickedLocation);
+					if (!duplicate && isReverseArcPresent(drawnArc.getStartLocation(), clickedLocation)) {
 						if(arcType == DrawModes.ARC) {
 							//JOptionPane.showMessageDialog(null, "Please use Read Arc drawing mode to draw a read-arc!", "Problem", JOptionPane.WARNING_MESSAGE);
 							//proceed = true;
@@ -1518,7 +1612,16 @@ public class GraphPanel extends JComponent {
 								proceed = false;
 						}
 					}
-					
+
+					if (duplicate) {
+						ElementLocation start = drawnArc.getStartLocation();
+						// Konstruktor szkicu wpisał go do outArcs. Odłączamy go przed dialogiem.
+						clearDrawnArc();
+						if (proceed)
+							offerArcMove(start, clickedLocation, arcType);
+						return;
+					}
+
 					if(proceed) { //dokończ rysowanie łuku, dodaj do listy
 						if ((arcType == DrawModes.ARC_INHIBITOR || arcType == DrawModes.ARC_RESET || arcType == DrawModes.ARC_EQUAL
 								|| arcType == DrawModes.XINHIBITOR)
@@ -1664,12 +1767,9 @@ public class GraphPanel extends JComponent {
 				Point movePoint = e.getPoint();
 				movePoint.setLocation(e.getX() * 100 / zoom, e.getY() * 100 / zoom);
 				drawnArc.setEndPoint(movePoint);
-				drawnArc.checkIsCorect(getSelectionManager().getPossiblySelectedElementLocation(movePoint, 0));
-				if(drawnArc.getIsCorect())
-				{
-					ElementLocation el = getSelectionManager().getPossiblySelectedElementLocation(movePoint, 20);
-					drawnArc.setEndPoint(el.getPosition());
-				}
+				ElementLocation hover = getSelectionManager().getPossiblySelectedElementLocation(movePoint, 0);
+				if (drawnArc.checkIsCorect(hover))
+					drawnArc.setEndPoint(hover.getPosition());
 				e.getComponent().repaint();
 			} else {
 				//clearDrawnArc(); //WTH?!
