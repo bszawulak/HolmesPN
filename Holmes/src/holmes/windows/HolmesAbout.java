@@ -102,7 +102,7 @@ public class HolmesAbout extends JFrame {
 			overlord.log(lang.getText("LOGentry00438exception")+ "\n"+ex.getMessage(), "error", true);
 		}
 		
-		JLabel nameLabel = new JLabel("Holmes v2.0.2.3"); // Kim Kitsuragi
+		JLabel nameLabel = new JLabel("Holmes v3.0.0.0"); // Kim Kitsuragi
 		nameLabel.setFont(new Font("Consolas", Font.PLAIN, 25));
 		nameLabel.setBounds(170, 20, 300, 40);
 		panel.add(nameLabel);
@@ -112,12 +112,12 @@ public class HolmesAbout extends JFrame {
 		nameLabel1b.setBounds(170, 50, 350, 30);
 		panel.add(nameLabel1b);
 		
-		JLabel nameLabel2 = new JLabel("[build 5-11-2026]");
+		JLabel nameLabel2 = new JLabel("[build 29-12-2026]");
 		nameLabel2.setFont(new Font("Consolas", Font.PLAIN, 12));
 		nameLabel2.setBounds(170, 80, 330, 15);
 		panel.add(nameLabel2);
 		
-		JLabel nameLabel3 = new JLabel("Release edition: \"Kim Kitsuragi\"");
+		JLabel nameLabel3 = new JLabel("Release edition: \"Hercule Poirot\"");
 		nameLabel3.setFont(new Font("Consolas", Font.BOLD, 14));
 		nameLabel3.setBounds(170, 95, 330, 15);
 		panel.add(nameLabel3);
