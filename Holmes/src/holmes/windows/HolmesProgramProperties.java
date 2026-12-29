@@ -731,6 +731,24 @@ public class HolmesProgramProperties extends JFrame {
 		return panel;
 	}
 	
+	private static void addArcWeightControls(JPanel panel, int x, int y) {
+		SettingsManager settings = overlord.getSettingsManager();
+		JLabel label = new JLabel("Arc weight font size");
+		label.setBounds(x, y, 150, 20);
+		panel.add(label);
+
+		JSpinner size = new JSpinner(new SpinnerNumberModel(settings.getArcWeightFontSize(),
+				SettingsManager.ARC_WEIGHT_FONT_MIN, SettingsManager.ARC_WEIGHT_FONT_MAX, 1));
+		size.setBounds(x, y + 20, 80, 20);
+		label.setLabelFor(size);
+		size.setToolTipText("Double arc labels scale with the weight font size.");
+		size.addChangeListener(e -> {
+			settings.setValue(SettingsManager.ARC_WEIGHT_FONT_SIZE, size.getValue().toString(), true);
+			overlord.getWorkspace().repaintAllGraphPanels();
+		});
+		panel.add(size);
+	}
+
 	/**
 	 * Metoda tworząca podpanel opcji graficznych.
 	 * @param x int - współrzędna X
@@ -751,7 +769,7 @@ public class HolmesProgramProperties extends JFrame {
 		
 		// ARC SIZE:
 		JLabel labelIO1 = new JLabel(lang.getText("HPPwinEDIT_entry021")); //Default arc thickness
-		labelIO1.setBounds(posX, posY, 240, 20);
+		labelIO1.setBounds(posX, posY, 165, 20);
 		panel.add(labelIO1);
 
 		ButtonGroup group = new ButtonGroup();
@@ -795,25 +813,26 @@ public class HolmesProgramProperties extends JFrame {
 			case "3" -> group.setSelected(size3Button.getModel(), true);
 		}
 
+		addArcWeightControls(panel, posX + 170, posY);
+
 		//FONT SIZE:
 		JLabel labelFontSize = new JLabel(lang.getText("HPPwinEDIT_entry022")); //Font size
-		labelFontSize.setBounds(posX+210, posY, 100, 20);
+		labelFontSize.setBounds(posX+325, posY, 100, 20);
 		panel.add(labelFontSize);
-		
-		JCheckBox boldCheckBox = checkboxWizard(lang.getText("HPPwinEDIT_entry023"), posX+320, posY, 110, 20, 
+
+		JCheckBox boldCheckBox = checkboxWizard(lang.getText("HPPwinEDIT_entry023"), posX+435, posY, 110, 20,
 				"editorGraphFontBold", true); //Bold
 		panel.add(boldCheckBox);
-		
-		JCheckBox mctNameCheckBox = checkboxWizard(lang.getText("HPPwinEDIT_entry024"), posX+320, posY+20, 110, 20, 
+
+		JCheckBox mctNameCheckBox = checkboxWizard(lang.getText("HPPwinEDIT_entry024"), posX+435, posY+20, 110, 20,
 				"mctNameShow", true); //MCT names
 		mctNameCheckBox.setToolTipText(lang.getText("HPPwinEDIT_entry024t"));
 		panel.add(mctNameCheckBox);
-		
-		
+
 		SpinnerModel fontSizeSpinnerModel = new SpinnerNumberModel(
 				Integer.parseInt(overlord.getSettingsManager().getValue("editorGraphFontSize")), 7, 30, 1);
 		JSpinner fontSizeSpinner = new JSpinner(fontSizeSpinnerModel);
-		fontSizeSpinner.setBounds(posX+210, posY+=20, 80, 20);
+		fontSizeSpinner.setBounds(posX+325, posY+=20, 80, 20);
 		fontSizeSpinner.addChangeListener(e -> {
 			if(noAction) return;
 			JSpinner spinner = (JSpinner) e.getSource();

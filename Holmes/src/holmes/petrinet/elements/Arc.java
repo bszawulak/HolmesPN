@@ -581,6 +581,15 @@ public class Arc extends PetriNetElement {
         return doubleArcPartner;
     }
 
+    /** Po skasowaniu jednego kierunku drugi pozostaje niezależnym NORMAL. */
+    public void detachDoubleArc() {
+        Arc other = doubleArcPartner;
+        if (other == null || other.doubleArcPartner != this)
+            throw new IllegalStateException("Expected a complete double arc.");
+        doubleArcPartner = null;
+        other.doubleArcPartner = null;
+    }
+
     /** Edycja geometrii i usuwanie obejmują obie części obu rodzajów par. */
     public Arc getVisualPartner() {
         return pairedArc != null ? pairedArc : doubleArcPartner;

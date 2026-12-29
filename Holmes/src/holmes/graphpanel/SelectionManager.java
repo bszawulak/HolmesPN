@@ -656,14 +656,19 @@ public class SelectionManager {
 		int selectedSheedID = selectedEL.getSheetID();
 		
 		ElementLocation newGraphicsEL = new ElementLocation(selectedSheedID, new Point(selectedX, selectedY), parent);
-		ElementLocation newNameEL = new ElementLocation(selectedSheedID, new Point(0, 0), parent);
-		
 		parent.getElementLocations().add(newGraphicsEL);
-		parent.getTextsLocations(GUIManager.locationMoveType.NAME).add(newNameEL);
-		parent.getTextsLocations(GUIManager.locationMoveType.ALPHA).add(newNameEL);
-		parent.getTextsLocations(GUIManager.locationMoveType.BETA).add(newNameEL);
-		parent.getTextsLocations(GUIManager.locationMoveType.GAMMA).add(newNameEL);
-		parent.getTextsLocations(GUIManager.locationMoveType.TAU).add(newNameEL);
+
+		// Każda etykieta każdego EL potrzebuje własnego ElementLocation i Point.
+		// Po odczycie .project listy nieużywanych etykiet bywają krótsze.
+		for (GUIManager.locationMoveType type : List.of(GUIManager.locationMoveType.NAME,
+				GUIManager.locationMoveType.ALPHA, GUIManager.locationMoveType.BETA,
+				GUIManager.locationMoveType.GAMMA, GUIManager.locationMoveType.TAU)) {
+			List<ElementLocation> offsets = parent.getTextsLocations(type);
+			while (offsets.size() < parent.getElementLocations().size()) {
+				int sheet = parent.getElementLocations().get(offsets.size()).getSheetID();
+				offsets.add(new ElementLocation(sheet, new Point(0, 0), parent));
+			}
+		}
 		parent.setPortal(true);
 		invokeActionListener();
 		getGraphPanel().repaint();
@@ -991,6 +996,53 @@ public class SelectionManager {
 			this.selectArc(arc);
 	}
 
+	/** Pojedyncze kliknięcie gumką albo Delete z menu wskazanego DOUBLE. */
+	public void deleteDoubleArc(Arc hit, Point click) {
+		GraphPanel panel = getGraphPanel();
+		Arc partner = hit.getDoubleArcPartner();
+		if (!ArcPairEditor.pairIntact(panel, hit, partner) || panel.portalEditBlocked())
+			return;
+
+		Arc pt = hit.getStartNode() instanceof Place ? hit : partner;
+		Arc tp = pt == hit ? partner : hit;
+		var labels = new ArcPairEditor.Labels();
+		boolean uniqueHit = click != null && hit.checkIntersection(click) && !partner.checkIntersection(click);
+		Arc remove;
+		boolean both = false;
+		if (uniqueHit) {
+			String msg = "Delete " + labels.direction(hit) + "?\n"
+					+ labels.direction(partner) + " will remain as a normal arc.";
+			if (panel.chooseArcOption("Delete direction", msg, "Delete") != 0)
+				return;
+			remove = hit;
+		} else {
+			int result = panel.chooseArcOption("Delete double arc", "Which direction should be deleted?",
+					labels.direction(pt), labels.direction(tp), "Both");
+			if (result < 0 || result > 2)
+				return;
+			remove = result == 1 ? tp : pt;
+			both = result == 2;
+		}
+		if (hit.getDoubleArcPartner() != partner || !ArcPairEditor.pairIntact(panel, hit, partner)
+				|| panel.portalEditBlocked())
+			return;
+
+		Arc remaining = remove.getDoubleArcPartner();
+		remove.detachDoubleArc();
+		removeDoubleDirection(remove);
+		if (both)
+			removeDoubleDirection(remaining);
+		overlord.reset.reset2ndOrderData(true);
+		overlord.markNetChange();
+		panel.repaint();
+		if (!getSelectedArcs().isEmpty() || !getSelectedElementLocations().isEmpty())
+			invokeActionListener();
+		else if (both)
+			selectSheet();
+		else
+			selectOneArc(remaining);
+	}
+
 	/**
 	 * Metoda powoduje usunięcie podanego w parametrze łuku.
 	 * @param arc Arc - łuk który ma zostać usunięty
@@ -1007,6 +1059,13 @@ public class SelectionManager {
 		removeArcPart(arc);
 		if (partner != null)
 			removeArcPart(partner);
+	}
+
+	private void removeDoubleDirection(Arc arc) {
+		Node node = arc.getStartNode() instanceof Transition ? arc.getStartNode() : arc.getEndNode();
+		if (node instanceof Transition t && t.fpnExtension.accessFunctionsList() != null)
+			t.fpnExtension.accessFunctionsList().removeIf(f -> f != null && f.arc == arc);
+		removeArcPart(arc);
 	}
 
 	private void removeArcPart(Arc arc) {

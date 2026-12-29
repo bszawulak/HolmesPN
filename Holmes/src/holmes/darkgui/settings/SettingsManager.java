@@ -18,6 +18,22 @@ import holmes.darkgui.LanguageManager;
  * Klasa zarządzająca plikiem konfiguracyjnym programu.
  */
 public class SettingsManager {
+    public static final String ARC_WEIGHT_FONT_SIZE = "editorGraphArcWeightFontSize";
+    public static final int ARC_WEIGHT_FONT_MIN = 7;
+    public static final int ARC_WEIGHT_FONT_MAX = 30;
+    public static final int ARC_WEIGHT_FONT_DEFAULT = 18;
+
+    public int getArcWeightFontSize() {
+        try {
+            int size = Integer.parseInt(getValue(ARC_WEIGHT_FONT_SIZE));
+            if (size >= ARC_WEIGHT_FONT_MIN && size <= ARC_WEIGHT_FONT_MAX)
+                return size;
+        } catch (NumberFormatException ignored) {
+            // Starszy plik bez tego klucza lub wpis inny niż liczba.
+        }
+        return ARC_WEIGHT_FONT_DEFAULT;
+    }
+
     private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
     private static final LanguageManager lang = GUIManager.getLanguageManager();
     private ArrayList<Setting> settings;
@@ -155,6 +171,7 @@ public class SettingsManager {
             settingsNew.add(new Setting("editorGraphArcLineSize", "1"));
         }
 
+        settingsNew.add(new Setting(ARC_WEIGHT_FONT_SIZE, Integer.toString(getArcWeightFontSize())));
         checkAndFix(settingsNew, "editor3Dview", "0");
         checkAndFix(settingsNew, "editorSnoopyStyleGraphic", "0");
         checkAndFix(settingsNew, "editorSnoopyColors", "0");

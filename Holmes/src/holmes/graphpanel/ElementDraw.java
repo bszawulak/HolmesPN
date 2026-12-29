@@ -1195,53 +1195,41 @@ public final class ElementDraw {
 					arc.getColorWeight(3)+","+arc.getColorWeight(4)+","+arc.getColorWeight(5);
 		}
 		
+		Font originalFont = g.getFont();
 		if (arc.isDoubleArc()) {
-			// Opis przy kierunku wejściowym i wyjściowym, również dla wagi 1.
-			boolean pt = arc.getStartNode() instanceof Place;
-			String text = (pt ? "P→T " : "T→P ") + wTxt;
-			g.setFont(new Font("Tahoma", Font.PLAIN, 14));
-			int x = (startP.x + endP.x) / 2;
-			int y = (startP.y + endP.y) / 2;
-			if (breaks > 0) {
-				Point middle = breakPoints.get((breaks - 1) / 2);
-				x = middle.x;
-				y = middle.y;
-			}
-			if (Math.abs(endP.x - startP.x) < 70)
-				x += 12;
-			else
-				x -= g.getFontMetrics().stringWidth(text) / 2;
-			g.drawString(text, x, y + (pt ? -7 : 19));
+			String text = eds.arcLabels.direction(arc) + " " + wTxt;
+			g.setFont(eds.doubleArcWeightFont);
+			drawArcWeight(g, text, arc, startP, endP);
 		} else if ((arc.getPairedArc() == null || arc.isMainArcOfPair())
 				&& (arc.getWeight() > 1 || arc.getArcType() == TypeOfArc.COLOR)) {
-			if(!arc.accessBreaks().isEmpty()) {
-				Point breakP = arc.accessBreaks().get(0);
-
-				g.setFont(new Font("Tahoma", Font.PLAIN, 18));
-				g.drawString(wTxt, breakP.x, breakP.y - 10);
+			if (arc.getArcType() != TypeOfArc.COLOR) {
+				g.setFont(eds.arcWeightFont);
+				drawArcWeight(g, wTxt, arc, startP, endP);
 			} else {
-				int x_weight = (endP.x + startP.x) / 2;
-				int y_weight = (endP.y + startP.y) / 2;
-
-				//double atang = Math.atan2(p2.y-p1.y,p2.x-p1.x)*180.0/Math.PI;
-				double atang = Math.toDegrees(Math.atan2(endP.y-startP.y,endP.x-startP.x));
-				if(atang < 0){
-					atang += 360;
-				}
-				if(atang == 90 || atang == 270) { //pionowo
-					x_weight = x_weight + 10;
-				}
-				atang = atang % 90;
-				if(atang < 45.0) {
-					y_weight = y_weight + 5;
-					x_weight = x_weight - 5;
-				} else {
-					y_weight = y_weight - 15;
-				}
-
 				g.setFont(new Font("Tahoma", Font.PLAIN, 18));
+				if (!arc.accessBreaks().isEmpty()) {
+					Point breakP = arc.accessBreaks().get(0);
+					g.drawString(wTxt, breakP.x, breakP.y - 10);
+				} else {
+					int x_weight = (endP.x + startP.x) / 2;
+					int y_weight = (endP.y + startP.y) / 2;
 
-				if(arc.getArcType() == TypeOfArc.COLOR) {
+					//double atang = Math.atan2(p2.y-p1.y,p2.x-p1.x)*180.0/Math.PI;
+					double atang = Math.toDegrees(Math.atan2(endP.y-startP.y,endP.x-startP.x));
+					if(atang < 0){
+						atang += 360;
+					}
+					if(atang == 90 || atang == 270) { //pionowo
+						x_weight = x_weight + 10;
+					}
+					atang = atang % 90;
+					if(atang < 45.0) {
+						y_weight = y_weight + 5;
+						x_weight = x_weight - 5;
+					} else {
+						y_weight = y_weight - 15;
+					}
+
 					//test długości ciągu wag:
 					int aW0 = arc.getColorWeight(0);
 					int aW1 = arc.getColorWeight(1);
@@ -1296,12 +1284,57 @@ public final class ElementDraw {
 						g.drawString(""+aW5, x_weight, y_weight);
 						x_weight += 11;
 					}
-				} else {
-					g.drawString(wTxt, x_weight, y_weight + 10);
 				}
 			}
 		}
+		g.setFont(originalFont);
 		return g;
+	}
+
+	private static void drawArcWeight(Graphics2D g, String text, Arc arc, Point start, Point end) {
+		FontMetrics fm = g.getFontMetrics();
+		int width = fm.stringWidth(text);
+		boolean placeFirst = arc.isDoubleArc() && arc.getStartNode() instanceof Place;
+		boolean above = placeFirst;
+		int x = (start.x + end.x) / 2;
+		int y = (start.y + end.y) / 2;
+		List<Point> breaks = arc.accessBreaks();
+		if (!breaks.isEmpty()) {
+			// Wspólne załamanie obu kierunków wybieramy zawsze od strony miejsca.
+			int i = arc.isDoubleArc() ? (breaks.size() - (placeFirst ? 1 : 0)) / 2 : 0;
+			Point bend = breaks.get(i);
+			x = bend.x;
+			y = bend.y;
+			if (i > 0) start = breaks.get(i - 1);
+			if (i + 1 < breaks.size()) end = breaks.get(i + 1);
+			if (y < Math.min(start.y, end.y) || y > Math.max(start.y, end.y)) {
+				// Nad wierzchołkiem lub pod dolnym załamaniem linia nie przecina napisu.
+				above = y < start.y;
+				boolean shared = arc.isDoubleArc() && arc.getDoubleArcPartner().accessBreaks().contains(bend);
+				x += shared ? (placeFirst ? 5 : -width - 5) : -width / 2;
+			} else if (x < Math.min(start.x, end.x) || x > Math.max(start.x, end.x)) {
+				x += x < start.x ? -width - 5 : 5;
+			} else {
+				x += arcWeightOffset(start, end, width, above);
+			}
+		} else {
+			if (arc.isDoubleArc()) {
+				List<Point> other = arc.getDoubleArcPartner().accessBreaks();
+				if (!other.isEmpty() && other.get(other.size() / 2).y != y)
+					above = other.get(other.size() / 2).y > y;
+			}
+			x += arcWeightOffset(start, end, width, above);
+		}
+		g.drawString(text, x, y + (above ? -fm.getDescent() - 4 : fm.getAscent() + 4));
+	}
+
+	private static int arcWeightOffset(Point start, Point end, int width, boolean above) {
+		int dx = end.x - start.x, dy = end.y - start.y;
+		if (Math.abs(dx) < 3) return 12;
+		if (Math.abs(dy) < 3) return -width / 2;
+		// Na skosie podpisy zajmują przeciwne strony linii.
+		boolean descending = (dx > 0) == (dy > 0);
+		return descending == above ? 5 : -width - 5;
 	}
 
 	/**

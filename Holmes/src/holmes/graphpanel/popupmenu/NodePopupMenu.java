@@ -64,7 +64,12 @@ public class NodePopupMenu extends GraphPanelPopupMenu {
 		}
 		
 		if(pne != PetriNetElementType.META) {
+			java.awt.Point click = graphPanel.arcNewBreakPoint;
 			this.addMenuItem(lang.getText("delete"), "cross.png", e -> {
+				if (pneObject instanceof Arc arc && arc.isDoubleArc()) {
+					graphPanel.getSelectionManager().deleteDoubleArc(arc, click);
+					return;
+				}
 				if(overlord.reset.isSimulatorActiveWarning(
 						lang.getText("NPM_entry002"), "Warning"))
 					return;
@@ -73,7 +78,7 @@ public class NodePopupMenu extends GraphPanelPopupMenu {
 					return;
 
 				Object[] options = {lang.getText("delete"), lang.getText("cancel"),};
-				int n = JOptionPane.showOptionDialog(null,
+				int n = JOptionPane.showOptionDialog(graphPanel.dialogOwner(),
 						lang.getText("NPM_entry004"), lang.getText("NPM_entry004t"), JOptionPane.YES_NO_OPTION,
 						JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
 				if (n == 0) {

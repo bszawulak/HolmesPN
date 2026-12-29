@@ -119,15 +119,11 @@ public class HolmesDockWindow {//extends SingleDock {
             GraphicalSimulator netSim = overlord.getWorkspace().getProject().getSimulator();
             GraphicalSimulatorXTPN netSimXTPN = overlord.getWorkspace().getProject().getSimulatorXTPN();
 
-            //29062023: wywołanie tej metody powoduje problemy z panelami symulatorów (obu!)
-            //a kiedy działała, odpowiadzalna jest za reset paneli symulatorów. Tylko ze jak je teraz zresetujemy
-            //to np. nie działa już wygaszanie i właćzanie przycisków stop/pause simulator, zarówno dla
-            //clasic jak i XTPN. Zakomentowanie jej to hotfix, który powoduje pewne problemy, ale jest mniejszym
-            // złem. Będę naprawiać w weekend:
-            //setCurrentDockWindow(new HolmesDockWindowsTable(SubWindow.SIMULATOR, netSim, netSimXTPN, XTPN));
-
-            //hotfix2 30062023: to powinno ustabilizować sytuację:
+            boolean newProject = dockWindowPanel.getSimulator() != netSim
+                    || dockWindowPanel.getSimulatorXTPN() != netSimXTPN;
             dockWindowPanel.setSimulator(netSim, netSimXTPN);
+            if (newProject)
+                dockWindowPanel.rebuildSimulatorPanel(XTPN);
             scrollPane.getViewport().add(getCurrentDockWindow());
         }
     }

@@ -11,21 +11,113 @@ import java.util.Collections;
 public final class ArcPairEditor {
 	private ArcPairEditor() {}
 
+	/** Nowa instancja na jedno odmalowanie albo na jedno polecenie użytkownika. */
+	public static final class Labels {
+		private java.util.IdentityHashMap<Node, String> ids;
+
+		private String label(Node node) {
+			if (ids == null) {
+				ids = new java.util.IdentityHashMap<>();
+				var project = GUIManager.getDefaultGUIManager().getWorkspace().getProject();
+				if (project != null) {
+					int p = 0, t = 0;
+					for (Node n : project.getNodes()) {
+						if (n instanceof Place)
+							ids.put(n, "p" + p++);
+						else if (n instanceof Transition)
+							ids.put(n, "t" + t++);
+					}
+				}
+			}
+			return ids.getOrDefault(node, node instanceof Place ? "p?" : "t?");
+		}
+
+		public String direction(Arc arc) {
+			return label(arc.getStartNode()) + "→" + label(arc.getEndNode());
+		}
+	}
+
 	public static boolean createDoubleArc(Arc arc) {
-		if (arc == null || arc.getArcType() != TypeOfArc.READARC || !PortalEdits.validPair(arc))
+		return convert(arc, true);
+	}
+
+	public static boolean createReadArc(Arc arc) {
+		return convert(arc, false);
+	}
+
+	/** Sprawdzenie obu kierunków, także po powrocie z okna modalnego. */
+	static boolean pairIntact(GraphPanel panel, Arc a, Arc b) {
+		return a != null && b != null && a.getVisualPartner() == b && PortalEdits.validPair(a)
+				&& a.getLocationSheetId() == panel.getSheetId() && b.getLocationSheetId() == panel.getSheetId()
+				&& Collections.frequency(panel.getArcs(), a) == 1
+				&& Collections.frequency(panel.getArcs(), b) == 1
+				&& Collections.frequency(a.getStartLocation().getOutArcs(), a) == 1
+				&& Collections.frequency(a.getEndLocation().getInArcs(), a) == 1
+				&& Collections.frequency(b.getStartLocation().getOutArcs(), b) == 1
+				&& Collections.frequency(b.getEndLocation().getInArcs(), b) == 1;
+	}
+
+	private static boolean sameRoute(Arc a, Arc b) {
+		var left = a.accessBreaks();
+		var right = b.accessBreaks();
+		if (left.size() != right.size())
+			return false;
+		for (int i = 0; i < left.size(); i++)
+			if (!left.get(i).equals(right.get(right.size() - 1 - i)))
+				return false;
+		return true;
+	}
+
+	private static String route(Arc a) {
+		int count = a.accessBreaks().size();
+		return count == 0 ? "straight" : count == 1 ? "1 breakpoint" : count + " breakpoints";
+	}
+
+	private static Arc chooseReadArc(GraphPanel panel, Arc a, Arc b) {
+		Arc pt = a.getStartNode() instanceof Place ? a : b;
+		Arc tp = pt == a ? b : a;
+		boolean differentWeights = pt.getWeight() != tp.getWeight();
+		if (!differentWeights && sameRoute(pt, tp))
+			return pt;
+		Labels labels = new Labels();
+		String first = labels.direction(pt), second = labels.direction(tp);
+		String msg = differentWeights
+				? "Which weight should the read arc use?\nThe selected direction also determines the route."
+				: "Both weights are " + pt.getWeight() + ". Which route should the read arc use?";
+		msg += "\n\n" + first + "    " + route(pt) + "\n" + second + "    " + route(tp);
+		if (differentWeights) {
+			first += " (" + pt.getWeight() + ")";
+			second += " (" + tp.getWeight() + ")";
+		}
+		int result = panel.chooseArcOption("Create read arc", msg, first, second);
+		return result == 0 ? pt : result == 1 ? tp : null;
+	}
+
+	private static boolean convert(Arc arc, boolean asDouble) {
+		if (arc == null)
+			return false;
+		Arc other = asDouble ? arc.getPairedArc() : arc.getDoubleArcPartner();
+		if (other == null)
 			return false;
 		GUIManager gui = GUIManager.getDefaultGUIManager();
-		for (GraphPanel panel : gui.getWorkspace().getProject().getGraphPanels()) {
+		var project = gui.getWorkspace().getProject();
+		for (GraphPanel panel : project.getGraphPanels()) {
 			if (panel.getSheetId() != arc.getLocationSheetId())
 				continue;
-			Arc other = arc.getPairedArc();
-			if (Collections.frequency(panel.getArcs(), arc) != 1
-					|| Collections.frequency(panel.getArcs(), other) != 1 || panel.portalEditBlocked())
+			if (!pairIntact(panel, arc, other) || panel.portalEditBlocked())
 				return false;
-			Arc.restorePair(arc, other, true);
+			Arc keep = asDouble ? arc : chooseReadArc(panel, arc, other);
+			if (keep == null || project != gui.getWorkspace().getProject()
+					|| !pairIntact(panel, arc, other) || arc.isDoubleArc() == asDouble || panel.portalEditBlocked())
+				return false;
+			Arc reverse = keep == arc ? other : arc;
+			// W READARC istnieje jedna edytowalna łamana. Drugi grot korzysta z jej odwrócenia.
+			if (!asDouble)
+				reverse.clearBreakPoints();
+			Arc.restorePair(keep, reverse, asDouble);
 			gui.reset.reset2ndOrderData(true);
 			gui.markNetChange();
-			panel.getSelectionManager().selectOneArc(arc);
+			panel.getSelectionManager().selectOneArc(keep);
 			return true;
 		}
 		return false;

@@ -252,9 +252,9 @@ public class GraphicalSimulator {
 			if(colorDetected) {
 				JOptionPane.showMessageDialog(null, lang.getText("GS_entry001"),
 						lang.getText("GS_entry001t"), JOptionPane.ERROR_MESSAGE);
-				overlord.getSimulatorBox().getCurrentDockWindow().simMode.setSelectedIndex(3);
 				netSimType = SimulatorGlobals.SimNetType.COLOR;
 				engine.setNetSimType(netSimType);
+				overlord.getSimulatorBox().getCurrentDockWindow().refreshClassicalMode();
 			}
 		} else if(netSimType == SimulatorGlobals.SimNetType.TIME) {
 			for(Node n : petriNet.getNodes()) {
@@ -266,9 +266,9 @@ public class GraphicalSimulator {
 					if(!(((Transition)n).getTransType() == TransitionType.TPN)) {
 						JOptionPane.showMessageDialog(null, lang.getText("GS_entry002"),
 								lang.getText("GS_entry002t"), JOptionPane.ERROR_MESSAGE);
-						overlord.getSimulatorBox().getCurrentDockWindow().simMode.setSelectedIndex(2);
 						netSimType = SimulatorGlobals.SimNetType.HYBRID;
 						engine.setNetSimType(netSimType);
+						overlord.getSimulatorBox().getCurrentDockWindow().refreshClassicalMode();
 					}
 				}
 			}

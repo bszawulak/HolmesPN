@@ -75,7 +75,6 @@ public class ProjectReader {
 	 */
 	public ProjectReader() {
 		projectCore = overlord.getWorkspace().getProject();
-		projectCore.setProjectType(PetriNet.GlobalNetType.PN); //default
 		nodes = projectCore.getNodes();
 		metanodes = projectCore.getMetaNodes();
 		arcs = projectCore.getArcs();
@@ -136,6 +135,8 @@ public class ProjectReader {
 		if(!status) {
 			return false;
 		}
+		projectCore.setProjectType(PetriNet.GlobalNetType.PN);
+		XTPNdataMode = false;
 		
 		try {
 			DataInputStream dis = new DataInputStream(new FileInputStream(filepath));
@@ -275,6 +276,7 @@ public class ProjectReader {
 			overlord.subnetsGraphics.addRequiredSheets();
 			//overlord.getWorkspace().setSelectedDock(0);
 			buffer.close();
+			projectCore.selectProperSimulatorBox(XTPNdataMode);
 			return true;
 		} catch (Exception e) {
 			overlord.log(lang.getText("LOGentry00256exception")+"\n"+e.getMessage(), "error", true);
@@ -328,10 +330,7 @@ public class ProjectReader {
 			if(line.contains(query)) {
 				line = line.substring(line.indexOf("type:")+6);
 				projectCore.setProjectType(projectCore.getNetTypeByName(line));
-				if(projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN) {
-					projectCore.selectProperSimulatorBox(true);
-					XTPNdataMode = true; //tryb XTPN, tworzymy obiekty PlaceXTPN i TransitionXTPN zamiast zwykłych
-				}
+				XTPNdataMode = projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN;
 			}
 		} catch (Exception e) {
 			overlord.log(lang.getText("LOGentry00258exception_1")+" "+backup+" "

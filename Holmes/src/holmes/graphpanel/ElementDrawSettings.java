@@ -2,6 +2,7 @@ package holmes.graphpanel;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.settings.SettingsManager;
+import java.awt.Font;
 
 /**
  * Klasa statyczna ElementDraw i jej metody są wywoływane przerażającą liczbę razy na sekundę, w ramach
@@ -26,9 +27,18 @@ public class ElementDrawSettings {
 	public boolean quickSimMode = false;
 	
 	public int arcSize = 0;
-	
+	public final ArcPairEditor.Labels arcLabels = new ArcPairEditor.Labels();
+	public final Font arcWeightFont;
+	public final Font doubleArcWeightFont;
+
 	public ElementDrawSettings() {
 		checkSettings();
+		int size = overlord.getSettingsManager().getArcWeightFontSize();
+		arcWeightFont = new Font("Tahoma", Font.PLAIN, size);
+		// Zachowaj dotychczasową proporcję 14 do 18 dla dłuższych napisów DOUBLE.
+		int pairSize = Math.max(SettingsManager.ARC_WEIGHT_FONT_MIN,
+				Math.round(size * 14f / SettingsManager.ARC_WEIGHT_FONT_DEFAULT));
+		doubleArcWeightFont = arcWeightFont.deriveFont((float) pairSize);
 	}
 	
 	/**

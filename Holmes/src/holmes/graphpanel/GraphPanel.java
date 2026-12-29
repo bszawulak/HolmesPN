@@ -437,22 +437,27 @@ public class GraphPanel extends JComponent {
 	 * @return (<b>Point</b>) - współrzędne po zmianie.
 	 */
 	public Point nameLocationChangeHorizontal(int delta, GUIManager.locationMoveType nameType) {
-		Node n = overlord.getNameLocChangeNode();
+		return moveLabelOffset(delta, 0, nameType);
+	}
+
+	private Point moveLabelOffset(int dx, int dy, GUIManager.locationMoveType nameType) {
+		Node node = overlord.getNameLocChangeNode();
 		ElementLocation el = overlord.getNameLocChangeEL();
-		
-		int nameLocIndex = n.getElementLocations().indexOf(el);
-		
-		int oldX = n.getTextsLocations(nameType).get(nameLocIndex).getPosition().x;
-		int oldY = n.getTextsLocations(nameType).get(nameLocIndex).getPosition().y;
-		oldX += delta;
-		
-		int x = oldX+el.getPosition().x;
-		int y = oldY+el.getPosition().y;
-		
-		if(isLegalLocation(new Point(x, y)))
-			n.getTextsLocations(nameType).get(nameLocIndex).getPosition().setLocation(oldX+delta, oldY);
-	
-		return n.getTextsLocations(nameType).get(nameLocIndex).getPosition();
+		if (node == null || el == null || nameType == GUIManager.locationMoveType.NONE)
+			return new Point();
+
+		int index = node.getElementLocations().indexOf(el);
+		ArrayList<ElementLocation> offsets = node.getTextsLocations(nameType);
+		if (index < 0 || index >= offsets.size())
+			return new Point();
+
+		Point offset = offsets.get(index).getPosition();
+		Point target = new Point(el.getPosition().x + offset.x + dx, el.getPosition().y + offset.y + dy);
+		if (el.getSheetID() == getSheetId() && (dx != 0 || dy != 0) && isLegalLocation(target)) {
+			offset.translate(dx, dy);
+			overlord.markNetChange();
+		}
+		return offset;
 	}
 
 	/**
@@ -471,23 +476,7 @@ public class GraphPanel extends JComponent {
 	 * @return (Point) współrzędne po zmianie
 	 */
 	public Point nameLocationChangeVertical(int delta, GUIManager.locationMoveType nameType) {
-		Node n = overlord.getNameLocChangeNode();
-		ElementLocation el = overlord.getNameLocChangeEL();
-		
-		int nameLocIndex = n.getElementLocations().indexOf(el);
-		
-		int oldX = n.getTextsLocations(nameType).get(nameLocIndex).getPosition().x;
-		int oldY = n.getTextsLocations(nameType).get(nameLocIndex).getPosition().y;
-		
-		oldY += delta;
-		
-		int x = oldX+el.getPosition().x;
-		int y = oldY+el.getPosition().y;
-		
-		if(isLegalLocation(new Point(x, y)))
-			n.getTextsLocations(nameType).get(nameLocIndex).getPosition().setLocation(oldX, oldY);
-		
-		return n.getTextsLocations(nameType).get(nameLocIndex).getPosition();
+		return moveLabelOffset(0, delta, nameType);
 	}
 
 	/**
@@ -965,26 +954,38 @@ public class GraphPanel extends JComponent {
 		}
 	}
 
+	/** Okno zawierające edytor, niezależnie od rozmiaru i przewinięcia arkusza. */
+	public Window dialogOwner() {
+		return SwingUtilities.getWindowAncestor(this);
+	}
+
+	int chooseArcOption(String title, String message, String... choices) {
+		String[] options = java.util.Arrays.copyOf(choices, choices.length + 1);
+		options[choices.length] = "Cancel";
+		return JOptionPane.showOptionDialog(dialogOwner(), message, title, JOptionPane.DEFAULT_OPTION,
+				JOptionPane.QUESTION_MESSAGE, null, options, options[choices.length]);
+	}
+
 	/** Nowe komunikaty są niezależne od ustawień językowych JVM i Holmesa. */
 	boolean confirmPortalEdit(String title, String message) {
 		Object[] options = {"Yes", "No"};
-		return JOptionPane.showOptionDialog(this, message, title, JOptionPane.YES_NO_OPTION,
+		return JOptionPane.showOptionDialog(dialogOwner(), message, title, JOptionPane.YES_NO_OPTION,
 				JOptionPane.QUESTION_MESSAGE, null, options, options[1]) == 0;
 	}
 
 	void warnPortalEdit(String message) {
-		JOptionPane.showMessageDialog(this, message, "Portal editing", JOptionPane.WARNING_MESSAGE);
+		JOptionPane.showMessageDialog(dialogOwner(), message, "Portal editing", JOptionPane.WARNING_MESSAGE);
 	}
 
 	boolean removePortalBreaks() {
 		Object[] options = {"Keep", "Remove"};
-		return JOptionPane.showOptionDialog(this, "Keep or remove the existing breakpoints?",
+		return JOptionPane.showOptionDialog(dialogOwner(), "Keep or remove the existing breakpoints?",
 				"Arc breakpoints", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
 				null, options, options[0]) == 1;
 	}
 
 	void showReadArcInfo(String message) {
-		JOptionPane.showOptionDialog(this, message, "Read arc created", JOptionPane.DEFAULT_OPTION,
+		JOptionPane.showOptionDialog(dialogOwner(), message, "Read arc created", JOptionPane.DEFAULT_OPTION,
 				JOptionPane.INFORMATION_MESSAGE, null, new Object[]{"OK"}, "OK");
 	}
 
@@ -1136,7 +1137,8 @@ public class GraphPanel extends JComponent {
 			ElementLocation el = getSelectionManager().getPossiblySelectedElementLocation(mousePt, 0);
 			Arc a = getSelectionManager().getPossiblySelectedArc(mousePt);
 			
-			if(a != null && el == null && e.getButton() == MouseEvent.BUTTON1) {
+			if (a != null && el == null && e.getButton() == MouseEvent.BUTTON1
+					&& getDrawMode() != DrawModes.ERASER) {
 				arcBreakPoint = a.checkBreakIntersection(mousePt);
 				if(arcBreakPoint != null)
 					return;
@@ -1317,7 +1319,7 @@ public class GraphPanel extends JComponent {
 						return;
 					
 					Object[] options = {lang.getText("delete"), lang.getText("cancel"),};
-					int n = JOptionPane.showOptionDialog(null, lang.getText("GP_entry012"),
+					int n = JOptionPane.showOptionDialog(dialogOwner(), lang.getText("GP_entry012"),
 							lang.getText("GP_entry012t"), JOptionPane.YES_NO_OPTION,
 							JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
 					if (n == 0) {
@@ -1353,7 +1355,12 @@ public class GraphPanel extends JComponent {
 					}
 				}
 			} else { // kliknięto w łuk, więc zostanie on zaznaczony //było: if (a != null) {
-				if (getDrawMode() == DrawModes.ERASER) {
+				if (getDrawMode() == DrawModes.ERASER && e.getButton() == MouseEvent.BUTTON1) {
+					if (a.isDoubleArc()) {
+						clearDrawnArc();
+						getSelectionManager().deleteDoubleArc(a, mousePt);
+						return;
+					}
 					if(overlord.reset.isSimulatorActiveWarning(
 							lang.getText("GP_entry010"), lang.getText("warning")))
 						return;
@@ -1362,7 +1369,7 @@ public class GraphPanel extends JComponent {
 						return;
 					
 					Object[] options = {lang.getText("delete"), lang.getText("cancel"),};
-					int n = JOptionPane.showOptionDialog(null,
+					int n = JOptionPane.showOptionDialog(dialogOwner(),
 							lang.getText("GP_entry012"),
 							lang.getText("GP_entry012t"), JOptionPane.YES_NO_OPTION,
 							JOptionPane.QUESTION_MESSAGE, null, options, options[0]);

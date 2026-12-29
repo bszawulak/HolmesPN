@@ -320,13 +320,6 @@ public class HolmesDockWindowsTable extends JPanel {
         initiateContainers();
         mode = SIMULATOR;
         setSimulator(sim, simXTPN);
-        if (GUIManager.isXTPN_simMode())
-            simulatorType = 1; //XTPN
-        else
-            simulatorType = 0;
-
-        //System.out.println("Window activated: " + GUIManager.isXTPN_simMode());
-
         repopulateSimulatorPanel();
         panel.setLayout(null);
         
@@ -337,11 +330,47 @@ public class HolmesDockWindowsTable extends JPanel {
         setPanel(panel);
     }
 
-    /**
-     * Metoda odpowiedzialna za stworzenie komponentów panelu symulacji standardowej lub XTPN (po prawej
-     * stronie głównego okna). Jest wywoływana przez actionListener comboBoxa, gdy zmieniamy rodzaj symulatora.
-     */
+    /** Automatyczny wybór rodziny pozostawia bieżący wariant PN bez zmian. */
+    public void selectSimulatorFamily(boolean xtpn) {
+        if (mode != SIMULATOR || doNotUpdate || GUIManager.isXTPN_simMode() == xtpn)
+            return;
+        if (simulator.getSimulatorStatus() != SimulatorMode.STOPPED
+                || simulatorXTPN.getsimulatorStatusXTPN() != GraphicalSimulatorXTPN.SimulatorModeXTPN.STOPPED)
+            return;
+        rebuildSimulatorPanel(xtpn);
+    }
+
+    /** Przy zmianie projektu kontrolki muszą odpowiadać nowym obiektom symulatorów. */
+    void rebuildSimulatorPanel(boolean xtpn) {
+        GUIManager.setXTPN_simMode(xtpn);
+        components.clear();
+        panel.removeAll();
+        repopulateSimulatorPanel();
+    }
+
+    /** Odzwierciedla automatyczną korektę trybu przez symulator, także podczas jego startu. */
+    public void refreshClassicalMode() {
+        if (mode != SIMULATOR || GUIManager.isXTPN_simMode() || doNotUpdate)
+            return;
+        doNotUpdate = true;
+        try {
+            simMode.setSelectedIndex(classicalModeIndex());
+        } finally {
+            doNotUpdate = false;
+        }
+    }
+
+    private int classicalModeIndex() {
+        return switch (simulator.getSimNetType()) {
+            case TIME -> 1;
+            case HYBRID -> 2;
+            case COLOR -> 3;
+            default -> 0;
+        };
+    }
+
     private void repopulateSimulatorPanel() {
+        simulatorType = GUIManager.isXTPN_simMode() ? 1 : 0;
         int internalX = 5;
         int internalY = 10;
 
@@ -357,31 +386,15 @@ public class HolmesDockWindowsTable extends JPanel {
             simMode.setSize(120, 20);
             simMode.setSelectedIndex(0);
             simMode.addActionListener(actionEvent -> {
-                if (doNotUpdate)
+                if (doNotUpdate || simMode.getSelectedIndex() != 1)
                     return;
-
-                if(simulatorXTPN.getsimulatorStatusXTPN() != GraphicalSimulatorXTPN.SimulatorModeXTPN.STOPPED) {
-                    JOptionPane.showMessageDialog(null, lang.getText("HDWT_dialog001"),
+                if (simulatorXTPN.getsimulatorStatusXTPN() != GraphicalSimulatorXTPN.SimulatorModeXTPN.STOPPED) {
+                    simMode.setSelectedIndex(0);
+                    JOptionPane.showMessageDialog(SwingUtilities.getWindowAncestor(panel), lang.getText("HDWT_dialog001"),
                             lang.getText("HDWT_dialog001t"), JOptionPane.WARNING_MESSAGE);
                     return;
                 }
-
-                int selectedModeIndex = simMode.getSelectedIndex();
-                if (selectedModeIndex == 1) { //restore others
-                    GUIManager.setXTPN_simMode(false);
-                    System.out.println("isXTPNsim? : " + GUIManager.isXTPN_simMode());
-                    overlord.getSimulatorBox().createSimulatorProperties(false);
-                    components.clear();
-                    panel.removeAll();
-                    repopulateSimulatorPanel();
-                    this.getPanel().validate();
-                    this.getPanel().repaint();
-                    return;
-                } else {
-                    GUIManager.setXTPN_simMode(true);
-                    //System.out.println("XTPNmode2 " + GUIManager.isXTPN_simMode());
-                }
-                doNotUpdate = false;
+                selectSimulatorFamily(false);
             });
             components.add(simMode);
         } else { //XTPNmode == false
@@ -395,52 +408,34 @@ public class HolmesDockWindowsTable extends JPanel {
             simMode.setName("Classical");
             simMode.setLocation(internalX+50, internalY);
             simMode.setSize(100, 20);
-            simMode.setSelectedIndex(0);
+            simMode.setSelectedIndex(classicalModeIndex());
             simMode.addActionListener(actionEvent -> {
                 if (doNotUpdate)
                     return;
 
                 if (simulator.getSimulatorStatus() != SimulatorMode.STOPPED) {
-                    JOptionPane.showMessageDialog(null, lang.getText("HDWT_dialog002"),
+                    refreshClassicalMode();
+                    JOptionPane.showMessageDialog(SwingUtilities.getWindowAncestor(panel), lang.getText("HDWT_dialog002"),
                             lang.getText("HDWT_dialog002t"), JOptionPane.WARNING_MESSAGE);
                     return;
                 }
 
                 int selectedModeIndex = simMode.getSelectedIndex();
-                if (selectedModeIndex == 4) { //XTPN
-                    //overlord.getSimulatorBox().createSimulatorProperties(true);
-                    //doNotUpdate = false;
-                    GUIManager.setXTPN_simMode(true);
-                    System.out.println("isXTPNsim? : " + GUIManager.isXTPN_simMode());
-                    components.clear();
-                    panel.removeAll();
-                    repopulateSimulatorPanel();
+                if (selectedModeIndex == 4) {
+                    selectSimulatorFamily(true);
                     return;
-                } else {
-                    int change = simulator.setGraphicalSimulatorNetType(selectedModeIndex);
-                    doNotUpdate = true;
-                    c1Button.setEnabled(false);
-                    c2Button.setEnabled(false);
-                    if (change == 0) {
-                        simMode.setSelectedIndex(0);
-                    } else if (change == 1) {
-                        simMode.setSelectedIndex(1);
-                    } else if (change == 2) {
-                        simMode.setSelectedIndex(2);
-                    } else if (change == 3) {
-                        simMode.setSelectedIndex(3);
-                        c1Button.setEnabled(true);
-                        c2Button.setEnabled(true);
-                    } else {
-                        overlord.log(lang.getText("LOGentry00041"), "error", true);
-                    }
-                    GUIManager.setXTPN_simMode(false);
-                    System.out.println("isXTPNsim? :  " + GUIManager.isXTPN_simMode());
-                    components.clear();
-                    panel.removeAll();
-                    repopulateSimulatorPanel();
                 }
-                doNotUpdate = false;
+                doNotUpdate = true;
+                try {
+                    int change = simulator.setGraphicalSimulatorNetType(selectedModeIndex);
+                    if (change < 0 || change > 3)
+                        overlord.log(lang.getText("LOGentry00041"), "error", true);
+                    simMode.setSelectedIndex(classicalModeIndex());
+                    c1Button.setEnabled(change == 3);
+                    c2Button.setEnabled(change == 3);
+                } finally {
+                    doNotUpdate = false;
+                }
             });
             components.add(simMode);
         }
@@ -1706,6 +1701,38 @@ public class HolmesDockWindowsTable extends JPanel {
     //*********************************                  ***********************************
     //**************************************************************************************
 
+    // Jeden aktywny typ przesunięcia w panelu xTPN, także przy dwóch przyciskach nazwy miejsca.
+    private final ArrayList<Runnable> refreshXTPNOffsetButtons = new ArrayList<>();
+
+    private void bindXTPNOffset(HolmesRoundedButton button, Node node, ElementLocation location,
+                                GUIManager.locationMoveType type, String idleText, String activeText) {
+        Runnable refresh = () -> {
+            boolean active = overlord.getNameLocChangeEL() == location && overlord.getNameLocChangeMode() == type;
+            if (button.isSelected() == active)
+                return;
+            button.setSelected(active);
+            button.setNewText(active ? activeText : idleText);
+            if (active)
+                button.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
+            else
+                button.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
+            button.repaint();
+        };
+        refreshXTPNOffsetButtons.add(refresh);
+        refresh.run();
+        button.addActionListener(event -> {
+            boolean enable = overlord.getNameLocChangeEL() != location || overlord.getNameLocChangeMode() != type;
+            GUIManager.locationMoveType mode = enable ? type : GUIManager.locationMoveType.NONE;
+            overlord.setNameLocationChangeMode(enable ? node : null, enable ? location : null, mode);
+            nameLocChangeMode = mode == GUIManager.locationMoveType.NAME;
+            alphaLocChangeMode = mode == GUIManager.locationMoveType.ALPHA;
+            betaLocChangeMode = mode == GUIManager.locationMoveType.BETA;
+            gammaLocChangeMode = mode == GUIManager.locationMoveType.GAMMA;
+            tauLocChangeMode = mode == GUIManager.locationMoveType.TAU;
+            refreshXTPNOffsetButtons.forEach(Runnable::run);
+        });
+    }
+
     /**
      * Metoda pokazuje okno właściwości klikniętego miejsca XTPN.
      * @param place    Place - obiekt miejsca
@@ -1880,31 +1907,8 @@ public class HolmesDockWindowsTable extends JPanel {
             gammaLocChangeMode = false;
             gammaLocChangeButton.setEnabled(false);
         }
-        gammaLocChangeButton.addActionListener(new ActionListener() {
-            // anonimowy action listener przyjmujący zmienne non-final (⌐■_■)
-            private Place place_tmp;
-            private ElementLocation el_tmp;
-
-            public void actionPerformed(ActionEvent actionEvent) {
-                if (!gammaLocChangeMode) { //włączamy tryb przesuwania napisu
-                    gammaLocChangeButton.setNewText(lang.getText("HDWT_entry063XTPNplaceG_changeLoc"));
-                    gammaLocChangeButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                    gammaLocChangeMode = true;
-                    overlord.setNameLocationChangeMode(place_tmp, el_tmp, GUIManager.locationMoveType.GAMMA);
-                } else {
-                    gammaLocChangeButton.setNewText(lang.getText("HDWT_entry062XTPNplaceG_off"));
-                    gammaLocChangeButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                    gammaLocChangeMode = false;
-                    overlord.setNameLocationChangeMode(null, null, GUIManager.locationMoveType.NONE);
-                }
-            }
-
-            private ActionListener yesWeCan(Place place, ElementLocation inLoc) {
-                place_tmp = place;
-                el_tmp = inLoc;
-                return this;
-            }
-        }.yesWeCan(place, location));
+        bindXTPNOffset(gammaLocChangeButton, place, location, GUIManager.locationMoveType.GAMMA,
+                lang.getText("HDWT_entry062XTPNplaceG_off"), lang.getText("HDWT_entry063XTPNplaceG_changeLoc"));
         components.add(gammaLocChangeButton);
 
         // XTPN-place  Zakresy gamma:
@@ -2012,31 +2016,8 @@ public class HolmesDockWindowsTable extends JPanel {
         nameLocChangeButton.setBounds(columnB_posX+131, columnB_Y-12, 65, 35);
         nameLocChangeButton.setToolTipText(lang.getText("HDWT_entry069XTPNplaceName"));
         nameLocChangeButton.setFocusPainted(false);
-        nameLocChangeButton.addActionListener(new ActionListener() {
-            // anonimowy action listener przyjmujący zmienne non-final (⌐■_■)
-            private Place place_tmp;
-            private ElementLocation el_tmp;
-            public void actionPerformed(ActionEvent actionEvent) {
-                HolmesRoundedButton button = (HolmesRoundedButton) actionEvent.getSource();
-
-                if (!nameLocChangeMode) {
-                    button.setNewText(lang.getText("HDWT_entry070XTPNplaceName_changeLoc"));
-                    button.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                    nameLocChangeMode = true;
-                    overlord.setNameLocationChangeMode(place_tmp, el_tmp, GUIManager.locationMoveType.NAME);
-                } else {
-                    button.setNewText(lang.getText("HDWT_entry068XTPNplaceName_OFF"));
-                    button.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                    nameLocChangeMode = false;
-                    overlord.setNameLocationChangeMode(null, null, GUIManager.locationMoveType.NONE);
-                }
-            }
-            private ActionListener yesWeCan(Place inPlace, ElementLocation inLoc) {
-                place_tmp = inPlace;
-                el_tmp = inLoc;
-                return this;
-            }
-        }.yesWeCan(place, location));
+        bindXTPNOffset(nameLocChangeButton, place, location, GUIManager.locationMoveType.NAME,
+                lang.getText("HDWT_entry068XTPNplaceName_OFF"), lang.getText("HDWT_entry070XTPNplaceName_changeLoc"));
         components.add(nameLocChangeButton);
 
         // XTPN-place przycisk okna tokenów
@@ -2278,33 +2259,8 @@ public class HolmesDockWindowsTable extends JPanel {
         nameLocChangeButton.setBounds(columnB_posX + 131, columnA_Y - 15, 65, 35);
         nameLocChangeButton.setToolTipText(lang.getText("HDWT_entry084XTPNplace"));
         nameLocChangeButton.setFocusPainted(false);
-        nameLocChangeButton.addActionListener(new ActionListener() {
-            // anonimowy action listener przyjmujący zmienne non-final (⌐■_■)
-            private Place place_tmp;
-            private ElementLocation el_tmp;
-
-            public void actionPerformed(ActionEvent actionEvent) {
-                HolmesRoundedButton button = (HolmesRoundedButton) actionEvent.getSource();
-
-                if (!nameLocChangeMode) {
-                    button.setNewText(lang.getText("HDWT_entry085XTPNplace"));
-                    button.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                    nameLocChangeMode = true;
-                    overlord.setNameLocationChangeMode(place_tmp, el_tmp, GUIManager.locationMoveType.NAME);
-                } else {
-                    button.setNewText(lang.getText("HDWT_entry083XTPNplace"));
-                    button.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                    nameLocChangeMode = false;
-                    overlord.setNameLocationChangeMode(null, null, GUIManager.locationMoveType.NONE);
-                }
-            }
-
-            private ActionListener yesWeCan(Place inPlace, ElementLocation inLoc) {
-                place_tmp = inPlace;
-                el_tmp = inLoc;
-                return this;
-            }
-        }.yesWeCan(place, location));
+        bindXTPNOffset(nameLocChangeButton, place, location, GUIManager.locationMoveType.NAME,
+                lang.getText("HDWT_entry083XTPNplace"), lang.getText("HDWT_entry085XTPNplace"));
         components.add(nameLocChangeButton);
 
         /*
@@ -4386,31 +4342,8 @@ public class HolmesDockWindowsTable extends JPanel {
             alphaLocChangeMode = false;
             alphaLocChangeButton.setEnabled(false);
         }
-        alphaLocChangeButton.addActionListener(new ActionListener() {
-            // anonimowy action listener przyjmujący zmienne non-final (⌐■_■)
-            private Transition trans_tmp;
-            private ElementLocation el_tmp;
-
-            public void actionPerformed(ActionEvent actionEvent) {
-                if (!alphaLocChangeMode) {
-                    alphaLocChangeButton.setNewText(lang.getText("HDWT_entry149XTPNtransB_changeLoc"));
-                    alphaLocChangeButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                    alphaLocChangeMode = true;
-                    overlord.setNameLocationChangeMode(trans_tmp, el_tmp, GUIManager.locationMoveType.ALPHA);
-                } else {
-                    alphaLocChangeButton.setNewText(lang.getText("HDWT_entry148XTPNtransA_off"));
-                    alphaLocChangeButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                    alphaLocChangeMode = false;
-                    overlord.setNameLocationChangeMode(null, null, GUIManager.locationMoveType.ALPHA);
-                }
-            }
-
-            private ActionListener yesWeCan(Transition transition, ElementLocation inLoc) {
-                trans_tmp = transition;
-                el_tmp = inLoc;
-                return this;
-            }
-        }.yesWeCan(transition, location));
+        bindXTPNOffset(alphaLocChangeButton, transition, location, GUIManager.locationMoveType.ALPHA,
+                lang.getText("HDWT_entry148XTPNtransA_off"), lang.getText("HDWT_entry149XTPNtransB_changeLoc"));
         components.add(alphaLocChangeButton);
 
         // XTPN-transition beta offset
@@ -4433,32 +4366,8 @@ public class HolmesDockWindowsTable extends JPanel {
             betaLocChangeMode = false;
             betaLocChangeButton.setEnabled(false);
         }
-        betaLocChangeButton.addActionListener(new ActionListener() {
-            // anonimowy action listener przyjmujący zmienne non-final (⌐■_■)
-            private Transition trans_tmp;
-            private ElementLocation el_tmp;
-
-            public void actionPerformed(ActionEvent actionEvent) {
-                //JButton button_tmp = (JButton) actionEvent.getSource();
-                if (!betaLocChangeMode) {
-                    betaLocChangeButton.setNewText(lang.getText("HDWT_entry152XTPNtransB_changeLoc"));
-                    betaLocChangeButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                    betaLocChangeMode = true;
-                    overlord.setNameLocationChangeMode(trans_tmp, el_tmp, GUIManager.locationMoveType.BETA);
-                } else {
-                    betaLocChangeButton.setNewText(lang.getText("HDWT_entry154XTPNtransB_off"));
-                    betaLocChangeButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                    betaLocChangeMode = false;
-                    overlord.setNameLocationChangeMode(null, null, GUIManager.locationMoveType.BETA);
-                }
-            }
-
-            private ActionListener yesWeCan(Transition transition, ElementLocation inLoc) {
-                trans_tmp = transition;
-                el_tmp = inLoc;
-                return this;
-            }
-        }.yesWeCan(transition, location));
+        bindXTPNOffset(betaLocChangeButton, transition, location, GUIManager.locationMoveType.BETA,
+                lang.getText("HDWT_entry154XTPNtransB_off"), lang.getText("HDWT_entry152XTPNtransB_changeLoc"));
         components.add(betaLocChangeButton);
 
         // XTPN-transition tau offset
@@ -4481,32 +4390,8 @@ public class HolmesDockWindowsTable extends JPanel {
             tauLocChangeMode = false;
             tauLocChangeButton.setEnabled(false);
         }
-        tauLocChangeButton.addActionListener(new ActionListener() {
-            // anonimowy action listener przyjmujący zmienne non-final (⌐■_■)
-            private Transition trans_tmp;
-            private ElementLocation el_tmp;
-
-            public void actionPerformed(ActionEvent actionEvent) {
-                //JButton button_tmp = (JButton) actionEvent.getSource();
-                if (!tauLocChangeMode) {
-                    tauLocChangeButton.setNewText(lang.getText("HDWT_entry156XTPNtransT_changeLoc"));
-                    tauLocChangeButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                    tauLocChangeMode = true;
-                    overlord.setNameLocationChangeMode(trans_tmp, el_tmp, GUIManager.locationMoveType.TAU);
-                } else {
-                    tauLocChangeButton.setNewText(lang.getText("HDWT_entry155XTPNtransT_off"));
-                    tauLocChangeButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                    tauLocChangeMode = false;
-                    overlord.setNameLocationChangeMode(null, null, GUIManager.locationMoveType.TAU);
-                }
-            }
-
-            private ActionListener yesWeCan(Transition transition, ElementLocation inLoc) {
-                trans_tmp = transition;
-                el_tmp = inLoc;
-                return this;
-            }
-        }.yesWeCan(transition, location));
+        bindXTPNOffset(tauLocChangeButton, transition, location, GUIManager.locationMoveType.TAU,
+                lang.getText("HDWT_entry155XTPNtransT_off"), lang.getText("HDWT_entry156XTPNtransT_changeLoc"));
         components.add(tauLocChangeButton);
 
         // XTPN-transition Zakresy alfa:
@@ -4875,33 +4760,8 @@ public class HolmesDockWindowsTable extends JPanel {
         nameLocChangeButton.setMargin(new Insets(0, 0, 0, 0));
         nameLocChangeButton.setBounds(columnB_posX + 131, columnA_Y - 15, 65, 35);
         nameLocChangeButton.setFocusPainted(false);
-        nameLocChangeButton.addActionListener(new ActionListener() {
-            // anonimowy action listener przyjmujący zmienne non-final (⌐■_■)
-            private Transition trans_tmp;
-            private ElementLocation el_tmp;
-
-            public void actionPerformed(ActionEvent actionEvent) {
-                HolmesRoundedButton button = (HolmesRoundedButton) actionEvent.getSource();
-
-                if (!nameLocChangeMode) {
-                    button.setNewText(lang.getText("HDWT_entry172XTPNtransName_changeLoc"));
-                    button.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                    nameLocChangeMode = true;
-                    overlord.setNameLocationChangeMode(trans_tmp, el_tmp, GUIManager.locationMoveType.NAME);
-                } else {
-                    button.setNewText(lang.getText("HDWT_entry170XTPNtransName_off"));
-                    button.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                    nameLocChangeMode = false;
-                    overlord.setNameLocationChangeMode(null, null, GUIManager.locationMoveType.NONE);
-                }
-            }
-
-            private ActionListener yesWeCan(Transition transition, ElementLocation inLoc) {
-                trans_tmp = transition;
-                el_tmp = inLoc;
-                return this;
-            }
-        }.yesWeCan(transition, location));
+        bindXTPNOffset(nameLocChangeButton, transition, location, GUIManager.locationMoveType.NAME,
+                lang.getText("HDWT_entry170XTPNtransName_off"), lang.getText("HDWT_entry172XTPNtransName_changeLoc"));
         components.add(nameLocChangeButton);
 
 /*
@@ -5329,13 +5189,15 @@ public class HolmesDockWindowsTable extends JPanel {
     //*********************************                  ***********************************
     //**************************************************************************************
 
-    private void addPairWeightEditor(Arc arc, String caption, int x, int spinnerX, int y) {
+    private void addPairWeightEditor(Arc arc, String caption, int x, int y) {
         JLabel label = new JLabel(caption);
-        label.setBounds(x, y, spinnerX - x, 20);
+        int width = Math.max(168, label.getPreferredSize().width);
+        label.setBounds(x, y, width, 20);
         components.add(label);
 
         JSpinner spinner = new JSpinner(new SpinnerNumberModel(arc.getWeight(), 0, Integer.MAX_VALUE, 1));
-        spinner.setBounds(spinnerX, y, 90, 20);
+        spinner.setEditor(new JSpinner.NumberEditor(spinner, "0"));
+        spinner.setBounds(x + width + 8, y, 56, 20);
         spinner.addChangeListener(e -> setWeight((int) spinner.getValue(), arc));
         components.add(spinner);
     }
@@ -5402,21 +5264,30 @@ public class HolmesDockWindowsTable extends JPanel {
         boolean readPair = arc.getArcType() == TypeOfArc.READARC && pairedArc != null
                 && pairedArc.getPairedArc() == arc && pairedArc.getArcType() == TypeOfArc.READARC;
         if (arc.getArcType() != TypeOfArc.RESET && arc.getArcType() != TypeOfArc.COLOR) {
-            if (doublePartner != null) {
-                Arc pt = arc.getStartNode() instanceof Place ? arc : doublePartner;
-                Arc tp = pt == arc ? doublePartner : arc;
-                addPairWeightEditor(pt, "Weight (P → T)", columnA_posX, columnB_posX + 10, columnA_Y += 20);
-                addPairWeightEditor(tp, "Weight (T → P)", columnA_posX, columnB_posX + 10, columnA_Y += 20);
-                columnB_Y = columnA_Y;
-            } else if (readPair) {
-                addPairWeightEditor(arc, "Weight (P ↔ T)", columnA_posX, columnB_posX + 10, columnA_Y += 20);
-                JCheckBox createDouble = new JCheckBox("Create double arc");
-                createDouble.setBounds(columnA_posX, columnA_Y += 20, colBCompLength, 20);
-                createDouble.addActionListener(e -> {
-                    if (createDouble.isSelected() && !holmes.graphpanel.ArcPairEditor.createDoubleArc(arc))
-                        createDouble.setSelected(false);
+            if (doublePartner != null || readPair) {
+                Arc partner = readPair ? pairedArc : doublePartner;
+                Arc pt = arc.getStartNode() instanceof Place ? arc : partner;
+                Arc tp = pt == arc ? partner : arc;
+                var labels = new holmes.graphpanel.ArcPairEditor.Labels();
+                String forward = labels.direction(pt);
+                if (readPair) {
+                    addPairWeightEditor(arc, "Weight (" + forward.replace('→', '↔') + ")",
+                            columnA_posX, columnA_Y += 20);
+                } else {
+                    addPairWeightEditor(pt, "Weight (" + forward + ")", columnA_posX, columnA_Y += 20);
+                    addPairWeightEditor(tp, "Weight (" + labels.direction(tp) + ")", columnA_posX, columnA_Y += 20);
+                }
+                JCheckBox convert = new JCheckBox(readPair ? "Create double arc" : "Create read arc");
+                convert.setBounds(columnA_posX, columnA_Y += 20, colBCompLength, 20);
+                convert.addActionListener(e -> {
+                    if (!convert.isSelected())
+                        return;
+                    boolean done = readPair ? holmes.graphpanel.ArcPairEditor.createDoubleArc(arc)
+                            : holmes.graphpanel.ArcPairEditor.createReadArc(arc);
+                    if (!done)
+                        convert.setSelected(false);
                 });
-                components.add(createDouble);
+                components.add(convert);
                 columnB_Y = columnA_Y;
             } else {
                 JLabel weightLabel = new JLabel(lang.getText("HDWT_entry185arc"), JLabel.LEFT);

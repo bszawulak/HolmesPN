@@ -364,6 +364,12 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 		this.drawMode = mode;
 		for (GraphPanel gp : this.getGraphPanels())
 			gp.setDrawMode(mode);
+
+		if (mode != DrawModes.POINTER && mode != DrawModes.ERASER) {
+			boolean xtpnTool = mode == DrawModes.XPLACE || mode == DrawModes.XTRANSITION
+					|| mode == DrawModes.XARC || mode == DrawModes.XINHIBITOR;
+			selectProperSimulatorBox(getNodes().isEmpty() ? xtpnTool : projectType == GlobalNetType.XTPN);
+		}
 	}
 
 	/**
@@ -426,6 +432,13 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	 * @param arg0 SelectionActionEvent -  zdarzenie przekazujące informacje o zaznaczonych obiektach
 	 */
 	public void actionPerformed(SelectionActionEvent arg0) {
+		if (arg0.getActionType() == SelectionActionEvent.SelectionActionType.SELECTED_ONE) {
+			ElementLocation location = arg0.getElementLocation();
+			Node node = location != null ? location.getParentNode()
+					: arg0.getArc() != null ? arg0.getArc().getStartNode() : null;
+			if (node instanceof Place || node instanceof Transition)
+				selectProperSimulatorBox(node instanceof PlaceXTPN || node instanceof TransitionXTPN);
+		}
 		this.invokeActionListeners(arg0);
 	}
 
@@ -907,27 +920,11 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	 * @param XTPN (<b>boolean</b>) true, jeśli ma być ustawiony XTPN.
 	 */
 	public void selectProperSimulatorBox(boolean XTPN) {
-		int simulatorType = overlord.getSimulatorBox().getCurrentDockWindow().simulatorType;
-		if(XTPN) {
-			//TODO: fix iy
-			try {
-				if(simulatorType == 0) { //jeśli wybrane są klasyczne, przełącz na XTPN
-					JComboBox<String> comboSim = overlord.getSimulatorBox().getCurrentDockWindow().simMode;
-					String firstName = comboSim.getItemAt(0);
-					if(!firstName.contains("XTPN")) {
-						if(firstName.equals("Petri Net") && comboSim.getItemCount() >= 5) {
-							overlord.getSimulatorBox().getCurrentDockWindow().simMode.setSelectedIndex(4);
-						}
-					}
-				}
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00348exception")+"\n"+e.getMessage(), "error", true);
-			}
-		} else {
-			if(simulatorType == 1) { //wybrany jest XTPN, przełaczamy na normalne
-				overlord.getSimulatorBox().getCurrentDockWindow().simMode.setSelectedIndex(0);
-			}
-		}
+		if (isSimulationActive() || workspace == null || workspace.getProject() != this)
+			return;
+		var box = overlord.getSimulatorBox();
+		if (box != null && box.getCurrentDockWindow() != null)
+			box.getCurrentDockWindow().selectSimulatorFamily(XTPN);
 	}
 
 	/**
