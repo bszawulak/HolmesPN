@@ -63,6 +63,7 @@ public class HolmesFunctionsBuilder extends JFrame {
 	private JTextField functionField;
 	private JCheckBox enabledCheckBox;
 	private JButton validateButton;
+	private JButton clearButton;
 	private JTextField currentResult;
 	private JTextArea commentField;
 	
@@ -120,6 +121,12 @@ public class HolmesFunctionsBuilder extends JFrame {
 		JPanel tablePanel = createTablePanel();
 		mainPanel.add(tablePanel, BorderLayout.NORTH);
 		mainPanel.add(createAuxPanel(), BorderLayout.CENTER);
+		tableFunc.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+		tableFunc.getSelectionModel().addListSelectionListener(event -> {
+			if (!event.getValueIsAdjusting())
+				cellClickedFuncTable();
+		});
+		cellClickedFuncTable();
 		add(mainPanel);
 	}
 	
@@ -193,16 +200,15 @@ public class HolmesFunctionsBuilder extends JFrame {
 		validateButton.addActionListener(actionEvent -> addFunctionAction());
 		resultPanel.add(validateButton);
 		
-		JButton clearButton = new JButton(Tools.getResIcon16("/icons/functionsWindow/removeFIcon.png"));
+		clearButton = new JButton(Tools.getResIcon16("/icons/functionsWindow/removeFIcon.png"));
 		clearButton.setText(lang.getText("HFBwin_entry010")); //Clear function
 		clearButton.setToolTipText(lang.getText("HFBwin_entry010t"));
 		clearButton.setMargin(new Insets(0, 0, 0, 0));
 		clearButton.setBounds(posX+650, posY+50, 120, 22);
 		clearButton.addActionListener(actionEvent -> {
 			int row = tableFunc.getSelectedRow();
-			if(row == -1)
+			if (row < 0 || tableFunc.getValueAt(row, 4) != TypeOfArc.NORMAL)
 				return;
-
 
 			String fID = (String) tableFunc.getValueAt(row, 0);
 			FunctionContainer container = transition.fpnExtension.getFunctionContainer(fID);
@@ -315,7 +321,7 @@ public class HolmesFunctionsBuilder extends JFrame {
 	 */
 	private void addFunctionAction() {
 		int row = tableFunc.getSelectedRow();
-		if(row == -1)
+		if (row < 0 || tableFunc.getValueAt(row, 4) != TypeOfArc.NORMAL)
 			return;
 
 		commentField.setText("");
@@ -353,8 +359,7 @@ public class HolmesFunctionsBuilder extends JFrame {
 			currentResult.setText(formatter.format(result));
 		}
 		
-		tableFuncModel.fireTableDataChanged();
-		tableFunc.setRowSelectionInterval(row, row);
+		tableFuncModel.fireTableRowsUpdated(row, row);
 		overlord.markNetChange();
 	}
 
@@ -403,30 +408,20 @@ public class HolmesFunctionsBuilder extends JFrame {
 		tableFunc.setDefaultRenderer(Integer.class, tableRenderer);
 		tableFunc.setDefaultRenderer(Boolean.class, tableRenderer);
 		
-		tableFunc.addMouseListener(new MouseAdapter() {
-        	public void mouseClicked(MouseEvent e) {
-          	    if (e.getClickCount() == 1) {
-          	    	if(!e.isControlDown())
-          	    		cellClickedFuncTable();
-          	    }
-          	 }
-      	});
-		
-		
 		transition.fpnExtension.checkFunctions(arcs, places);
 		ArrayList<FunctionContainer> fVector = transition.fpnExtension.accessFunctionsList();
 		for(FunctionContainer fc : fVector) { //najpierw łuki wejściowe
 			if(!fc.inTransArc) // jeśli nie jest to łuk WEJŚCIOWY DO TRANZYCJI - ignoruj
 				continue;
 
-			tableFuncModel.addNew(fc.fID, fc.arc.getStartNode().getName(), fc.simpleExpression, fc.correct, fc.arc.getArcType(), fc.arc.getWeight(), fc.enabled);
+			addFunctionRow(fc, fc.arc.getStartNode().getName());
 		}
 		
 		for(FunctionContainer fc : fVector) {
 			if(fc.inTransArc) // jeśli nie jest to łuk WYJŚCIOWY Z TRANZYCJI, tylko wejściowy do niej - ignoruj
 				continue;
 
-			tableFuncModel.addNew(fc.fID, fc.arc.getEndNode().getName(), fc.simpleExpression, fc.correct, fc.arc.getArcType(), fc.arc.getWeight(), fc.enabled);
+			addFunctionRow(fc, fc.arc.getEndNode().getName());
 		}
 
 		tableFunc.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
@@ -435,36 +430,30 @@ public class HolmesFunctionsBuilder extends JFrame {
 		return tablesSubPanel;
 	}
 	
-	/**
-	 * Obsługa kliknięcia wiersza tabeli funkcji
-	 */
+	private void addFunctionRow(FunctionContainer fc, String name) {
+		boolean normal = FunctionsTools.supportsFunction(fc.arc);
+		String expression = !normal && !fc.simpleExpression.isEmpty()
+				? "[suspended] " + fc.simpleExpression : fc.simpleExpression;
+		tableFuncModel.addNew(fc.fID, name, expression, fc.correct,
+				fc.arc.getArcType(), fc.arc.getWeight(), normal && fc.enabled);
+	}
+
+	/** Zmiana zaznaczenia myszą albo klawiaturą. */
 	protected void cellClickedFuncTable() {
 		int row = tableFunc.getSelectedRow();
-		if(row > -1) {
-			TypeOfArc type = (TypeOfArc) tableFunc.getValueAt(row, 4);
-			if(type == TypeOfArc.NORMAL) {
-				functionField.setEnabled(true);
-				enabledCheckBox.setEnabled(true);
-				validateButton.setEnabled(true);
-				currentResult.setEnabled(true);
-				
-				String ID = (String) tableFunc.getValueAt(row, 0);
-				String function = (String) tableFunc.getValueAt(row, 2);
-				boolean enabled = (boolean) tableFunc.getValueAt(row, 6);
-				
-				idField.setText(ID);
-				functionField.setText(function);
-				enabledCheckBox.setSelected(enabled);
-			} else {
-				functionField.setEnabled(false);
-				enabledCheckBox.setEnabled(false);
-				validateButton.setEnabled(false);
-				currentResult.setEnabled(false);
-				
-				functionField.setText(lang.getText("HFBwin_entry016"));
-				enabledCheckBox.setSelected(false);
-			}
-		}
+		boolean normal = row >= 0 && tableFunc.getValueAt(row, 4) == TypeOfArc.NORMAL;
+		functionField.setEnabled(normal);
+		enabledCheckBox.setEnabled(normal);
+		validateButton.setEnabled(normal);
+		clearButton.setEnabled(normal);
+		currentResult.setEnabled(normal);
+		currentResult.setText("");
+		idField.setText(row < 0 ? "" : (String) tableFunc.getValueAt(row, 0));
+		enabledCheckBox.setSelected(normal && (boolean) tableFunc.getValueAt(row, 6));
+		if (normal)
+			functionField.setText((String) tableFunc.getValueAt(row, 2));
+		else
+			functionField.setText(row < 0 ? "" : lang.getText("HFBwin_entry016"));
 	}
 
 	/**

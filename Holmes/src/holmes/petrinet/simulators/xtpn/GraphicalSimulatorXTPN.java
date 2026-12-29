@@ -103,6 +103,10 @@ public class GraphicalSimulatorXTPN {
      * @param simulatorMode (<b>SimulatorModeXTPN</b>) wybrany tryb symulacji XTPN.
      */
     public void startSimulation(SimulatorModeXTPN simulatorMode) {
+        if (!petriNet.acceptsSimulatorFamily(true)) {
+            overlord.log("XTPN simulator cannot start. The current network requires a compatible simulator.", "warning", true);
+            return;
+        }
         sg = overlord.simSettings;
 
         boolean readArcPreserveTime = overlord.getSettingsManager().getValue("simXTPNreadArcTokens").equals("1");

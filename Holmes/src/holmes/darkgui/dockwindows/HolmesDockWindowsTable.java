@@ -337,11 +337,31 @@ public class HolmesDockWindowsTable extends JPanel {
         if (simulator.getSimulatorStatus() != SimulatorMode.STOPPED
                 || simulatorXTPN.getsimulatorStatusXTPN() != GraphicalSimulatorXTPN.SimulatorModeXTPN.STOPPED)
             return;
+        if (!overlord.getWorkspace().getProject().acceptsSimulatorFamily(xtpn)) {
+            // Ręczny wybór zmienił już pozycję na liście. Odtwórz ją bez kolejnego zdarzenia.
+            doNotUpdate = true;
+            try {
+                simMode.setSelectedIndex(GUIManager.isXTPN_simMode() ? 0 : classicalModeIndex());
+            } finally {
+                doNotUpdate = false;
+            }
+            overlord.log("Simulator mode unchanged. The selected simulator does not match the current network.",
+                    "warning", true);
+            return;
+        }
         rebuildSimulatorPanel(xtpn);
+    }
+
+    /** Zdarzenie może pochodzić jeszcze z kontrolek poprzedniego projektu. */
+    private boolean canUseXTPNControls() {
+        return GUIManager.isXTPN_simMode() && overlord.getWorkspace().getProject().acceptsSimulatorFamily(true);
     }
 
     /** Przy zmianie projektu kontrolki muszą odpowiadać nowym obiektom symulatorów. */
     void rebuildSimulatorPanel(boolean xtpn) {
+        PetriNet project = overlord.getWorkspace().getProject();
+        if (!project.acceptsSimulatorFamily(xtpn))
+            xtpn = project.acceptsSimulatorFamily(true);
         GUIManager.setXTPN_simMode(xtpn);
         components.clear();
         panel.removeAll();
@@ -825,6 +845,8 @@ public class HolmesDockWindowsTable extends JPanel {
             loopSimulation.setBounds(internalX, internalY, 40, 35);
             loopSimulation.setToolTipText(lang.getText("HDWT_entry024XTPNsim"));
             loopSimulation.addActionListener(actionEvent -> {
+                if (!canUseXTPNControls())
+                    return;
                 if (overlord.getWorkspace().getProject().isSimulationActive()) {
                     JOptionPane.showMessageDialog(null, lang.getText("HDWT_entry024XTPNsim_1"), lang.getText("HDWT_entry024XTPNsim_1t"),
                             JOptionPane.WARNING_MESSAGE);
@@ -880,6 +902,8 @@ public class HolmesDockWindowsTable extends JPanel {
             storeButton.setToolTipText(lang.getText("HDWT_entry028XTPNsim"));
             storeButton.setEnabled(true);
             storeButton.addActionListener(actionEvent -> {
+                if (!canUseXTPNControls())
+                    return;
                 int selected = 0;
                 Object[] options = {lang.getText("HDWT_entry028XTPNsim_op1"), lang.getText("cancel"),};
                 int n = JOptionPane.showOptionDialog(null,
@@ -972,6 +996,8 @@ public class HolmesDockWindowsTable extends JPanel {
             showAlfaSwitchButton.setToolTipText(lang.getText("HDWT_entry031XTPNsim"));
             showAlfaSwitchButton.setEnabled(true);
             showAlfaSwitchButton.addActionListener(actionEvent -> {
+                if (!canUseXTPNControls())
+                    return;
                 HolmesRoundedButton button = (HolmesRoundedButton) actionEvent.getSource();
                 if (alphaValuesVisible) {
                     alphaValuesVisible = false;
@@ -981,7 +1007,8 @@ public class HolmesDockWindowsTable extends JPanel {
                     button.setNewText("<html><center>\u03B1:ON</center></html>");
                 }
                 for (Transition trans : overlord.getWorkspace().getProject().getTransitions()) {
-                    ((TransitionXTPN) trans).setAlphaRangeVisibility(alphaValuesVisible);
+                    if (trans instanceof TransitionXTPN x)
+                        x.setAlphaRangeVisibility(alphaValuesVisible);
                 }
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
             });
@@ -994,6 +1021,8 @@ public class HolmesDockWindowsTable extends JPanel {
             showBetaSwitchButton.setToolTipText(lang.getText("HDWT_entry032XTPNsim"));
             showBetaSwitchButton.setEnabled(true);
             showBetaSwitchButton.addActionListener(actionEvent -> {
+                if (!canUseXTPNControls())
+                    return;
                 HolmesRoundedButton button = (HolmesRoundedButton) actionEvent.getSource();
 
                 if (betaValuesVisible) {
@@ -1004,7 +1033,8 @@ public class HolmesDockWindowsTable extends JPanel {
                     button.setNewText("<html><center>\u03B2:ON</center></html>");
                 }
                 for (Transition trans : overlord.getWorkspace().getProject().getTransitions()) {
-                    ((TransitionXTPN) trans).setBetaRangeVisibility(betaValuesVisible);
+                    if (trans instanceof TransitionXTPN x)
+                        x.setBetaRangeVisibility(betaValuesVisible);
                 }
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
             });
@@ -1019,6 +1049,8 @@ public class HolmesDockWindowsTable extends JPanel {
             showGammaSwitchButton.setToolTipText(lang.getText("HDWT_entry033XTPNsim"));
             showGammaSwitchButton.setEnabled(true);
             showGammaSwitchButton.addActionListener(actionEvent -> {
+                if (!canUseXTPNControls())
+                    return;
                 HolmesRoundedButton button = (HolmesRoundedButton) actionEvent.getSource();
 
                 if (gammaValuesVisible) {
@@ -1029,7 +1061,8 @@ public class HolmesDockWindowsTable extends JPanel {
                     button.setNewText("<html><center>\u03B3:ON</center></html>");
                 }
                 for (Place place : overlord.getWorkspace().getProject().getPlaces()) {
-                    ((PlaceXTPN) place).setGammaRangeVisibility(gammaValuesVisible);
+                    if (place instanceof PlaceXTPN x)
+                        x.setGammaRangeVisibility(gammaValuesVisible);
                 }
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
             });
@@ -1042,6 +1075,8 @@ public class HolmesDockWindowsTable extends JPanel {
             showTauSwitchButton.setToolTipText(lang.getText("HDWT_entry034XTPNsim"));
             showTauSwitchButton.setEnabled(true);
             showTauSwitchButton.addActionListener(actionEvent -> {
+                if (!canUseXTPNControls())
+                    return;
                 HolmesRoundedButton button = (HolmesRoundedButton) actionEvent.getSource();
 
                 if (tauValuesVisible) {
@@ -1052,7 +1087,8 @@ public class HolmesDockWindowsTable extends JPanel {
                     button.setNewText("<html><center>\u03C4:ON</center></html>");
                 }
                 for (Transition trans : overlord.getWorkspace().getProject().getTransitions()) {
-                    ((TransitionXTPN) trans).setTauTimersVisibility(tauValuesVisible);
+                    if (trans instanceof TransitionXTPN x)
+                        x.setTauTimersVisibility(tauValuesVisible);
                 }
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
             });
@@ -1075,6 +1111,8 @@ public class HolmesDockWindowsTable extends JPanel {
             acqDataButtonXTPN.setIcon(Tools.getResIcon32("/icons/stateSim/computeData.png"));
             acqDataButtonXTPN.setToolTipText(lang.getText("HDWT_entry036XTPNsim"));
             acqDataButtonXTPN.addActionListener(actionEvent -> {
+                if (!canUseXTPNControls())
+                    return;
                 if (overlord.getWorkspace().getProject().isSimulationActive()) {
                     JOptionPane.showMessageDialog(null, lang.getText("HDWT_entry036XTPNsim_1"), lang.getText("HDWT_entry036XTPNsim_1t"),
                             JOptionPane.WARNING_MESSAGE);

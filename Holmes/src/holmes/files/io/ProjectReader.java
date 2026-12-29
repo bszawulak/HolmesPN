@@ -7,7 +7,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.stream.Collectors;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
@@ -18,7 +17,6 @@ import holmes.petrinet.data.SPNdataVector.SPNvectorSuperType;
 import holmes.petrinet.elements.*;
 import holmes.petrinet.elements.Arc.TypeOfArc;
 import holmes.petrinet.elements.MetaNode.MetaType;
-import holmes.petrinet.elements.PetriNetElement.PetriNetElementType;
 import holmes.petrinet.elements.Transition.TransitionType;
 import holmes.petrinet.elements.extensions.TransitionSPNExtension;
 import holmes.petrinet.functions.FunctionsTools;
@@ -33,7 +31,7 @@ public class ProjectReader {
 	private static final LanguageManager lang = GUIManager.getLanguageManager();
 	private final PetriNet projectCore;
 	private final ArrayList<Node> nodes;
-	private ArrayList<MetaNode> metanodes = null;
+	private final ArrayList<MetaNode> metanodes = new ArrayList<>();
 	private final ArrayList<Arc> arcs;
 	private ArrayList<ArrayList<Integer>> t_invariantsMatrix = null;
 	private ArrayList<String> t_invariantsNames = null;
@@ -76,53 +74,43 @@ public class ProjectReader {
 	public ProjectReader() {
 		projectCore = overlord.getWorkspace().getProject();
 		nodes = projectCore.getNodes();
-		metanodes = projectCore.getMetaNodes();
 		arcs = projectCore.getArcs();
-		t_invariantsMatrix = projectCore.getT_InvMatrix();
-		t_invariantsNames = projectCore.accessT_InvDescriptions();
-		p_invariantsMatrix = projectCore.getP_InvMatrix();
-		p_invariantsNames = projectCore.accessP_InvDescriptions();
-		mctData = projectCore.getMCTMatrix();
-		mctNames = projectCore.accessMCTnames();
 	}
 
 	/**
-	 * Konstruktor dla modułów Szawiego.
-	 * @param isLabelCompariso (<b>boolean</b>) unused, ale co ja tam wiem [MR]
+	 * Osobny model do porównania etykiet. Parametr zachowuje zgodność z dotychczasowym API.
 	 */
-	public ProjectReader(boolean isLabelCompariso) { //[MR] compariso? caramba!
+	public ProjectReader(boolean isLabelComparison) {
 		projectCore = new PetriNet(null,"test");
-		projectCore.setProjectType(PetriNet.GlobalNetType.PN); //default
-		nodes = new ArrayList<>();
-		arcs = new ArrayList<>();
+		nodes = projectCore.getNodes();
+		arcs = projectCore.getArcs();
 	}
 
 	public boolean readProjectForLabelComparison(String filepath) {
-		boolean status = true;
+		if (projectCore == overlord.getWorkspace().getProject())
+			return false;
 
-		try {
-			DataInputStream dis = new DataInputStream(new FileInputStream(filepath));
-			BufferedReader buffer = new BufferedReader(new InputStreamReader(dis));
-
+		// Konstruktory P, T i łuków korzystają ze wspólnych liczników edytora.
+		String[] ids = IdGenerator.getCurrentValues().split(";");
+		try (BufferedReader buffer = new BufferedReader(new FileReader(filepath))) {
 			overlord.log(lang.getText("LOGentry00241")+ " " + filepath, "text", true);
-
-			status = readProjectHeader(buffer);
-			if (!status) {
+			if (!readProjectHeader(buffer)) {
 				overlord.log(lang.getText("LOGentry00242"), "error", true);
-				buffer.close();
 				return false;
 			}
-
-			status = readNetwork(buffer,true);
-			if (!status) {
+			if (!readNetwork(buffer, true)) {
 				overlord.log(lang.getText("LOGentry00243"), "error", true);
-				buffer.close();
 				return false;
 			}
+			return true;
 		} catch (Exception e) {
 			overlord.log(lang.getText("LOGentry00244exception")+"\n"+e.getMessage(), "error", true);
+			return false;
+		} finally {
+			IdGenerator.setStartId(Integer.parseInt(ids[0]));
+			IdGenerator.setPlaceId(Integer.parseInt(ids[1]));
+			IdGenerator.setTransitionId(Integer.parseInt(ids[2]));
 		}
-		return status;
 	}
 
 	/**
@@ -131,23 +119,18 @@ public class ProjectReader {
 	 * @return boolean - true, jeśli operacja się powiodła
 	 */
 	public boolean readProject(String filepath) {
-		boolean status = overlord.reset.newProjectInitiated();
-		if(!status) {
+		if (projectCore != overlord.getWorkspace().getProject() || !overlord.reset.newProjectInitiated())
 			return false;
-		}
+		boolean status;
 		projectCore.setProjectType(PetriNet.GlobalNetType.PN);
 		XTPNdataMode = false;
 		
-		try {
-			DataInputStream dis = new DataInputStream(new FileInputStream(filepath));
-			BufferedReader buffer = new BufferedReader(new InputStreamReader(dis));
-			
+		try (BufferedReader buffer = new BufferedReader(new FileReader(filepath))) {
 			overlord.log(lang.getText("LOGentry00241")+" "+filepath, "text", true);
 
 			status = readProjectHeader(buffer);
 			if (!status) {
 				overlord.log(lang.getText("LOGentry00242"), "error", true);
-				buffer.close();
 				return false;
 			}
 
@@ -155,7 +138,6 @@ public class ProjectReader {
 				status = readNetwork(buffer,false);
 				if(!status) {
 					overlord.log(lang.getText("LOGentry00243"), "error", true);
-					buffer.close();
 					return false;
 				}
 			} catch (Exception e) {
@@ -275,7 +257,6 @@ public class ProjectReader {
 
 			overlord.subnetsGraphics.addRequiredSheets();
 			//overlord.getWorkspace().setSelectedDock(0);
-			buffer.close();
 			projectCore.selectProperSimulatorBox(XTPNdataMode);
 			return true;
 		} catch (Exception e) {
@@ -495,17 +476,8 @@ public class ProjectReader {
 					//przeczytano tranzycje
 				}
 			}
-			ArrayList<Place> places;
-			ArrayList<Transition> transitions;
-			if(isLabelComparison)
-			{
-				places = nodes.stream().filter(x->x.getType()==PetriNetElementType.PLACE).map(obj -> (Place) obj).collect(Collectors.toCollection(ArrayList::new));
-				transitions = nodes.stream().filter(x->x.getType()==PetriNetElementType.TRANSITION).map(obj -> (Transition) obj).collect(Collectors.toCollection(ArrayList::new));
-			}
-			else {
-				places = overlord.getWorkspace().getProject().getPlaces();
-				transitions = overlord.getWorkspace().getProject().getTransitions();
-			}
+			ArrayList<Place> places = projectCore.getPlaces();
+			ArrayList<Transition> transitions = projectCore.getTransitions();
 
 			//ARCS:
 			while(!((buffer.readLine()).contains("<Arcs data block>"))) //przewiń do łuków
@@ -515,6 +487,8 @@ public class ProjectReader {
 			HashSet<Arc> directed = new HashSet<>();
 			while(!(line = buffer.readLine()).contains("Arcs data block end")) {
 				Arc newArc = parseArcLine(line, places, transitions, metanodes);
+				if (isLabelComparison && newArc == null)
+					return false;
 				if(newArc != null) {
 					arcsProcessed++;
 					arcs.add(newArc);
@@ -542,13 +516,16 @@ public class ProjectReader {
 						functionsFailed++;
 				}
 			}
-			HolmesNotepad notepad = new HolmesNotepad(640, 480);
-			notepad.setVisible(true);
-			boolean errStatus = FunctionsTools.validateFunctionNet(notepad, places);
-			if(errStatus)
+			// validateFunctionNet pobiera tranzycje z otwartej sieci w edytorze.
+			if (!isLabelComparison) {
+				HolmesNotepad notepad = new HolmesNotepad(640, 480);
 				notepad.setVisible(true);
-			else
-				notepad.dispose();
+				boolean errStatus = FunctionsTools.validateFunctionNet(notepad, places);
+				if (errStatus)
+					notepad.setVisible(true);
+				else
+					notepad.dispose();
+			}
 			
 			overlord.log(lang.getText("LOGentry00260a")+" "+placesProcessed+" " +lang.getText("LOGentry00260b")
 					+ " "+transitionsProcessed+ " "+lang.getText("LOGentry00260c")

@@ -7,6 +7,7 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.io.Serial;
 import java.util.ArrayList;
+import java.util.List;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
@@ -225,6 +226,11 @@ public abstract class Node extends PetriNetElement {
 		}
 	}
 	
+	// Na rysunku brakujący wpis starego projektu oznacza zerowe przesunięcie.
+	private static Point offsetAt(List<ElementLocation> offsets, int index) {
+		return index < offsets.size() ? offsets.get(index).getPosition() : new Point();
+	}
+
 	/**
 	 * Metoda odpowiedzialna za rysowanie nazwy wierzchołka na obrazie sieci.
 	 * @param g (<b>Graphics2D</b>) obiekt rysujący.
@@ -280,12 +286,13 @@ public abstract class Node extends PetriNetElement {
 		
 		int name_width = g.getFontMetrics().stringWidth(name);
 
-		// Node może mieć wiele EL (portal):
-		ArrayList<Point> nodePoints = this.getNodePositions(sheetId);
-		ArrayList<Point> namesPoints = getNodeNamePositions(sheetId, GUIManager.locationMoveType.NAME); // lokalizacja przesunięcia nazwy
-		for (int i=0; i<nodePoints.size(); i++) {
-			Point nodePoint = nodePoints.get(i);
-			Point namePoint = namesPoints.get(i);
+		// Indeks i dotyczy całego węzła. O arkuszu rozstrzyga graficzny EL, nie etykieta.
+		for (int i = 0; i < elementLocations.size(); i++) {
+			ElementLocation el = elementLocations.get(i);
+			if (el.getSheetID() != sheetId)
+				continue;
+			Point nodePoint = el.getPosition();
+			Point namePoint = offsetAt(namesLocations, i);
 			
 			int drawX = (nodePoint.x - name_width / 2) + namePoint.x;
 			int drawY =  (nodePoint.y + getRadius() + 15) + namePoint.y;
@@ -320,13 +327,12 @@ public abstract class Node extends PetriNetElement {
 
 		if(this instanceof Place) {
 			if( this instanceof PlaceXTPN ) {
-				//ArrayList<Point> gammaPoints = getNodeNamePositions(sheetId, GUIManager.locationMoveType.GAMMA); //XTPN, jw
-				for (int i=0; i<gammaLocations.size(); i++) {
-					if(gammaLocations.get(i).getSheetID() != sheetId) //tylko dla danego arkusza
+				for (int i = 0; i < elementLocations.size(); i++) {
+					ElementLocation el = elementLocations.get(i);
+					if (el.getSheetID() != sheetId)
 						continue;
-
-					Point nodePoint = nodePoints.get(i);
-					Point gammaPoint = gammaLocations.get(i).getPosition();
+					Point nodePoint = el.getPosition();
+					Point gammaPoint = offsetAt(gammaLocations, i);
 					int drawX = (nodePoint.x) + gammaPoint.x - 50;
 					int drawY =  (nodePoint.y) + gammaPoint.y - 24;
 
@@ -360,17 +366,12 @@ public abstract class Node extends PetriNetElement {
 			if(this instanceof TransitionXTPN ) {
 				TransitionXTPN transXTPN = (TransitionXTPN)this;
 
-				if(alphaLocations.size() + betaLocations.size() - tauLocations.size() - namesLocations.size() != 0) {
-					//error, impossible
-					overlord.log(lang.getText("LOGentry00377critErr"), "error", true);
-					return;
-				}
 				if(transXTPN.qSimXTPN.showQSimXTPN) {
-					for (int i=0; i<alphaLocations.size(); i++) { // ==
-						if (namesLocations.get(i).getSheetID() != sheetId) //tylko dla danego arkusza
+					for (int i = 0; i < elementLocations.size(); i++) {
+						ElementLocation el = elementLocations.get(i);
+						if (el.getSheetID() != sheetId)
 							continue;
-
-						Point nodePoint = nodePoints.get(i);
+						Point nodePoint = el.getPosition();
 						int drawX = (nodePoint.x) + transXTPN.qSimXTPN.xOff - 40;
 						int drawY =  (nodePoint.y) + transXTPN.qSimXTPN.yOff;
 
@@ -380,13 +381,13 @@ public abstract class Node extends PetriNetElement {
 						g.drawString(transXTPN.qSimXTPN.text4, drawX, drawY+45);
 					}
 				} else { //jeśli nie qSIM, pokaż alfa/beta
-					for (int i=0; i<alphaLocations.size(); i++) { // ==
-						if(namesLocations.get(i).getSheetID() != sheetId) //tylko dla danego arkusza
+					for (int i = 0; i < elementLocations.size(); i++) {
+						ElementLocation el = elementLocations.get(i);
+						if (el.getSheetID() != sheetId)
 							continue;
-
-						Point nodePoint = nodePoints.get(i);
+						Point nodePoint = el.getPosition();
 						if(transXTPN.isAlphaModeActive() && transXTPN.isAlphaRangeVisible()) {
-							Point alphaPoint = alphaLocations.get(i).getPosition();
+							Point alphaPoint = offsetAt(alphaLocations, i);
 
 							int drawX = (nodePoint.x) + alphaPoint.x - 40;
 							int drawY =  (nodePoint.y) + alphaPoint.y - 28;
@@ -429,7 +430,7 @@ public abstract class Node extends PetriNetElement {
 						}
 
 						if(transXTPN.isBetaModeActive() && transXTPN.isBetaRangeVisible()) {
-							Point betaPoint = betaLocations.get(i).getPosition();
+							Point betaPoint = offsetAt(betaLocations, i);
 							int drawX = (nodePoint.x) + betaPoint.x - 40;
 							int drawY =  (nodePoint.y) + betaPoint.y - 28;
 							if(transXTPN.isBetaModeActive()) {
@@ -447,14 +448,14 @@ public abstract class Node extends PetriNetElement {
 					}
 				}
 				//wartości tau niezależnie od qSIM
-				for (int i=0; i<alphaLocations.size(); i++) {
-					if(namesLocations.get(i).getSheetID() != sheetId) //tylko dla danego arkusza
+				for (int i = 0; i < elementLocations.size(); i++) {
+					ElementLocation el = elementLocations.get(i);
+					if (el.getSheetID() != sheetId)
 						continue;
-
-					Point nodePoint = nodePoints.get(i);
+					Point nodePoint = el.getPosition();
 
 					if(transXTPN.isTauTimerVisible() ) {
-						Point tauPoint = tauLocations.get(i).getPosition();
+						Point tauPoint = offsetAt(tauLocations, i);
 						int drawX = (nodePoint.x) + tauPoint.x-5;
 						int drawY =  (nodePoint.y) + tauPoint.y-15;
 
@@ -681,17 +682,30 @@ public abstract class Node extends PetriNetElement {
 	 */
 	@SuppressWarnings("BooleanMethodIsAlwaysInverted")
 	public boolean removeElementLocation(ElementLocation el) {
-		int nodeElLocIndex = this.getNodeLocations().indexOf(el);
-		this.getTextsLocations(GUIManager.locationMoveType.NAME).remove(nodeElLocIndex);
+		int index = elementLocations.indexOf(el);
+		int count = elementLocations.size();
+		if (index < 0)
+			throw new IllegalArgumentException("The selected location does not belong to this node.");
 
-		if(el.getParentNode() instanceof PlaceXTPN || el.getParentNode() instanceof TransitionXTPN) {
-			this.getTextsLocations(GUIManager.locationMoveType.ALPHA).remove(nodeElLocIndex); //XTPN lokalizacja
-			this.getTextsLocations(GUIManager.locationMoveType.BETA).remove(nodeElLocIndex); //XTPN lokalizacja
-			this.getTextsLocations(GUIManager.locationMoveType.GAMMA).remove(nodeElLocIndex); //XTPN lokalizacja
-			this.getTextsLocations(GUIManager.locationMoveType.TAU).remove(nodeElLocIndex); //XTPN lokalizacja
+		// Sprawdź wymagane listy przed pierwszą zmianą. Zwrócenie false usunęłoby cały węzeł.
+		if (namesLocations.size() != count
+				|| (this instanceof PlaceXTPN && gammaLocations.size() != count)
+				|| (this instanceof TransitionXTPN && (alphaLocations.size() != count
+						|| betaLocations.size() != count || tauLocations.size() != count)))
+			throw new IllegalStateException("Incomplete label offsets for node " + getName() + ", EL[" + index + "].");
+
+		// Po odczycie .project nieużywane listy są krótsze i nie mają wpisu dla każdego EL.
+		for (var offsets : List.of(namesLocations, alphaLocations, betaLocations, gammaLocations, tauLocations)) {
+			if (offsets.size() == count)
+				offsets.remove(index);
 		}
-		this.getNodeLocations().remove(el);
-		
+		elementLocations.remove(index);
+		setPortal(elementLocations.size() > 1);
+		if (!checkAllPortalsSelection()) {
+			for (ElementLocation remaining : elementLocations)
+				remaining.setPortalSelected(false);
+		}
+
 		int subNet = el.getSheetID();
 		if(subNet > 0) {
 			boolean found = false;

@@ -89,16 +89,16 @@ public class HolmesProgramProperties extends JFrame {
 
 		tabbedPane.addTab(lang.getText("HPPwin_entry004"), Tools.getResIcon32("/icons/propertiesWindow/simulationIcon.png")
 				, makeSimulatorPanel(), lang.getText("HPPwin_entry004t")); //Simulator
-		tabbedPane.setMnemonicAt(1, KeyEvent.VK_3);
+		tabbedPane.setMnemonicAt(2, KeyEvent.VK_3);
 
 		tabbedPane.addTab(lang.getText("HPPwin_entry005"), Tools.getResIcon32("/icons/propertiesWindow/analysisIcon.png")
 				, makeAnalysisPanel(), lang.getText("HPPwin_entry005t")); //Analyzer
-		tabbedPane.setMnemonicAt(2, KeyEvent.VK_4);
+		tabbedPane.setMnemonicAt(3, KeyEvent.VK_4);
 
 		JComponent panel5 = makeTextPanel("Other options."); //Other
 		tabbedPane.addTab(lang.getText("HPPwin_entry006"), Tools.getResIcon32("/icons/propertiesWindow/otherIcon.png")
 				, panel5, lang.getText("HPPwin_entry006t"));
-		tabbedPane.setMnemonicAt(3, KeyEvent.VK_5);
+		tabbedPane.setMnemonicAt(4, KeyEvent.VK_5);
 		
 		JPanel mainPanel = new JPanel();
 		mainPanel.setLayout(new BorderLayout());

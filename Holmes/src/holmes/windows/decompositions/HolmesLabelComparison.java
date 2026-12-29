@@ -1,7 +1,5 @@
 package holmes.windows.decompositions;
 
-import com.thoughtworks.xstream.XStream;
-import com.thoughtworks.xstream.io.xml.StaxDriver;
 import holmes.analyse.comparison.LabelNetComparator;
 import holmes.darkgui.GUIManager;
 import holmes.files.io.ProjectReader;
@@ -11,7 +9,6 @@ import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
 import java.awt.event.ActionEvent;
-import java.io.File;
 
 public class HolmesLabelComparison extends JFrame {
     JTextArea resultArea = null;
@@ -106,11 +103,11 @@ public class HolmesLabelComparison extends JFrame {
         if(returnVal == JFileChooser.APPROVE_OPTION) {
             try {
                 ProjectReader pRdr = new ProjectReader(true);
-                boolean status = pRdr.readProjectForLabelComparison(firstNetChooser.getSelectedFile().getPath());
+                if (!pRdr.readProjectForLabelComparison(firstNetChooser.getSelectedFile().getPath())) {
+                    resultArea.append("Could not read the selected project. Comparison data unchanged.\n");
+                    return;
+                }
 
-                XStream xstream = new XStream(new StaxDriver());
-                xstream.alias("petriNet", PetriNetData.class);
-                File source = new File(firstNetChooser.getSelectedFile().getPath());
                 if (type)
                     fPND = new PetriNetData(pRdr.getNodes(),pRdr.getArcs(), "First Net");
                 else

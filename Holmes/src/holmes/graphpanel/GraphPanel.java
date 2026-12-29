@@ -1042,6 +1042,7 @@ public class GraphPanel extends JComponent {
 	private class MouseHandler extends MouseAdapter {
 		private ElementLocation draggedPortal;
 		private Point portalOrigin;
+		private Point breakPointOrigin;
 
 		private boolean onlySelected(ElementLocation el) {
 			List<ElementLocation> selected = getSelectionManager().getSelectedElementLocations();
@@ -1085,10 +1086,14 @@ public class GraphPanel extends JComponent {
 		public void mouseReleased(MouseEvent e) {
 			finishPortalDrag(e);
 			if(arcBreakPoint != null) {
-				mousePt = e.getPoint();
-				mousePt.setLocation(e.getPoint().getX() * 100 / zoom, e.getPoint().getY() * 100 / zoom);
-				arcBreakPoint.setLocation(mousePt.x, mousePt.y);
+				Point released = e.getPoint();
+				released.setLocation(released.getX() * 100 / zoom, released.getY() * 100 / zoom);
+				// Samo kliknięcie w granicach uchwytu nie przesuwa punktu.
+				arcBreakPoint.setLocation(released.equals(mousePt) ? breakPointOrigin : released);
+				if (!arcBreakPoint.equals(breakPointOrigin))
+					overlord.markNetChange();
 				arcBreakPoint = null;
+				breakPointOrigin = null;
 				setSelectingRect(null);
 				e.getComponent().repaint();
 			} else {
@@ -1140,8 +1145,10 @@ public class GraphPanel extends JComponent {
 			if (a != null && el == null && e.getButton() == MouseEvent.BUTTON1
 					&& getDrawMode() != DrawModes.ERASER) {
 				arcBreakPoint = a.checkBreakIntersection(mousePt);
-				if(arcBreakPoint != null)
+				if (arcBreakPoint != null) {
+					breakPointOrigin = new Point(arcBreakPoint);
 					return;
+				}
 			}
 
 			// nie kliknięto ani w Node ani w Arc
@@ -1707,8 +1714,16 @@ public class GraphPanel extends JComponent {
 						el.updateLocation(delta);
 					getSelectionManager().dragSelected();
 				}
-				for (Arc a : getSelectionManager().getSelectedArcs()) {
-					a.updateAllBreakPointsLocations(delta);
+				if (delta.x != 0 || delta.y != 0) {
+					boolean movedBreaks = false;
+					for (Arc a : getSelectionManager().getSelectedArcs()) {
+						if (a.accessBreaks().isEmpty())
+							continue;
+						a.updateAllBreakPointsLocations(delta);
+						movedBreaks = true;
+					}
+					if (movedBreaks)
+						overlord.markNetChange();
 				}
 				
 				adjustScroll(dragPoint, mousePt);
@@ -1776,19 +1791,29 @@ public class GraphPanel extends JComponent {
 								, overlord.getNameLocChangeMode());
 						e.getComponent().repaint(); // bo samo się nie wywoła (P.S. NIE. Nie kombinuj. NIE!)
 
-						if (overlord.getNameLocChangeMode() == GUIManager.locationMoveType.NAME) { //tylko dla nazwy węzła
-							if (overlord.getPropertiesBox().getCurrentDockWindow().nameLocationXSpinnerModel != null) {
-								overlord.getPropertiesBox().getCurrentDockWindow().doNotUpdate = true;
-								overlord.getPropertiesBox().getCurrentDockWindow().nameLocationXSpinnerModel.setValue(newP.x);
-								overlord.getPropertiesBox().getCurrentDockWindow().nameLocationYSpinnerModel.setValue(newP.y);
-								overlord.getPropertiesBox().getCurrentDockWindow().doNotUpdate = false;
+						if (overlord.getNameLocChangeMode() == GUIManager.locationMoveType.NAME) {
+							var dock = overlord.getPropertiesBox().getCurrentDockWindow();
+							if (dock != null && dock.nameLocationXSpinnerModel != null && dock.nameLocationYSpinnerModel != null) {
+								boolean previous = dock.doNotUpdate;
+								dock.doNotUpdate = true;
+								try {
+									dock.nameLocationXSpinnerModel.setValue(newP.x);
+									dock.nameLocationYSpinnerModel.setValue(newP.y);
+								} finally {
+									dock.doNotUpdate = previous;
+								}
 							}
 						}
 					} else { //normalne przewijanie arkusza w poziomie
 						scrollSheetHorizontal(e.getWheelRotation() * e.getScrollAmount() * 30);
 					}
 				} catch (Exception ex) {
-					overlord.log("xxxxxx", "error", true);
+					Node node = overlord.getNameLocChangeNode();
+					ElementLocation el = overlord.getNameLocChangeEL();
+					int index = node == null || el == null ? -1 : node.getElementLocations().indexOf(el);
+					overlord.log("Horizontal mouse wheel action failed (sheet=" + getSheetId()
+							+ ", label=" + overlord.getNameLocChangeMode() + ", EL=" + index
+							+ ", rotation=" + e.getWheelRotation() + "): " + ex, "error", true);
 				}
 			} else { // przewijanie góra/dół
 				if(overlord.getNameLocChangeMode() != GUIManager.locationMoveType.NONE) { //przewijanie lokalizacji napisu

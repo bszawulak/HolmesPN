@@ -39,7 +39,7 @@ public class ArcPopupMenu extends NodePopupMenu {
 					return;
 				
 				arc.createNewBreakPoint(breakP);
-				getGraphPanel().repaint();
+				breakPointsChanged();
 			}
 			private ActionListener yesWeCan(Arc arc){
 				this.arc = arc;
@@ -56,8 +56,10 @@ public class ArcPopupMenu extends NodePopupMenu {
 				if(breakP == null) {
 					return;
 				}
+				int before = arc.accessBreaks().size();
 				arc.removeBreakPoint(breakP);
-				getGraphPanel().repaint();
+				if (arc.accessBreaks().size() != before)
+					breakPointsChanged();
 			}
 			private ActionListener yesWeCan(Arc arc){
 				this.arc = arc;
@@ -70,8 +72,10 @@ public class ArcPopupMenu extends NodePopupMenu {
 		menuItem = this.createMenuItem(lang.getText("APM_entry003"), "", null, new ActionListener() {
 			Arc arc = null;
 			public void actionPerformed(ActionEvent e) {
-				arc.clearBreakPoints();
-				getGraphPanel().repaint();
+				if (!arc.accessBreaks().isEmpty()) {
+					arc.clearBreakPoints();
+					breakPointsChanged();
+				}
 			}
 			private ActionListener yesWeCan(Arc arc){
 				this.arc = arc;
@@ -85,5 +89,10 @@ public class ArcPopupMenu extends NodePopupMenu {
 			this.addMenuItem("Create double arc", "", e -> holmes.graphpanel.ArcPairEditor.createDoubleArc(a));
 		else if (a.isDoubleArc())
 			this.addMenuItem("Create read arc", "", e -> holmes.graphpanel.ArcPairEditor.createReadArc(a));
+	}
+
+	private void breakPointsChanged() {
+		GUIManager.getDefaultGUIManager().markNetChange();
+		getGraphPanel().repaint();
 	}
 }

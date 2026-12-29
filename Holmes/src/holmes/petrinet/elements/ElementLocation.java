@@ -39,7 +39,7 @@ public class ElementLocation implements Serializable {
 	 */
 	public ElementLocation(int sheetId, Point position, Node parentNode) {
 		this.position = position;
-		this.notSnappedPosition = position;
+		this.notSnappedPosition = new Point(position);
 		this.sheetId = sheetId;
 		this.parentNode = parentNode;
 	}
@@ -76,7 +76,7 @@ public class ElementLocation implements Serializable {
 		Workspace workspace = overlord.getWorkspace();
 		int sheetIndex = workspace.getIndexOfId(sheetId);
 		if (workspace.getSheets().get(sheetIndex).getGraphPanel().isLegalLocation(position)) {
-			this.position = position;
+			forceSetPosition(position);
 		}
 	}
 	
@@ -86,6 +86,7 @@ public class ElementLocation implements Serializable {
 	 */
 	public void forceSetPosition(Point position) {
 		this.position = position;
+		setNotSnappedPosition(position);
 	}
 
 	/**
@@ -109,12 +110,7 @@ public class ElementLocation implements Serializable {
 	 * @param delta (<b>Point</b>) wektor przesunięcia.
 	 */
 	public void updateLocation(Point delta) {
-		Point tempPosition = new Point(position.x + delta.x, position.y + delta.y);
-		Workspace workspace = overlord.getWorkspace();
-		int sheetIndex = workspace.getIndexOfId(sheetId);
-		if (workspace.getSheets().get(sheetIndex).getGraphPanel().isLegalLocation(tempPosition)) {
-			position = tempPosition;
-		}
+		setPosition(new Point(position.x + delta.x, position.y + delta.y));
 	}
 	
 	/**
@@ -122,7 +118,7 @@ public class ElementLocation implements Serializable {
 	 * @param p (<b>Point</b>) x, y.
 	 */
 	public void setNotSnappedPosition(Point p) {
-		notSnappedPosition = p;
+		notSnappedPosition = new Point(p);
 	}
 
 	/**
@@ -132,13 +128,18 @@ public class ElementLocation implements Serializable {
 	 * @param meshSize (<b>int</b>) domyślnie 20, zależnie od ruchu myszy.
 	 */
 	public void updateLocationWithMeshSnap(Point delta, int meshSize) {
-		Point notSnPos = notSnappedPosition;
-		notSnappedPosition.setLocation(notSnPos.x + delta.x, notSnPos.y + delta.y);
-		Point tempPosition = new Point((notSnappedPosition.x + delta.x) / meshSize * meshSize, (notSnappedPosition.y + delta.y) / meshSize * meshSize);
+		// Zmiany przez getPosition() (np. przesunięcie podsieci) mogły ominąć setPosition().
+		Point base = notSnappedPosition;
+		if (base == null || base.x / meshSize * meshSize != position.x
+				|| base.y / meshSize * meshSize != position.y)
+			base = position;
+		Point raw = new Point(base.x + delta.x, base.y + delta.y);
+		Point snapped = new Point(raw.x / meshSize * meshSize, raw.y / meshSize * meshSize);
 		Workspace workspace = overlord.getWorkspace();
 		int sheetIndex = workspace.getIndexOfId(sheetId);
-		if (workspace.getSheets().get(sheetIndex).getGraphPanel().isLegalLocation(tempPosition)) {
-			position = tempPosition;
+		if (workspace.getSheets().get(sheetIndex).getGraphPanel().isLegalLocation(snapped)) {
+			notSnappedPosition = raw;
+			position = snapped;
 		}
 	}
 

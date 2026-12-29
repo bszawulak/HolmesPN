@@ -1753,12 +1753,13 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	}
 
 	/**
-	 * Ustawia główny typ sieci. Także w obiekcie kontrolera.
+	 * Tylko projekt otwarty w edytorze ustala typ sieci w kontrolerze GUI.
 	 * @param projectType (<b>GlobalNetType</b>) - PN, timePN, <b>ext</b>PN, funcPN, timeFuncPN, time<b>Ext</b>PN, func<b>Ext</b>PN, timeFunc<b>Ext</b>PN, stochasticPN, stochasticFuncPN, XTPN
 	 */
 	public void setProjectType(GlobalNetType projectType) {
 		this.projectType = projectType;
-		GUIController.access().setCurrentNetType(projectType);
+		if (workspace != null && workspace == overlord.getWorkspace() && workspace.getProject() == this)
+			GUIController.access().setCurrentNetType(projectType);
 	}
 
 	/**
@@ -1784,6 +1785,15 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	 */
 	public void setProjectSubType(GlobalNetSubType projectSubType) {
 		this.projectSubType = projectSubType;
+	}
+
+	/** Na pustym arkuszu można wybrać rodzinę. Po dodaniu węzłów liczy się cały projekt. */
+	public boolean acceptsSimulatorFamily(boolean xtpn) {
+		if (getNodes().isEmpty())
+			return true;
+		if (xtpn != (getProjectType() == GlobalNetType.XTPN))
+			return false;
+		return xtpn ? !hasNonXTPNnodes() : !checkIfXTPNpresent();
 	}
 
 	/**

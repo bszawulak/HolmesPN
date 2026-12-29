@@ -118,29 +118,25 @@ public class GUIOperations {
 			if(!file.exists()) 
 				return;
 			
-			boolean proceed = overlord.reset.newProjectInitiated();
-			if(!proceed) {
-				return;
-			}
-			
+			// Oba czytniki same pytają o zapis i inicjalizują projekt po potwierdzeniu.
 			boolean status = false;
 			if (extension.toLowerCase().contains(".apf") || extension.toLowerCase().contains(".project")) { //ABYSS/Holmes project reader
-				ProjectReader pRdr = new ProjectReader();
-				//access controller:
-				GUIController.access().setRefresh(false);
-
-				status = pRdr.readProject(file.getPath());
-
-				GUIController.access().setRefresh(true);
-				
-				overlord.setLastPath(file.getParentFile().getPath());	
-				overlord.subnetsGraphics.resizePanels();
+				GUIController controller = GUIController.access();
+				boolean refresh = controller.canRefresh();
+				controller.setRefresh(false);
+				try {
+					status = new ProjectReader().readProject(file.getPath());
+				} finally {
+					controller.setRefresh(status || refresh);
+				}
+				if (status)
+					overlord.subnetsGraphics.resizePanels();
 			} else if (extension.toLowerCase().contains(".abyss")) { //ABYSS parser, plug and pray
 				status = overlord.getWorkspace().getProject().loadFromFile(file.getPath());
-				overlord.setLastPath(file.getParentFile().getPath());
 			}
 			
 			if(status) {
+				overlord.setLastPath(file.getParentFile().getPath());
 				overlord.log(lang.getText("GUIO_openProject001"), "text", true);
 				overlord.getFrame().setTitle(
 						"Holmes "+overlord.getSettingsManager().getValue("holmes_version")+

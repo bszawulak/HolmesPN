@@ -84,7 +84,8 @@ public final class ArcPairEditor {
 		String msg = differentWeights
 				? "Which weight should the read arc use?\nThe selected direction also determines the route."
 				: "Both weights are " + pt.getWeight() + ". Which route should the read arc use?";
-		msg += "\n\n" + first + "    " + route(pt) + "\n" + second + "    " + route(tp);
+		msg += "\n\n" + first + "    " + route(pt) + (differentWeights ? "    weight: " + pt.getWeight() : "")
+				+ "\n" + second + "    " + route(tp) + (differentWeights ? "    weight: " + tp.getWeight() : "");
 		if (differentWeights) {
 			first += " (" + pt.getWeight() + ")";
 			second += " (" + tp.getWeight() + ")";

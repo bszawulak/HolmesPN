@@ -27,6 +27,11 @@ public class FunctionsTools {
 	 */
 	public FunctionsTools() {
 	}
+
+	/** Oba kierunki DOUBLE to NORMAL. Dla innych typów przechowujemy tylko zapis funkcji. */
+	public static boolean supportsFunction(Arc arc) {
+		return arc != null && arc.getArcType() == Arc.TypeOfArc.NORMAL;
+	}
 	
 	/**
 	 * Kiedy tam metoda jest wywoływana w trakcie usuwania miejsca, jest ono już wspomnieniem - prawie. Należy je jeszcze
@@ -120,7 +125,10 @@ public class FunctionsTools {
 				if(!fc.enabled)
 					continue;
 				
+				// Odtwórz powiązania z miejscami również dla funkcji czasowo zawieszonej.
 				resetPlaceVector(fc, null, places);
+				if (!supportsFunction(fc.arc))
+					continue;
 				if(fc.simpleExpression.contains("???") || fc.simpleExpression.isEmpty()) {
 					errorsFlag = true;
 					fc.enabled = false;
@@ -171,6 +179,9 @@ public class FunctionsTools {
 	public static boolean validateFunction(FunctionContainer fc, String newEquation, boolean silence, JTextArea commentField, 
 			ArrayList<Place> places) {
 		
+		if (fc == null || !supportsFunction(fc.arc))
+			return false;
+
 		fc.simpleExpression = newEquation;
 		resetPlaceVector(fc, commentField, places);
 		if(fc.simpleExpression.contains("???") || fc.simpleExpression.isEmpty())
@@ -218,7 +229,8 @@ public class FunctionsTools {
 	 * @return boolean - true, jeśli tokenów jest wystarczająco
 	 */
 	public static boolean getFunctionDecision(int startPlaceTokens, Arc arc, int nonFuncWeight, Transition transition) {
-		//wartość funkcji musi być >= startPlaceTokens
+		if (!supportsFunction(arc) || !transition.fpnExtension.isFunctional())
+			return startPlaceTokens >= arc.getWeight();
 		try {
 			FunctionContainer fc = transition.fpnExtension.getFunctionContainer(arc);
 			if(fc != null) { // jeśli znaleziono, to od razu przypisujemy oryginalną wagę
@@ -277,42 +289,27 @@ public class FunctionsTools {
 	 * @param place Place - miejsce
 	 */
 	public static void functionalExtraction(Transition transition, Arc arc, Place place) {
-		if(transition.fpnExtension.isFunctional()) {
-			FunctionContainer fc = transition.fpnExtension.getFunctionContainer(arc);
-			if(fc != null) //TODO: czy to jest potrzebne? jeśli na początku symulacji wszystkie tranzycje zyskają te wektory?
-			{
-				fc.currentValue = getFunctionValue(fc); //wartość równania, ale:
-				fc.currentValue = fc.currentValue <= 0 ? arc.getWeight() : fc.currentValue; //like a boss
-				place.addTokensNumber(-((int) fc.currentValue));
-				//nie ważne, aktywna czy nie, jeśli nie, to tu jest i tak oryginalna waga
-			} else {
-				place.addTokensNumber(-arc.getWeight());
-			}
-		} else {
-			place.addTokensNumber(-arc.getWeight());
-		}
+		place.addTokensNumber(-getFunctionalArcWeight(transition, arc, place));
 	}
 
 	/**
-	 * Na potrzeby symulatora XTPN, na bazie functionalExtraction.
-	 * @return int
+	 * Wspólny wybór wagi dla PN i xTPN, dla pobrania i dodania tokenów.
+	 * @return waga dynamiczna aktywnej funkcji NORMAL lub waga zapisana na łuku.
 	 */
 	public static int getFunctionalArcWeight(Transition transition, Arc arc, Place place) {
-		if(transition.fpnExtension.isFunctional()) {
-			FunctionContainer fc = transition.fpnExtension.getFunctionContainer(arc);
-
-			if(fc != null && fc.enabled && fc.correct) {
-				fc.currentValue = getFunctionValue(fc); //wartość równania, ale:
-				fc.currentValue = fc.currentValue <= 0 ? arc.getWeight() : fc.currentValue; //like a boss
-				return (int) fc.currentValue;
-			} else {
-				return arc.getWeight();
-			}
-		} else {
+		if (!supportsFunction(arc) || !transition.fpnExtension.isFunctional())
 			return arc.getWeight();
-		}
+
+		FunctionContainer fc = transition.fpnExtension.getFunctionContainer(arc);
+		if (fc == null || !fc.enabled || !fc.correct)
+			return arc.getWeight();
+
+		fc.currentValue = getFunctionValue(fc);
+		if (fc.currentValue <= 0)
+			fc.currentValue = arc.getWeight();
+		return (int) fc.currentValue;
 	}
-	
+
 	/**
 	 * Metoda odpowiedzialna za dodawanie tokenów do miejsca z uwzględnieniem funkcji łuków.
 	 * @param transition Transition - tranzycja funkcyjna
@@ -320,22 +317,6 @@ public class FunctionsTools {
 	 * @param place Place - miejsce
 	 */
 	public static void functionalAddition(Transition transition, Arc arc, Place place) {
-		if(transition.fpnExtension.isFunctional()) {
-			FunctionContainer fc = transition.fpnExtension.getFunctionContainer(arc);
-			if(fc != null) {//czy to jest potrzebne? jeśli na początku symulacji wszystkie tranzycje zyskają te wektory?
-				if(fc.enabled && fc.correct) {
-					fc.currentValue = getFunctionValue(fc); //wartość równania, ale:
-					fc.currentValue = fc.currentValue <= 0 ? arc.getWeight() : fc.currentValue; //like a boss
-					
-					place.addTokensNumber((int) fc.currentValue);
-				} else {
-					place.addTokensNumber(arc.getWeight());
-				}
-			} else {
-				place.addTokensNumber(arc.getWeight());
-			}
-		} else {
-			place.addTokensNumber(arc.getWeight());
-		}
+		place.addTokensNumber(getFunctionalArcWeight(transition, arc, place));
 	}
 }

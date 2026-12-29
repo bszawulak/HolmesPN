@@ -98,6 +98,10 @@ public class GraphicalSimulator {
 	 * @param simulatorMode (<b>SimulatorMode</b>) wybrany tryb symulacji.
 	 */
 	public void startSimulation(SimulatorMode simulatorMode) {
+		if (!petriNet.acceptsSimulatorFamily(false)) {
+			overlord.log("PN simulator cannot start. The current network requires a compatible simulator.", "warning", true);
+			return;
+		}
 		ArrayList<Transition> transitions = petriNet.getTransitions();
 		ArrayList<Transition> time_transitions = petriNet.getTimeTransitions();
 		ArrayList<Place> places = petriNet.getPlaces();
