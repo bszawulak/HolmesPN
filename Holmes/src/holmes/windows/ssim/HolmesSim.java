@@ -243,14 +243,15 @@ public class HolmesSim extends JFrame {
 	    stateManagerButton.setBounds(posXda+280, posYda, 130, 40);
 	    stateManagerButton.setMargin(new Insets(0, 0, 0, 0));
 	    stateManagerButton.setFocusPainted(false);
-	    stateManagerButton.addActionListener(actionEvent -> new HolmesStatesManager());
+	    stateManagerButton.addActionListener(actionEvent ->
+	            HolmesStatesManager.open(javax.swing.SwingUtilities.getWindowAncestor(stateManagerButton)));
 		dataAcquisitionPanel.add(stateManagerButton);
 		
 		JLabel stateLabel0 = new JLabel(lang.getText("HSSwin_entry011")); //Selected m0 state ID:
 	    stateLabel0.setBounds(posXda+420, posYda, 200, 20);
 	    dataAcquisitionPanel.add(stateLabel0);
 	    
-	    selStateLabel = new JLabel(""+overlord.getWorkspace().getProject().accessStatesManager().selectedStatePN);
+	    selStateLabel = new JLabel(Integer.toString(overlord.getWorkspace().getProject().accessStatesManager().selectedStatePN + 1));
 	    selStateLabel.setBounds(posXda+420, posYda+20, 160, 20);
 	    dataAcquisitionPanel.add(selStateLabel);
 		
@@ -1249,7 +1250,7 @@ public class HolmesSim extends JFrame {
 	 * Metoda wypełnia komponenty rozwijalne danymi o miejscach i tranzycjach.
 	 */
 	private void fillPlacesAndTransitionsData() {
-		selStateLabel.setText(""+overlord.getWorkspace().getProject().accessStatesManager().selectedStatePN);
+		selStateLabel.setText(Integer.toString(overlord.getWorkspace().getProject().accessStatesManager().selectedStatePN + 1));
 		
 		ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
 		if(places== null || places.isEmpty()) {

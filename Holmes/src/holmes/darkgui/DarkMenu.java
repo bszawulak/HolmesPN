@@ -305,14 +305,7 @@ public class DarkMenu extends JMenuBar {
 		netStatessItem.setIcon(Tools.getResIcon32("/icons/menu/menu_statesViewer.png"));
 		netStatessItem.setAccelerator(KeyStroke.getKeyStroke('T', InputEvent.CTRL_DOWN_MASK));
 		//netStatessItem.getAccessibleContext().setAccessibleDescription("Show net data states tables window");
-		netStatessItem.addActionListener(arg0 -> {
-			if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != SimulatorMode.STOPPED) {
-				JOptionPane.showMessageDialog(null, lang.getText("DM_menuNetDataPStateMQ1"),
-						lang.getText("DM_menuNetDataPStateMQ2"), JOptionPane.WARNING_MESSAGE);
-			} else {
-				new HolmesStatesManager();
-			}
-		});
+		netStatessItem.addActionListener(arg0 -> HolmesStatesManager.open(overlord.getFrame()));
 		netMenu.add(netStatessItem);
 
 		JMenuItem netTransFreqItem = new JMenuItem(lang.getText("DM_menuNetDataSPNM"), KeyEvent.VK_6);
@@ -326,7 +319,6 @@ public class DarkMenu extends JMenuBar {
 						lang.getText("DM_menuNetDataPStateMQ2"), JOptionPane.WARNING_MESSAGE);
 			} else {
 				new HolmesSPNmanager(overlord.getFrame());
-				//new HolmesStatesManager();
 			}
 		});
 		netMenu.add(netTransFreqItem);

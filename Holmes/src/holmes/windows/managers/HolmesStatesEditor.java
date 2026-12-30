@@ -3,16 +3,13 @@ package holmes.windows.managers;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.Insets;
-import java.awt.event.FocusAdapter;
-import java.awt.event.FocusEvent;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.io.Serial;
+import java.text.ParseException;
 import java.util.ArrayList;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
-import javax.swing.JFrame;
+import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -28,25 +25,24 @@ import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.data.StatePlacesVector;
-import holmes.petrinet.data.P_StateManager;
 import holmes.petrinet.elements.Place;
 import holmes.tables.RXTable;
 import holmes.tables.managers.StatesPlacesEditorTableModel;
 import holmes.utilities.Tools;
 
-public class HolmesStatesEditor extends JFrame {
+public class HolmesStatesEditor extends JDialog {
 	@Serial
 	private static final long serialVersionUID = -2088768019289555918L;
 	private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
 	private static final LanguageManager lang = GUIManager.getLanguageManager();
 	private final HolmesStatesManager parentWindow;
 	private StatesPlacesEditorTableModel tableModel;
+	private RXTable table;
 	private final StatePlacesVector stateVector;
 	private final int stateIndex;
 	private final ArrayList<Place> places;
-	private final P_StateManager statesManager;
 	
-	private long globalTokensNumber = 0;
+	private int globalTokensNumber;
 	
 	/**
 	 * Główny konstruktor okna edycji stanu sieci.
@@ -55,6 +51,8 @@ public class HolmesStatesEditor extends JFrame {
 	 * @param stateIndex int - indeks powyższego wektora w tablicy
 	 */
 	public HolmesStatesEditor(HolmesStatesManager parent, StatePlacesVector stateVector, int stateIndex) {
+		super(parent, ModalityType.APPLICATION_MODAL);
+		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 		setTitle(lang.getText("HSEwin_entry001title"));
     	try {
     		setIconImage(Tools.getImageFromIcon("/icons/holmesicon.png"));
@@ -66,13 +64,12 @@ public class HolmesStatesEditor extends JFrame {
     	this.stateVector = stateVector;
     	this.stateIndex = stateIndex;
     	this.places = pn.getPlaces();
-    	this.statesManager = pn.accessStatesManager();
     	
     	initalizeComponents();
-    	initiateListeners();
+		HolmesStatesManager.commitOnClose(this, table);
     	fillTable();
-    	setVisible(true);
-    	parentWindow.setEnabled(false);
+		if (parentWindow.canEdit(false))
+			setVisible(true);
 	}
 	
 	/**
@@ -121,24 +118,12 @@ public class HolmesStatesEditor extends JFrame {
 		label0.setBounds(posX, posY, 160, 20);
 		filler.add(label0);
 		
-		JLabel labelID = new JLabel(stateIndex+"");
+		JLabel labelID = new JLabel(Integer.toString(stateIndex + 1));
 		labelID.setBounds(posX+170, posY, 100, 20);
 		filler.add(labelID);
 
-		JTextArea vectorDescrTextArea = new JTextArea(statesManager.accessStateMatrix().get(stateIndex).getDescription());
+		JTextArea vectorDescrTextArea = new JTextArea(parentWindow.descriptionDocument());
 		vectorDescrTextArea.setLineWrap(true);
-		vectorDescrTextArea.setEditable(true);
-		vectorDescrTextArea.addFocusListener(new FocusAdapter() {
-			public void focusLost(FocusEvent e) {
-            	JTextArea field = (JTextArea) e.getSource();
-            	if(field != null) {
-            		String newComment = field.getText();
-            		statesManager.accessStateMatrix().get(stateIndex).setDescription(newComment);
-            		fillTable();
-            		parentWindow.fillDescriptionField();
-            	}
-            }
-        });
 		
         JPanel CreationPanel = new JPanel();
         CreationPanel.setLayout(new BorderLayout());
@@ -148,16 +133,12 @@ public class HolmesStatesEditor extends JFrame {
 
 		JLabel locLabel = new JLabel(lang.getText("HSEwin_entry005"), JLabel.LEFT); //New tokens number
 		locLabel.setBounds(posX+620, posY-10, 150, 20);
-		result.add(locLabel);
+		filler.add(locLabel);
 
-		SpinnerModel tokensSpinnerModel = new SpinnerNumberModel(0, 0, Long.MAX_VALUE, 1);
+		SpinnerModel tokensSpinnerModel = new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1);
 		JSpinner tokensSpinner = new JSpinner(tokensSpinnerModel);
 		tokensSpinner.setBounds(posX+620, posY+10, 60, 20);
-		tokensSpinner.addChangeListener(e -> {
-			double tokens = (double) ((JSpinner) e.getSource()).getValue();
-			globalTokensNumber = (int) tokens;
-		});
-		result.add(tokensSpinner);
+		filler.add(tokensSpinner);
         
         JButton changeAllButton = new JButton(lang.getText("HSEwin_entry004")); //Set tokens in all places
         changeAllButton.setBounds(posX+690, posY+10, 120, 40);
@@ -166,15 +147,19 @@ public class HolmesStatesEditor extends JFrame {
 		changeAllButton.setToolTipText(lang.getText("HSEwin_entry004t"));
 		changeAllButton.setIcon(Tools.getResIcon16("/icons/stateManager/changeAll.png"));
 		changeAllButton.addActionListener(actionEvent -> {
-			if(places.isEmpty()) {
+			if (places.isEmpty() || !parentWindow.canEdit(false))
+				return;
+			try {
+				tokensSpinner.commitEdit();
+			} catch (ParseException ex) {
+				tokensSpinner.requestFocusInWindow();
 				return;
 			}
-
+			globalTokensNumber = ((Number) tokensSpinner.getValue()).intValue();
 			changeGlobalTokensNumber();
 		});
-		result.add(changeAllButton);
-		
-		
+		filler.add(changeAllButton);
+
 		
         result.add(filler, BorderLayout.CENTER);
 		return result;
@@ -185,18 +170,22 @@ public class HolmesStatesEditor extends JFrame {
 	 */
 	protected void changeGlobalTokensNumber() {
 		Object[] options = {lang.getText("HSEwin_entry006op1"), lang.getText("HSEwin_entry006op2"),}; //Change all, Cancel
-		int n = JOptionPane.showOptionDialog(null,
+		int n = JOptionPane.showOptionDialog(this,
 						lang.getText("HSEwin_entry006")+" "+globalTokensNumber+"?",
 						lang.getText("HSEwin_entry006t"), JOptionPane.YES_NO_OPTION,
 						JOptionPane.WARNING_MESSAGE, null, options, options[1]);
-		if (n == 0) {
+		if (n == JOptionPane.YES_OPTION && parentWindow.canEdit(false)) {
+			boolean changed = false;
 			int size = stateVector.getSize();
 			for(int p=0; p<size; p++) {
+				changed |= stateVector.getTokens(p) != globalTokensNumber;
 				stateVector.setTokens(p, globalTokensNumber);
 				tableModel.setQuietlyValueAt(globalTokensNumber, p, 2);
 				parentWindow.changeTableCell(stateIndex, p+2, globalTokensNumber, ( p == size - 1 ) );
 			}
 			tableModel.fireTableDataChanged();
+			if (changed)
+				overlord.markNetChange();
 		}
 	}
 
@@ -211,7 +200,7 @@ public class HolmesStatesEditor extends JFrame {
 		result.setPreferredSize(new Dimension(500, 500));
 		
 		tableModel = new StatesPlacesEditorTableModel(this, stateIndex);
-		RXTable table = new RXTable(tableModel);
+		table = new RXTable(tableModel);
 		table.setSelectAllForEdit(true);
 		
 		table.getColumnModel().getColumn(0).setHeaderValue("ID");
@@ -231,14 +220,7 @@ public class HolmesStatesEditor extends JFrame {
 		table.setDefaultRenderer(Object.class, tableRenderer);
 		table.setDefaultRenderer(Double.class, tableRenderer);
 
-		table.addMouseListener(new MouseAdapter() {
-        	public void mouseClicked(MouseEvent e) {
-          	    if (e.getClickCount() == 1) {
-          	    	if(!e.isControlDown())
-          	    		;	//cellClickAction();
-          	    }
-          	 }
-      	});
+		table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
     	
 		table.setRowSelectionAllowed(false);
     	
@@ -257,19 +239,17 @@ public class HolmesStatesEditor extends JFrame {
 	 * @param newValue double - nowa wartość tokenów
 	 */
 	public void changeRealValue(int index, int placeID, double newValue) {
-		statesManager.getStatePN(index).accessVector().set(placeID, newValue);
-		parentWindow.changeTableCell(index, placeID+2, newValue, true);
-		overlord.markNetChange();
+		if (index != stateIndex || placeID < 0 || placeID >= stateVector.getSize())
+			return;
+		if (!parentWindow.canEdit(false) || !Double.isFinite(newValue) || newValue < 0 || newValue > Integer.MAX_VALUE) {
+			tableModel.setQuietlyValueAt(stateVector.getTokens(placeID), placeID, 2);
+			return;
+		}
+		if (stateVector.getTokens(placeID) != newValue) {
+			stateVector.setTokens(placeID, newValue);
+			parentWindow.changeTableCell(index, placeID+2, newValue, true);
+			overlord.markNetChange();
+		}
 	}
 	
-	/**
-	 * Inicjalizacja agentów nasłuchujących różnych zdarzeń dla okna poszukiwania.
-	 */
-    private void initiateListeners() { //HAIL SITHIS
-    	addWindowListener(new java.awt.event.WindowAdapter() {
-		    public void windowClosing(java.awt.event.WindowEvent windowEvent) {
-		    	parentWindow.setEnabled(true);
-		    }
-		});
-    }
 }

@@ -5,11 +5,13 @@ import java.awt.event.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.Serial;
-import java.math.RoundingMode;
 import java.text.DecimalFormat;
-import java.text.NumberFormat;
 import java.text.ParseException;
 import java.util.*;
+import java.util.function.BooleanSupplier;
+import java.util.function.DoubleConsumer;
+import java.util.function.DoublePredicate;
+import java.util.function.DoubleSupplier;
 import java.util.stream.Collectors;
 
 import javax.imageio.ImageIO;
@@ -23,6 +25,7 @@ import holmes.analyse.*;
 import holmes.clusters.ClusterDataPackage;
 import holmes.clusters.ClusterTransition;
 import holmes.darkgui.GUIManager;
+import holmes.darkgui.StateAccess;
 import holmes.darkgui.LanguageManager;
 import holmes.darkgui.holmesInterface.HolmesRoundedButton;
 import holmes.darkgui.GUIController;
@@ -201,12 +204,6 @@ public class HolmesDockWindowsTable extends JPanel {
     private boolean betaLocChangeMode = false;
     private boolean gammaLocChangeMode = false;
     private boolean tauLocChangeMode = false;
-
-    //aby była możliwa zmiana bez odświeżania:
-    private JFormattedTextField alphaMinTextField;
-    private JFormattedTextField alphaMaxTextField;
-    private JFormattedTextField betaMinTextField;
-    private JFormattedTextField betaMaxTextField;
 
     //przyciski sumulatora XTPN używają poniższych aby globalnie zmieniać widoczność wartości czasowych rysunku sieci:
     private boolean alphaValuesVisible = true;
@@ -549,7 +546,10 @@ public class HolmesDockWindowsTable extends JPanel {
             resetButton.setBounds(internalX, internalY, 80, 40);
             resetButton.setToolTipText(lang.getText("HDWT_entry008PNsim"));
             resetButton.setEnabled(false);
-            resetButton.addActionListener(actionEvent -> overlord.getWorkspace().getProject().restoreMarkingZero());
+            resetButton.addActionListener(event -> {
+                if (components.contains(resetButton) && !GUIManager.isXTPN_simMode())
+                    StateAccess.reset(false, resetButton);
+            });
             components.add(resetButton);
 
             JButton saveButton = new JButton(Tools.getResIcon22("/icons/simulation/control_sim_save_m02.png"));
@@ -557,11 +557,9 @@ public class HolmesDockWindowsTable extends JPanel {
             saveButton.setBounds(internalX+80, internalY, 80, 40);
             saveButton.setToolTipText(lang.getText("HDWT_entry009PNsim"));
             saveButton.addActionListener(actionEvent -> {
-                if (overlord.reset.isSimulatorActiveWarning(
-                        lang.getText("LOGentry00042"), "Warning"))
-                    return;
-                if (overlord.reset.isXTPNSimulatorActiveWarning(
-                        lang.getText("LOGentry00043"), "Warning"))
+                PetriNet project = overlord.getWorkspace().getProject();
+                if (!components.contains(saveButton) || GUIManager.isXTPN_simMode()
+                        || !StateAccess.allow(project, false, saveButton))
                     return;
 
                 Object[] options = {lang.getText("HDWT_entry010op1"), lang.getText("cancel"),};
@@ -569,8 +567,10 @@ public class HolmesDockWindowsTable extends JPanel {
                         lang.getText("HDWT_entry010msg1"),
                         lang.getText("HDWT_entry010t"), JOptionPane.YES_NO_OPTION,
                         JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
-                if (n == 0) {
-                    overlord.getWorkspace().getProject().accessStatesManager().addCurrentStatePN();
+                if (n == 0 && components.contains(saveButton) && !GUIManager.isXTPN_simMode()
+                        && StateAccess.allow(project, false, saveButton)) {
+                    project.accessStatesManager().addCurrentStatePN();
+                    overlord.markNetChange();
                 }
             });
             components.add(saveButton);
@@ -670,14 +670,8 @@ public class HolmesDockWindowsTable extends JPanel {
             statesButton.setBounds(internalX, internalY, 150, 40);
             statesButton.setToolTipText(lang.getText("HDWT_entry018PNsim"));
             statesButton.setEnabled(true);
-            statesButton.addActionListener(actionEvent -> {
-                if (overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != SimulatorMode.STOPPED) {
-                    JOptionPane.showMessageDialog(null, lang.getText("HDWT_entry018PNsim_1"),
-                            lang.getText("HDWT_entry018PNsim_1t"), JOptionPane.WARNING_MESSAGE);
-                } else {
-                    new HolmesStatesManager();
-                }
-            });
+            statesButton.addActionListener(event ->
+                    HolmesStatesManager.open(SwingUtilities.getWindowAncestor(statesButton)));
             components.add(statesButton);
 
             internalY += 45;
@@ -892,29 +886,34 @@ public class HolmesDockWindowsTable extends JPanel {
             resetButton.setBounds(internalX, internalY, 75, 40);
             resetButton.setToolTipText(lang.getText("HDWT_entry027XTPNsim"));
             resetButton.setEnabled(true);
-            resetButton.addActionListener(actionEvent -> overlord.getWorkspace().getProject().restoreMarkingZero());
+            resetButton.addActionListener(event -> {
+                if (components.contains(resetButton) && canUseXTPNControls())
+                    StateAccess.reset(true, resetButton);
+            });
             components.add(resetButton);
 
             HolmesRoundedButton storeButton = new HolmesRoundedButton(lang.getText("HDWT_entry310QuickSim")
                     , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
             storeButton.setName("storeM0button");
             storeButton.setBounds(internalX+75, internalY, 75, 40);
-            storeButton.setToolTipText(lang.getText("HDWT_entry028XTPNsim"));
+            storeButton.setToolTipText(lang.getText("HDWT_entry028XTPNsim_1"));
             storeButton.setEnabled(true);
             storeButton.addActionListener(actionEvent -> {
-                if (!canUseXTPNControls())
+                PetriNet project = overlord.getWorkspace().getProject();
+                if (!components.contains(storeButton) || !canUseXTPNControls()
+                        || !StateAccess.allow(project, true, storeButton))
                     return;
-                int selected = 0;
                 Object[] options = {lang.getText("HDWT_entry028XTPNsim_op1"), lang.getText("cancel"),};
                 int n = JOptionPane.showOptionDialog(null,
                         lang.getText("HDWT_entry028XTPNsim_1"), lang.getText("HDWT_entry028XTPNsim_1t"), JOptionPane.YES_NO_OPTION,
                         JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-                if (n == 1) {
-                    return;
+                if (n == 0 && components.contains(storeButton) && canUseXTPNControls()
+                        && StateAccess.allow(project, true, storeButton)
+                        && project.accessStatesManager().getMultiset_M(0) != null) {
+                    // Skrót Store dotyczy zawsze pierwszego zapisu. Reset korzysta z wybranego.
+                    project.accessStatesManager().replaceStoredMultiset_M_withCurrentNetState(0);
+                    overlord.markNetChange();
                 }
-
-                overlord.getWorkspace().getProject().accessStatesManager().replaceStoredMultiset_M_withCurrentNetState(selected);
-                overlord.markNetChange();
             });
             components.add(storeButton);
 
@@ -1769,6 +1768,40 @@ public class HolmesDockWindowsTable extends JPanel {
         });
     }
 
+    /** Dialog może zmienić oba końce przedziału. Nie przebudowuj panelu przy każdym kroku
+     *  strzałki, bo zabiera to fokus i przerywa edycję następnego pola. */
+    private void bindTimeRange(XTPNTimeSpinner lower, XTPNTimeSpinner upper,
+                               DoubleSupplier readLower, DoubleSupplier readUpper,
+                               DoublePredicate writeLower, DoublePredicate writeUpper,
+                               BooleanSupplier active, ElementLocation location) {
+        lower.setEnabled(active.getAsBoolean());
+        upper.setEnabled(active.getAsBoolean());
+        java.util.function.Function<DoublePredicate, DoubleConsumer> edit = write -> value -> {
+            if (doNotUpdate)
+                return;
+            double oldLower = readLower.getAsDouble();
+            double oldUpper = readUpper.getAsDouble();
+            boolean wasActive = active.getAsBoolean();
+            boolean accepted;
+            try {
+                accepted = wasActive && write.test(value);
+            } finally {
+                lower.setSilently(readLower.getAsDouble());
+                upper.setSilently(readUpper.getAsDouble());
+            }
+            boolean modeChanged = wasActive != active.getAsBoolean();
+            if (accepted && (oldLower != readLower.getAsDouble() || oldUpper != readUpper.getAsDouble() || modeChanged))
+                overlord.markNetChange();
+            if (modeChanged && elementLocation == location) {
+                int sheet = overlord.IDtoIndex(location.getSheetID());
+                overlord.getWorkspace().getSheets().get(sheet).getGraphPanel()
+                        .getSelectionManager().selectOneElementLocation(location);
+            }
+        };
+        lower.onChange(edit.apply(writeLower));
+        upper.onChange(edit.apply(writeUpper));
+    }
+
     /**
      * Metoda pokazuje okno właściwości klikniętego miejsca XTPN.
      * @param place    Place - obiekt miejsca
@@ -1952,66 +1985,12 @@ public class HolmesDockWindowsTable extends JPanel {
         minMaxLabel.setBounds(columnA_posX, columnA_Y += 40, colACompLength + 20, 20);
         components.add(minMaxLabel);
 
-        // format danych gamma do 6 miejsc po przecinku
-        NumberFormat formatter = DecimalFormat.getInstance();
-        formatter.setMinimumFractionDigits(1);
-        formatter.setMaximumFractionDigits(place.getFractionForPlaceXTPN());
-        formatter.setRoundingMode(RoundingMode.HALF_UP);
-        Double example = 3.14;
-
-        JFormattedTextField gammaMinTextField = new JFormattedTextField(formatter);
-        gammaMinTextField.setValue(example);
-        gammaMinTextField.setValue(place.getGammaMinValue());
-        gammaMinTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00569exception")+"\n"+ex.getMessage(), "error", true);
-            }
-            double min = Double.parseDouble("" + field.getValue());
-
-            if (!(SharedActionsXTPN.access().setGammaMinTime(min, (PlaceXTPN) element, elementLocation))) {
-                doNotUpdate = true;
-                field.setValue(place.getGammaMinValue());
-                doNotUpdate = false;
-                overlord.markNetChange();
-            }
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
-        });
-
-        JFormattedTextField gammaMaxTextField = new JFormattedTextField(formatter);
-        gammaMaxTextField.setValue(example);
-        gammaMaxTextField.setValue(place.getGammaMaxValue());
-        gammaMaxTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00570exception")+"\n"+ex.getMessage(), "error", true);
-            }
-
-            double max = Double.parseDouble("" + field.getValue());
-
-            if (!(SharedActionsXTPN.access().setGammaMaxTime(max, (PlaceXTPN) element, elementLocation))) {
-                doNotUpdate = true;
-                field.setValue(place.getGammaMaxValue());
-                doNotUpdate = false;
-                overlord.markNetChange();
-            }
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
-        });
-
-        if (!place.isGammaModeActive()) {
-            gammaMinTextField.setEnabled(false);
-            gammaMaxTextField.setEnabled(false);
-        }
+        XTPNTimeSpinner gammaMinTextField = new XTPNTimeSpinner(place.getGammaMinValue(), Integer.MAX_VALUE);
+        XTPNTimeSpinner gammaMaxTextField = new XTPNTimeSpinner(place.getGammaMaxValue(), Integer.MAX_VALUE);
+        bindTimeRange(gammaMinTextField, gammaMaxTextField, place::getGammaMinValue, place::getGammaMaxValue,
+                value -> SharedActionsXTPN.access().setGammaMinTime(value, place, location),
+                value -> SharedActionsXTPN.access().setGammaMaxTime(value, place, location),
+                place::isGammaModeActive, location);
 
         gammaMinTextField.setBounds(columnB_posX, columnB_Y += 41, 90, 20);
         components.add(gammaMinTextField);
@@ -4185,6 +4164,10 @@ public class HolmesDockWindowsTable extends JPanel {
         columnB_Y += 20;
         components.add(CreationPanel);
 
+        XTPNTimeSpinner alphaMinTextField = new XTPNTimeSpinner(transition.getAlphaMinValue());
+        XTPNTimeSpinner alphaMaxTextField = new XTPNTimeSpinner(transition.getAlphaMaxValue());
+        XTPNTimeSpinner betaMinTextField = new XTPNTimeSpinner(transition.getBetaMinValue());
+        XTPNTimeSpinner betaMaxTextField = new XTPNTimeSpinner(transition.getBetaMaxValue());
 
         // XTPN transition włączanie lub wyłączanie funkcji alfa i beta
         columnA_Y += 20;
@@ -4211,8 +4194,12 @@ public class HolmesDockWindowsTable extends JPanel {
                 return;
 
             doNotUpdate = true;
-            SharedActionsXTPN.access().buttonAlphaSwitchMode(e, transition, null, tauVisibilityButton, buttonClassicMode, alphaMaxTextField, elementLocation);
-            doNotUpdate = false;
+            try {
+                SharedActionsXTPN.access().buttonAlphaSwitchMode(e, transition, null, tauVisibilityButton, buttonClassicMode,
+                        alphaMaxTextField.field(), location);
+            } finally {
+                doNotUpdate = false;
+            }
         });
         components.add(buttonAlfaMode);
 
@@ -4235,8 +4222,12 @@ public class HolmesDockWindowsTable extends JPanel {
                 return;
 
             doNotUpdate = true;
-            SharedActionsXTPN.access().buttonBetaSwitchMode(e, transition, null, tauVisibilityButton, buttonClassicMode, betaMaxTextField, elementLocation);
-            doNotUpdate = false;
+            try {
+                SharedActionsXTPN.access().buttonBetaSwitchMode(e, transition, null, tauVisibilityButton, buttonClassicMode,
+                        betaMaxTextField.field(), location);
+            } finally {
+                doNotUpdate = false;
+            }
         });
         components.add(buttonBetaMode);
 
@@ -4259,8 +4250,12 @@ public class HolmesDockWindowsTable extends JPanel {
                 return;
 
             doNotUpdate = true;
-            SharedActionsXTPN.access().buttonTransitionToXTPN_classicSwitchMode(e, transition, null, alphaMaxTextField, betaMaxTextField, elementLocation);
-            doNotUpdate = false;
+            try {
+                SharedActionsXTPN.access().buttonTransitionToXTPN_classicSwitchMode(e, transition, null,
+                        alphaMaxTextField.field(), betaMaxTextField.field(), location);
+            } finally {
+                doNotUpdate = false;
+            }
         });
         components.add(buttonClassicMode);
 
@@ -4435,78 +4430,17 @@ public class HolmesDockWindowsTable extends JPanel {
         minMaxLabel.setBounds(columnA_posX, columnA_Y += 105, colACompLength + 10, 20);
         components.add(minMaxLabel);
 
-        // format danych alfa i beta: do 6 miejsc po przecinku
-        NumberFormat formatter = DecimalFormat.getInstance();
-        formatter.setMinimumFractionDigits(2);
-        formatter.setMaximumFractionDigits(6);
-        formatter.setRoundingMode(RoundingMode.HALF_UP);
-        Double example = 3.14;
+        bindTimeRange(alphaMinTextField, alphaMaxTextField, transition::getAlphaMinValue, transition::getAlphaMaxValue,
+                value -> SharedActionsXTPN.access().setAlfaMinTime(value, transition, location),
+                value -> SharedActionsXTPN.access().setAlfaMaxTime(value, transition, location),
+                transition::isAlphaModeActive, location);
 
-        // XTPN-transition alfaMin value
-        alphaMinTextField = new JFormattedTextField(formatter);
-        alphaMinTextField.setValue(example);
-        alphaMinTextField.setValue(transition.getAlphaMinValue());
-        alphaMinTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00581exception")+"\n"+ex.getMessage(), "error", true);
-            }
-
-            double min = Double.parseDouble("" + field.getValue());
-            SharedActionsXTPN.access().setAlfaMinTime(min, transition, elementLocation);
-
-            doNotUpdate = true;
-            alphaMaxTextField.setValue(transition.getAlphaMaxValue());
-            field.setValue(transition.getAlphaMinValue());
-            doNotUpdate = false;
-            overlord.markNetChange();
-
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
-        });
-
-        // alfaMax value
-        alphaMaxTextField = new JFormattedTextField(formatter);
-        alphaMaxTextField.setValue(example);
-        alphaMaxTextField.setValue(transition.getAlphaMaxValue());
-        alphaMaxTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00582exception")+"\n"+ex.getMessage(), "error", true);
-            }
-
-            double max = Double.parseDouble("" + field.getValue());
-            SharedActionsXTPN.access().setAlfaMaxTime(max, transition, elementLocation);
-
-            doNotUpdate = true;
-            alphaMinTextField.setValue(transition.getAlphaMinValue());
-            field.setValue(transition.getAlphaMaxValue());
-            doNotUpdate = false;
-            overlord.markNetChange();
-
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
-        });
-
-        if (!transition.isAlphaModeActive()) {
-            alphaMinTextField.setEnabled(false);
-            alphaMaxTextField.setEnabled(false);
-        }
-
-        alphaMinTextField.setBounds(columnB_posX, columnB_Y += 36, 80, 20);
+        alphaMinTextField.setBounds(columnB_posX, columnB_Y += 36, 90, 20);
         components.add(alphaMinTextField);
         JLabel slash1 = new JLabel(" / ", JLabel.LEFT);
-        slash1.setBounds(columnB_posX + 85, columnB_Y, 15, 20);
+        slash1.setBounds(columnB_posX + 95, columnB_Y, 15, 20);
         components.add(slash1);
-        alphaMaxTextField.setBounds(columnB_posX + 100, columnB_Y, 80, 20);
+        alphaMaxTextField.setBounds(columnB_posX + 110, columnB_Y, 90, 20);
         components.add(alphaMaxTextField);
 
         // XTPN-transition zakresy beta:
@@ -4514,70 +4448,17 @@ public class HolmesDockWindowsTable extends JPanel {
         betaLabel.setBounds(columnA_posX, columnA_Y += 20, colACompLength + 10, 20);
         components.add(betaLabel);
 
-        // XTPN-transition betaMin value
-        betaMinTextField = new JFormattedTextField(formatter);
-        betaMinTextField.setValue(example);
-        betaMinTextField.setValue(transition.getBetaMinValue());
-        betaMinTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00583exception")+"\n"+ex.getMessage(), "error", true);
-            }
+        bindTimeRange(betaMinTextField, betaMaxTextField, transition::getBetaMinValue, transition::getBetaMaxValue,
+                value -> SharedActionsXTPN.access().setBetaMinTime(value, transition, location),
+                value -> SharedActionsXTPN.access().setBetaMaxTime(value, transition, location),
+                transition::isBetaModeActive, location);
 
-            double min = Double.parseDouble("" + field.getValue());
-            SharedActionsXTPN.access().setBetaMinTime(min, transition, elementLocation);
-
-            doNotUpdate = true;
-            field.setValue(transition.getBetaMinValue());
-            betaMaxTextField.setValue(transition.getBetaMaxValue());
-            doNotUpdate = false;
-            overlord.markNetChange();
-
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
-        });
-
-        // XTPN-transition betaMax value
-        betaMaxTextField = new JFormattedTextField(formatter);
-        betaMaxTextField.setValue(example);
-        betaMaxTextField.setValue(transition.getBetaMaxValue());
-        betaMaxTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00584exception")+"\n"+ex.getMessage(), "error", true);
-            }
-            double max = Double.parseDouble("" + field.getValue());
-            SharedActionsXTPN.access().setBetaMaxTime(max, transition, elementLocation);
-
-            doNotUpdate = true;
-            betaMinTextField.setValue(transition.getBetaMinValue());
-            field.setValue(transition.getBetaMaxValue());
-            doNotUpdate = false;
-            overlord.markNetChange();
-
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
-        });
-
-        if (!transition.isBetaModeActive()) {
-            betaMinTextField.setEnabled(false);
-            betaMaxTextField.setEnabled(false);
-        }
-
-        betaMinTextField.setBounds(columnB_posX, columnB_Y += 20, 80, 20);
+        betaMinTextField.setBounds(columnB_posX, columnB_Y += 20, 90, 20);
         components.add(betaMinTextField);
         JLabel slash2 = new JLabel(" / ", JLabel.LEFT);
-        slash2.setBounds(columnB_posX + 85, columnB_Y, 15, 20);
+        slash2.setBounds(columnB_posX + 95, columnB_Y, 15, 20);
         components.add(slash2);
-        betaMaxTextField.setBounds(columnB_posX + 100, columnB_Y, 80, 20);
+        betaMaxTextField.setBounds(columnB_posX + 110, columnB_Y, 90, 20);
         components.add(betaMaxTextField);
 
         //mass-action for XTPN transition
@@ -9111,7 +8992,8 @@ public class HolmesDockWindowsTable extends JPanel {
                 if (comp.getName().equals("simPNoneBack") || comp.getName().equals("simPNoneForward")
                         || comp.getName().equals("simB3") || comp.getName().equals("simB4")
                         || comp.getName().equals("simPNstart") || comp.getName().equals("simPNstartSingle")
-                        || comp.getName().equals("simPNreset")) {
+                        || comp.getName().equals("simPNreset") || comp.getName().equals("Save m0")
+                        || comp.getName().equals("State manager")) {
                     comp.setEnabled(enabled);
                 }
             }
@@ -9174,7 +9056,8 @@ public class HolmesDockWindowsTable extends JPanel {
     private void setEnabledSimulationInitiateButtonsXTPN(boolean enabled) {
         for (JComponent comp : components) {
             if (comp instanceof HolmesRoundedButton && comp.getName() != null) {
-                if (comp.getName().equals("XTPNstart") || comp.getName().equals("resetM0button")) {
+                if (comp.getName().equals("XTPNstart") || comp.getName().equals("resetM0button")
+                        || comp.getName().equals("storeM0button")) {
                     comp.setEnabled(enabled);
                 }
             }

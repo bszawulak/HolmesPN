@@ -615,7 +615,8 @@ public class HolmesSimKnock extends JPanel {
 	    stateManagerButton.setMargin(new Insets(0, 0, 0, 0));
 	    stateManagerButton.setToolTipText(lang.getText("HSKwin_entry044t"));
 	    stateManagerButton.setFocusPainted(false);
-	    stateManagerButton.addActionListener(actionEvent -> new HolmesStatesManager());
+	    stateManagerButton.addActionListener(actionEvent ->
+	            HolmesStatesManager.open(javax.swing.SwingUtilities.getWindowAncestor(stateManagerButton)));
 	    stateManagerButton.setFocusPainted(false);
 	    result.add(stateManagerButton);
 		
@@ -624,7 +625,7 @@ public class HolmesSimKnock extends JPanel {
 		result.add(stateLabel0);
 		    
 		int selState = overlord.getWorkspace().getProject().accessStatesManager().selectedStatePN;
-		selStateLabel = new JLabel(""+selState);
+		selStateLabel = new JLabel(Integer.toString(selState + 1));
 	    selStateLabel.setBounds(posXda+510, posYda+45, 60, 20);
 	    result.add(selStateLabel);
 
@@ -672,7 +673,7 @@ public class HolmesSimKnock extends JPanel {
 		PetriNet pn = overlord.getWorkspace().getProject();
 		
 		int sel = pn.accessStatesManager().selectedStatePN;
-		selStateLabel.setText(""+sel);
+		selStateLabel.setText(Integer.toString(sel + 1));
 		selStateDescrLabel.setText(pn.accessStatesManager().getStateDescriptionPN(sel));
 		//TODO: XTPN
 

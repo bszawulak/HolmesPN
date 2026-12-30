@@ -243,15 +243,16 @@ public class HolmesSimXTPN extends JFrame {
         stateManagerButton.setBounds(posXda+260, posYda, 130, 40);
         stateManagerButton.setMargin(new Insets(0, 0, 0, 0));
         stateManagerButton.setFocusPainted(false);
-        stateManagerButton.addActionListener(actionEvent -> new HolmesStatesManager());
+        stateManagerButton.addActionListener(actionEvent ->
+                HolmesStatesManager.open(javax.swing.SwingUtilities.getWindowAncestor(stateManagerButton)));
         dataAcquisitionPanel.add(stateManagerButton);
 
         JLabel stateLabel0 = new JLabel(lang.getText("HSXTPNwin_entry011")); //Selected m0 state ID:
         stateLabel0.setBounds(posXda+400, posYda, 130, 20);
         dataAcquisitionPanel.add(stateLabel0);
 
-        selStateLabel = new JLabel(""+overlord.getWorkspace().getProject().accessStatesManager().selectedStateXTPN);
-        selStateLabel.setBounds(posXda+530, posYda, 40, 20);
+        selStateLabel = new JLabel(Integer.toString(overlord.getWorkspace().getProject().accessStatesManager().selectedStateXTPN + 1));
+        selStateLabel.setBounds(posXda+400, posYda+20, 130, 20);
         dataAcquisitionPanel.add(selStateLabel);
 
         clearDataButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry012") //Clear all data
@@ -1493,7 +1494,7 @@ public class HolmesSimXTPN extends JFrame {
         if(simDataBox == null)
             simDataBox = new StateSimDataContainer();
 
-        selStateLabel.setText(""+overlord.getWorkspace().getProject().accessStatesManager().selectedStateXTPN);
+        selStateLabel.setText(Integer.toString(overlord.getWorkspace().getProject().accessStatesManager().selectedStateXTPN + 1));
 
         ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
         if(places== null || places.isEmpty()) {

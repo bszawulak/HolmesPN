@@ -2,6 +2,7 @@ package holmes.petrinet.simulators;
 
 import java.awt.Color;
 import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.swing.JOptionPane;
 import javax.swing.JProgressBar;
@@ -30,6 +31,30 @@ public class QuickSimTools {
 	private boolean scanTransitions = true;
 	private boolean scanPlaces = true;
 	private boolean markArcs = true;
+
+	// Różne panele mogą mieć własną instancję QuickSimTools. PN nie ustawia flagi w PetriNet.
+	private static final AtomicInteger running = new AtomicInteger();
+
+	public static boolean isRunning() {
+		return running.get() != 0;
+	}
+
+	private static void startWorker(Runnable task) {
+		Thread worker = new Thread(() -> {
+			try {
+				task.run();
+			} finally {
+				running.decrementAndGet();
+			}
+		});
+		running.incrementAndGet();
+		try {
+			worker.start();
+		} catch (RuntimeException | Error failure) {
+			running.decrementAndGet();
+			throw failure;
+		}
+	}
 
 	private HolmesRoundedButton startSimButton = null;
 	
@@ -109,7 +134,11 @@ public class QuickSimTools {
 
 		if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
 			stateSimulatorXTPN = new StateSimulatorXTPN();
-			stateSimulatorXTPN.initiateSim(overlord.simSettings);
+			if (!stateSimulatorXTPN.initiateSim(overlord.simSettings)) {
+				JOptionPane.showMessageDialog(button, lang.getText("HSKAwin_entry003"),
+						lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
+				return;
+			}
 
 			overlord.simSettings.setNetType(SimulatorGlobals.SimNetType.XTPN, true);
 			overlord.simSettings.setSimSteps_XTPN( steps );
@@ -128,25 +157,30 @@ public class QuickSimTools {
 			} else {
 				stateSimulatorXTPN.setThreadDetails(1, this, overlord.simSettings, quickProgressBar, button);
 			}
-			Thread myThread = new Thread(stateSimulatorXTPN);
-			myThread.start();
+			startWorker(stateSimulatorXTPN);
 		}
 	}
 
 	private void statsData(JProgressBar quickProgressBar) {
 		stateSimulatorPN = new StateSimulator();
-		stateSimulatorPN.initiateSim(true, null);
+		if (!stateSimulatorPN.initiateSim(true, null)) {
+			JOptionPane.showMessageDialog(quickProgressBar, lang.getText("HSKAwin_entry003"),
+					lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
+			return;
+		}
 		stateSimulatorPN.setThreadDetails(5, quickProgressBar, this);
-		Thread myThread = new Thread(stateSimulatorPN);
-		myThread.start();
+		startWorker(stateSimulatorPN);
 	}
 
 	private void vectorData(JProgressBar quickProgressBar) {
 		stateSimulatorPN = new StateSimulator();
-		stateSimulatorPN.initiateSim(true, null);
+		if (!stateSimulatorPN.initiateSim(true, null)) {
+			JOptionPane.showMessageDialog(quickProgressBar, lang.getText("HSKAwin_entry003"),
+					lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
+			return;
+		}
 		stateSimulatorPN.setThreadDetails(6, quickProgressBar, this);
-		Thread myThread = new Thread(stateSimulatorPN);
-		myThread.start();
+		startWorker(stateSimulatorPN);
 	}
 
 	/**

@@ -2,15 +2,15 @@ package holmes.windows.xtpn.managers;
 
 import java.awt.BorderLayout;
 import java.awt.Dimension;
-import java.awt.event.FocusAdapter;
-import java.awt.event.FocusEvent;
+
 import java.io.Serial;
 import java.util.ArrayList;
 
 import javax.swing.BorderFactory;
-import javax.swing.JFrame;
+import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.ListSelectionModel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
@@ -19,7 +19,6 @@ import javax.swing.table.DefaultTableCellRenderer;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.petrinet.data.PetriNet;
-import holmes.petrinet.data.P_StateManager;
 import holmes.petrinet.data.MultisetM;
 import holmes.petrinet.elements.Place;
 import holmes.petrinet.elements.PlaceXTPN;
@@ -29,7 +28,7 @@ import holmes.utilities.Tools;
 import holmes.windows.managers.HolmesStatesManager;
 import holmes.windows.xtpn.HolmesXTPNtokens;
 
-public class HolmesStatesEditorXTPN extends JFrame {
+public class HolmesStatesEditorXTPN extends JDialog {
     @Serial
     private static final long serialVersionUID = 3176765993380657329L;
     private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
@@ -40,9 +39,7 @@ public class HolmesStatesEditorXTPN extends JFrame {
     private MultisetM multisetM;
     private int stateIndex;
     private ArrayList<Place> places;
-    private P_StateManager statesManager;
-
-    public boolean doNotUpdate;
+    private boolean editingTokens;
 
     /**
      * Główny konstruktor okna edycji stanu sieci.
@@ -51,27 +48,24 @@ public class HolmesStatesEditorXTPN extends JFrame {
      * @param stateIndex <b>int</b> - indeks powyższego wektora w tablicy
      */
     public HolmesStatesEditorXTPN(HolmesStatesManager parent, MultisetM stateVector, int stateIndex) {
+        super(parent, ModalityType.APPLICATION_MODAL);
+        setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setTitle(lang.getText("HSEXwin_entry001title"));
         try {
             setIconImage(Tools.getImageFromIcon("/icons/holmesicon.png"));
         } catch (Exception ex) {
             overlord.log(lang.getText("LOGentry00533exception")+" "+ex.getMessage(), "error", true);
         }
-        doNotUpdate = true;
         PetriNet pn = overlord.getWorkspace().getProject();
         this.parentWindow = parent;
         this.multisetM = stateVector;
         this.stateIndex = stateIndex;
         this.places = pn.getPlaces();
-        this.statesManager = pn.accessStatesManager();
 
         initalizeComponents();
-        initiateListeners();
         fillTable();
-        setVisible(true);
-        //multisetsTable.setRowSelectionInterval(0, 0);
-        parentWindow.setEnabled(false);
-        doNotUpdate = false;
+        if (parentWindow.canEdit(true))
+            setVisible(true);
     }
 
     /**
@@ -149,24 +143,12 @@ public class HolmesStatesEditorXTPN extends JFrame {
         label0.setBounds(posX, posY, 100, 20);
         filler.add(label0);
 
-        JLabel labelID = new JLabel(stateIndex+"");
+        JLabel labelID = new JLabel(Integer.toString(stateIndex + 1));
         labelID.setBounds(posX+110, posY, 100, 20);
         filler.add(labelID);
 
-        JTextArea vectorDescrTextArea = new JTextArea(statesManager.accessStateMatrixXTPN().get(stateIndex).getDescription());
+        JTextArea vectorDescrTextArea = new JTextArea(parentWindow.descriptionDocument());
         vectorDescrTextArea.setLineWrap(true);
-        vectorDescrTextArea.setEditable(true);
-        vectorDescrTextArea.addFocusListener(new FocusAdapter() {
-            public void focusLost(FocusEvent e) {
-                JTextArea field = (JTextArea) e.getSource();
-                if(field != null) {
-                    String newComment = field.getText();
-                    statesManager.accessStateMatrixXTPN().get(stateIndex).setDescription(newComment);
-                    fillTable();
-                    parentWindow.fillDescriptionFieldXTPN();
-                }
-            }
-        });
 
         JPanel CreationPanel = new JPanel();
         CreationPanel.setLayout(new BorderLayout());
@@ -209,26 +191,11 @@ public class HolmesStatesEditorXTPN extends JFrame {
         multisetsTable.setDefaultRenderer(Integer.class, tableRenderer);
         multisetsTable.setDefaultRenderer(String.class, tableRenderer);
 
+        multisetsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         multisetsTable.getSelectionModel().addListSelectionListener(event -> {
-            if(doNotUpdate)
-                return;
-
-            cellClickAction();
+            if (!editingTokens && !event.getValueIsAdjusting() && multisetsTable.getSelectedRow() >= 0)
+                cellClickAction();
         });
-        //z nieznanych mi powodów powyższy kod działa, a poniższy za cholerę. Tj. gorzej: działa, ale dopiero od
-        //drugiego kliknięcia w tabelę. Za pierszym tabela na kliknięcie i na selectedRow() zawsze zwraca -1...
-        /*
-        multisetsTable.addMouseListener(new MouseAdapter() {
-            public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 1) {
-                    if(!e.isControlDown()) {
-                        //cellClickAction();
-                    }
-                }
-            }
-        });
-         */
-
         multisetsTable.setRowSelectionAllowed(true);
         multisetsTable.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         JScrollPane tableScrollPane = new JScrollPane(multisetsTable, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
@@ -242,26 +209,23 @@ public class HolmesStatesEditorXTPN extends JFrame {
      * oraz informację, czy w przechowywanym stanie (multizbiorze M) miejsce jest oznaczone jako czasowe czy nie.
      */
     protected void cellClickAction() {
+        int selectedPlace = multisetsTable.getSelectedRow();
+        if (selectedPlace < 0 || selectedPlace >= places.size() || editingTokens || !parentWindow.canEdit(true))
+            return;
+
+        editingTokens = true;
         try {
-            int selectedPlace = multisetsTable.getSelectedRow();
-            new HolmesXTPNtokens( (PlaceXTPN)places.get(selectedPlace)
-                    , this, multisetM.accessMultiset_K(selectedPlace)
-                    , multisetM.isPlaceStoredAsGammaActive(selectedPlace));
+            new HolmesXTPNtokens((PlaceXTPN) places.get(selectedPlace), this,
+                    multisetM.accessMultiset_K(selectedPlace), multisetM.isPlaceStoredAsGammaActive(selectedPlace));
         } catch (Exception ex) {
             overlord.log(lang.getText("LOGentry00534exception")+ " "+ex.getMessage(), "error", true);
+        } finally {
+            try {
+                fillTable();
+            } finally {
+                editingTokens = false;
+            }
         }
     }
 
-    /**
-     * Inicjalizacja agentów nasłuchujących różnych zdarzeń dla okna poszukiwania.
-     */
-    private void initiateListeners() { //HAIL SITHIS
-        addWindowListener(new java.awt.event.WindowAdapter() {
-            public void windowClosing(java.awt.event.WindowEvent windowEvent) {
-                //gdy okno jest zamykane, odblokowuje okno wywołujące - zapewne XTPN state manager
-                if(parentWindow != null)
-                    parentWindow.setEnabled(true);
-            }
-        });
-    }
 }

@@ -189,7 +189,8 @@ public class HolmesSimSetup extends JFrame {
 	    stateManagerButton.setBounds(posX+380, posY, 140, 40);
 	    stateManagerButton.setMargin(new Insets(0, 0, 0, 0));
 	    stateManagerButton.setFocusPainted(false);
-	    stateManagerButton.addActionListener(actionEvent -> new HolmesStatesManager());
+	    stateManagerButton.addActionListener(actionEvent ->
+	            HolmesStatesManager.open(javax.swing.SwingUtilities.getWindowAncestor(stateManagerButton)));
 	    panel.add(stateManagerButton);
 		
 		JLabel simulatorLabel = new JLabel(lang.getText("HSSetwin_entry007")); //Simulator selection

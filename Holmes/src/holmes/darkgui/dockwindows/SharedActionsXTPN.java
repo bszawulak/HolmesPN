@@ -74,7 +74,7 @@ public class SharedActionsXTPN {
             if(transition.getAlphaMinValue() < overlord.simSettings.getCalculationsAccuracy()
                     && transition.getAlphaMaxValue() < overlord.simSettings.getCalculationsAccuracy()) {
                 transition.setAlphaMaxValue(1.0, false);
-                alphaMaxTextField.setValue(0.0);
+                alphaMaxTextField.setValue(transition.getAlphaMaxValue());
             }
 
             if(!transition.isBetaModeActive()) { //jeśli był tryb klasyczny
@@ -84,6 +84,7 @@ public class SharedActionsXTPN {
                 transition.setTauTimersVisibility(true);
             }
         }
+        overlord.markNetChange();
         overlord.getWorkspace().getProject().repaintAllGraphPanels();
         button.setFocusPainted(false);
         WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
@@ -121,7 +122,7 @@ public class SharedActionsXTPN {
 
             if(!transition.isAlphaModeActive()) {
                 //jeśli jesteśmy w trybie XTPN, tutaj przechodzimy na klasyczną tranzycję
-                button.setNewText("<html>Classical<html>");
+                buttonClassicMode.setNewText("<html>Classical<html>");
                 buttonClassicMode.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
                 tauVisibilityButton.setEnabled(false);
                 transition.setTauTimersVisibility(false);
@@ -135,7 +136,7 @@ public class SharedActionsXTPN {
             double accuracy = overlord.simSettings.getCalculationsAccuracy();
             if(transition.getBetaMinValue() < accuracy && transition.getBetaMaxValue() < accuracy) {
                 transition.setBetaMaxValue(1.0, false);
-                betaMaxTextField.setValue(0.0);
+                betaMaxTextField.setValue(transition.getBetaMaxValue());
             }
 
             if(!transition.isAlphaModeActive()) { //jeśli był tryb klasyczny
@@ -145,6 +146,7 @@ public class SharedActionsXTPN {
                 transition.setTauTimersVisibility(true);
             }
         }
+        overlord.markNetChange();
         overlord.getWorkspace().getProject().repaintAllGraphPanels();
         button.setFocusPainted(false);
         WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
@@ -169,7 +171,7 @@ public class SharedActionsXTPN {
             int n = JOptionPane.showOptionDialog(null,
                     lang.getText("SAXTPN_entry003"), lang.getText("SAXTPN_entry003t"), JOptionPane.YES_NO_OPTION,
                     JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-            if (n == 1) {
+            if (n != 0) {
                 return;
             }
 
@@ -194,14 +196,15 @@ public class SharedActionsXTPN {
             double accuracy = overlord.simSettings.getCalculationsAccuracy();
             if(transition.getAlphaMinValue() < accuracy && transition.getAlphaMaxValue() < accuracy) {
                 transition.setAlphaMaxValue(1.0, false);
-                alphaMaxTextField.setValue(0.0);
+                alphaMaxTextField.setValue(transition.getAlphaMaxValue());
             }
             //jeśli obie wartości są na zerze i włączamy tryb Alfa, przywróć zakres [0,1]
             if(transition.getBetaMinValue() < accuracy && transition.getBetaMaxValue() < accuracy) {
                 transition.setBetaMaxValue(1.0, false);
-                betaMaxTextField.setValue(0.0);
+                betaMaxTextField.setValue(transition.getBetaMaxValue());
             }
         }
+        overlord.markNetChange();
         overlord.getWorkspace().getProject().repaintAllGraphPanels();
         button.setFocusPainted(false);
         WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
@@ -238,6 +241,7 @@ public class SharedActionsXTPN {
 
                 place.transformXTPNintoPNpace();
 
+                overlord.markNetChange();
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
                 button.setFocusPainted(false);
                 WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
@@ -259,6 +263,7 @@ public class SharedActionsXTPN {
 
                 place.transformIntoXTPNplace();
 
+                overlord.markNetChange();
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
                 button.setFocusPainted(false);
                 WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
