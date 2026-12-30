@@ -308,30 +308,10 @@ public class GUIOperations {
 		if (fc.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
 			File file = fc.getSelectedFile();
 			String extension = fc.getFileFilter().getDescription();
-			if (extension.toLowerCase().contains(".project")) {
-				if(!Tools.overwriteDecision(file.getPath()))
-					return false;
-				String fileExtension = ".project";
-				if(file.getPath().toLowerCase().contains(".project"))
-					fileExtension = "";
-				
-				ProjectWriter pWrt = new ProjectWriter();
-				status = pWrt.writeProject(file.getPath() + fileExtension);
-				overlord.setLastPath(file.getParentFile().getPath());
-				return status;
-			}
-			if (extension.toLowerCase().contains(".apf")) {
-				if(!Tools.overwriteDecision(file.getPath()))
-					return false;
-				String fileExtension = ".apf";
-				if(file.getPath().toLowerCase().contains(".apf"))
-					fileExtension = "";
-				
-				ProjectWriter pWrt = new ProjectWriter();
-				status = pWrt.writeProject(file.getPath() + fileExtension);
-				overlord.setLastPath(file.getParentFile().getPath());
-				return status;
-			}
+			if (extension.toLowerCase().contains(".project"))
+				return saveHolmesProject(file, ".project");
+			if (extension.toLowerCase().contains(".apf"))
+				return saveHolmesProject(file, ".apf");
 			if (extension.toLowerCase().contains(".abyss")) {
 				if(!Tools.overwriteDecision(file.getPath()))
 					return false;
@@ -347,6 +327,20 @@ public class GUIOperations {
 		return status;
 	}
 	
+	/** Wspólna ścieżka zapisu projektu, także z opcji Save and continue. */
+	boolean saveHolmesProject(File file, String extension) {
+		File target = file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(extension)
+				? file : new File(file.getPath() + extension);
+		if (!Tools.overwriteDecision(target.getPath()))
+			return false;
+		if (!new ProjectWriter().writeProject(target.getPath()))
+			return false;
+
+		overlord.markNetSaved();
+		overlord.setLastPath(target.getAbsoluteFile().getParent());
+		return true;
+	}
+
 	/**
 	 * Metoda ogólnego zapisu, pozwala wybrać format wyjściowy. Domyślnie SPPED.
 	 * @return (<b>boolean</b>) - status operacji: true jeśli nie było problemów.
@@ -367,9 +361,6 @@ public class GUIOperations {
 			return false;
 		}
 		
-		if(!Tools.overwriteDecision(selectedFile))
-			return false;
-		
 		String extension = Tools.lastExtension;
 		if(extension == null || extension.isEmpty()) {
 			JOptionPane.showMessageDialog(null, lang.getText("GUIO_messageBox001"), lang.getText("error"), JOptionPane.ERROR_MESSAGE);
@@ -378,6 +369,11 @@ public class GUIOperations {
 		}
 
 		extension = checkFileFormatCorrectness(extension);
+
+		if (extension.contains(".project"))
+			return saveHolmesProject(new File(selectedFile), ".project");
+		if (extension.isEmpty() || !Tools.overwriteDecision(selectedFile))
+			return false;
 
 		if (extension.contains(".spped")) {
 			File file = new File(selectedFile);
@@ -404,18 +400,6 @@ public class GUIOperations {
 				fileExtension = "";
 			
 			boolean status = overlord.getWorkspace().getProject().saveAsSPTPT(file.getPath() + fileExtension);
-			overlord.setLastPath(file.getParentFile().getPath());
-			return status;
-		} else if (extension.contains(".project")) {
-			File file = new File(selectedFile);
-			if(!Tools.overwriteDecision(file.getPath()))
-				return false;
-			String fileExtension = ".project";
-			if(file.getPath().toLowerCase().contains(".project"))
-				fileExtension = "";
-			
-			ProjectWriter pWrt = new ProjectWriter();
-			boolean status = pWrt.writeProject(file.getPath() + fileExtension);
 			overlord.setLastPath(file.getParentFile().getPath());
 			return status;
 		} else if (extension.contains(".pnt") ) {

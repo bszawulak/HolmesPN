@@ -3,6 +3,11 @@ package holmes.files.io;
 import java.awt.Point;
 import java.io.BufferedWriter;
 import java.io.FileWriter;
+import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -68,18 +73,49 @@ public class ProjectWriter {
 	
 	/**
 	 * Główna metoda odpowiedzialna za zapis pliku projektu.
-	 * @return int - kod błędu, 0 - wszystko ok
+	 * @return true po zapisie i zamknięciu wszystkich bloków oraz podmianie pliku.
 	 */
 	public boolean writeProject(String filepath) {
-		for(Transition trans : transitions) 
-			trans.fpnExtension.checkFunctions(arcs, places);
-		
+		Path temporary = null;
 		try {
-			if(projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN)
-				XTPNdataMode = true;
+			for (Transition trans : transitions)
+				trans.fpnExtension.checkFunctions(arcs, places);
+			XTPNdataMode = projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN;
 
-			//BufferedWriter bw = new BufferedWriter(new FileWriter("tmp//test.apf"));
-			BufferedWriter bw = new BufferedWriter(new FileWriter(filepath));
+			Path target = Path.of(filepath).toAbsolutePath();
+			if (Files.exists(target)) {
+				target = target.toRealPath();
+				if (!Files.isRegularFile(target) || !Files.isWritable(target))
+					throw new IOException("Cannot overwrite " + target);
+			}
+
+			// Nie otwieraj ostatniej dobrej kopii do zapisu, dopóki nie mamy kompletnego projektu.
+			temporary = Files.createTempFile(target.getParent(), ".holmes-", ".tmp");
+			if (!writeContents(temporary))
+				throw new IOException("Incomplete project. The file was not saved: " + target);
+			try {
+				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+			} catch (AtomicMoveNotSupportedException ex) {
+				Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+			}
+			temporary = null;
+			return true;
+		} catch (Exception e) {
+			overlord.log(lang.getText("LOGentry00226exception") + "\n" + e.getMessage(), "error", true);
+			return false;
+		} finally {
+			if (temporary != null) {
+				try {
+					Files.deleteIfExists(temporary);
+				} catch (IOException e) {
+					overlord.log("Cannot remove temporary file: " + temporary, "warning", true);
+				}
+			}
+		}
+	}
+
+	private boolean writeContents(Path file) throws IOException {
+		try (BufferedWriter bw = new BufferedWriter(new FileWriter(file.toFile()))) {
 			String projName = projectCore.getName();
 			DateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm:ss");
 			Date date = new Date();
@@ -139,20 +175,17 @@ public class ProjectWriter {
 
 			overlord.log("*******************************************************","text", true);
 			overlord.log(lang.getText("PW_entry001")+" "+statusNet, "text", true);
-			overlord.log(lang.getText("PW_entry002")+" "+statusInv, "text", true);
-			overlord.log(lang.getText("PW_entry003")+" "+statusPInv, "text", true);
-			overlord.log(lang.getText("PW_entry004")+" "+statusMCT, "text", true);
+			overlord.log(lang.getText("PW_entry002")+" "+(statusInv && t_invariantsMatrix != null && !t_invariantsMatrix.isEmpty()), "text", true);
+			overlord.log(lang.getText("PW_entry003")+" "+(statusPInv && p_invariantsMatrix != null && !p_invariantsMatrix.isEmpty()), "text", true);
+			overlord.log(lang.getText("PW_entry004")+" "+(statusMCT && mctData != null && !mctData.isEmpty()), "text", true);
 			overlord.log(lang.getText("PW_entry005")+" "+statusStates, "text", true);
 			overlord.log(lang.getText("PW_entry006")+" "+statusXTPNStates, "text", true);
 			overlord.log(lang.getText("PW_entry007")+" "+statusFR, "text", true);
 			overlord.log(lang.getText("PW_entry008")+" "+statusSSA, "text", true);
 			overlord.log("*******************************************************","text", true);
 
-			bw.close();
-			return true;
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00226exception")+"\n"+e.getMessage(), "text", true);
-			return false;
+			return statusNet && statusInv && statusPInv && statusMCT && statusStates
+					&& (!XTPNdataMode || statusXTPNStates) && statusFR && statusSSA;
 		}
 	}
 
@@ -250,6 +283,7 @@ public class ProjectWriter {
 						} catch (Exception exc) {
 							overlord.log(lang.getText("LOGentry00227exception_1")+" "
 									+place.getName()+ " "+lang.getText("LOGentry00227exception_2"), "error", true);
+							return false;
 						}
 					}
 				}
@@ -339,6 +373,7 @@ public class ProjectWriter {
 						} catch (Exception exc) {
 							overlord.log(lang.getText("LOGentry00228exception_1")+" "+trans.getName()
 									+" "+lang.getText("LOGentry00228exception_2"), "error", true);
+							return false;
 						}
 
 						try {
@@ -350,6 +385,7 @@ public class ProjectWriter {
 						} catch (Exception exc) {
 							overlord.log(lang.getText("LOGentry00229exception_1")+ " "+trans.getName()
 									+ lang.getText("LOGentry00229exception_2"), "error", true);
+							return false;
 						}
 
 						try {
@@ -361,6 +397,7 @@ public class ProjectWriter {
 						} catch (Exception exc) {
 							overlord.log(lang.getText("LOGentry00230exception_1")+ " "+trans.getName()+ " "
 									+lang.getText("LOGentry00230exception_2"), "error", true);
+							return false;
 						}
 					}
 				}
@@ -644,6 +681,7 @@ public class ProjectWriter {
 			if(savedArcs != totalArcs) {
 				overlord.log(lang.getText("LOGentry00231a")+" "
 						+savedArcs+" "+lang.getText("LOGentry00231b")+ " "+totalArcs+" "+lang.getText("LOGentry00231c"), "error", true);
+				return false;
 			}
 			
 			bw.write(spaces(sp)+"<Functions data block"+">"+newline);
@@ -679,7 +717,7 @@ public class ProjectWriter {
 			if(t_invariantsMatrix == null) {
 				bw.write(spaces(2)+"<Invariants: 0>"+newline);
 				bw.write(spaces(2)+"<EOI>"+newline);
-				return false;	
+				return true; // Poprawnie zapisany pusty blok.
 			}
 			
 			int sp = 2;
@@ -688,7 +726,7 @@ public class ProjectWriter {
 			if(invNumber == 0) {
 				bw.write(spaces(2)+"<Invariants: 0>"+newline);
 				bw.write(spaces(2)+"<EOI>"+newline);
-				return false;	
+				return true; // Poprawnie zapisany pusty blok.
 			}
 	
 			bw.write(spaces(sp)+"<Invariants: "+invNumber+">"+newline);
@@ -730,7 +768,7 @@ public class ProjectWriter {
 			if(p_invariantsMatrix == null) {
 				bw.write(spaces(2)+"<PInvariants: 0>"+newline);
 				bw.write(spaces(2)+"<EOPI>"+newline);
-				return false;	
+				return true; // Poprawnie zapisany pusty blok.
 			}
 			
 			int sp = 2;
@@ -739,7 +777,7 @@ public class ProjectWriter {
 			if(invNumber == 0) {
 				bw.write(spaces(2)+"<PInvariants: 0>"+newline);
 				bw.write(spaces(2)+"<EOPI>"+newline);
-				return false;	
+				return true; // Poprawnie zapisany pusty blok.
 			}
 	
 			bw.write(spaces(sp)+"<PInvariants: "+invNumber+">"+newline);
@@ -782,7 +820,7 @@ public class ProjectWriter {
 			if(mctData == null) {
 				bw.write(spaces(2)+"<MCT: 0>"+newline);
 				bw.write(spaces(2)+"<EOM>"+newline);
-				return false;	
+				return true; // Poprawnie zapisany pusty blok.
 			}
 			
 			int sp = 2;
@@ -791,7 +829,7 @@ public class ProjectWriter {
 			if(mctNumber == 0) {
 				bw.write(spaces(2)+"<MCT: 0>"+newline);
 				bw.write(spaces(2)+"<EOM>"+newline);
-				return false;	
+				return true; // Poprawnie zapisany pusty blok.
 			}
 	
 			bw.write(spaces(sp)+"<MCT: "+mctNumber+">"+newline);
@@ -902,7 +940,7 @@ public class ProjectWriter {
 								}
 								overlord.log("p_"+placeError+":=  (" +mTxt+")", "error", true);
 							}
-							break;
+							return false;
 						} else {
 							boolean isXTPNplace = multisetMobject.isPlaceStoredAsGammaActive(placeIndex);
 							if(isXTPNplace) {

@@ -276,10 +276,7 @@ public class GraphicalSimulator {
 					}
 				}
 			}
-		} else if (netSimType == SimulatorGlobals.SimNetType.HYBRID) {
-			JOptionPane.showMessageDialog(null, lang.getText("GS_entry003"),
-					lang.getText("problem"), JOptionPane.ERROR_MESSAGE);
-		}		
+		}
 	}
 
 	/**

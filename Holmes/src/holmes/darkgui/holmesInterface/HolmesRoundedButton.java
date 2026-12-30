@@ -4,6 +4,7 @@ import holmes.utilities.Tools;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.image.BufferedImage;
 
 /**
  * Klasa nowych przycisków Holmesa, wymaga grafik dla: normalnego stanu, myszy nad przyciskiem oraz klikniętego.
@@ -23,9 +24,7 @@ public class HolmesRoundedButton extends JButton {
         setContentAreaFilled(false);
         setFocusPainted(false);
 
-        normal = Tools.getResIcon22("/buttons/"+normalName);
-        hover = Tools.getResIcon22("/buttons/"+howerName);
-        clicked = Tools.getResIcon22("/buttons/"+clickedName);
+        loadBackground(normalName, howerName, clickedName);
 
         title = new JLabel(text);
         title.setHorizontalAlignment(JLabel.CENTER);
@@ -37,29 +36,46 @@ public class HolmesRoundedButton extends JButton {
     }
 
     public void repaintBackground(String normalName, String howerName, String clickedName) {
+        loadBackground(normalName, howerName, clickedName);
+    }
+
+    private void loadBackground(String normalName, String howerName, String clickedName) {
         normal = Tools.getResIcon22("/buttons/"+normalName);
         hover = Tools.getResIcon22("/buttons/"+howerName);
         clicked = Tools.getResIcon22("/buttons/"+clickedName);
-    }
-    @Override
-    protected void paintComponent(Graphics g) {
-        //int offset = getInsets().left;
-        int offset = 0;
-        g.setColor(getBackground());
-        if (getModel().isArmed()) {
-            setIcon(resizeIcon(clicked, getWidth()-offset, getHeight()-offset));
-        } else if (getModel().isRollover()) {
-            setIcon(resizeIcon(hover, getWidth()-offset, getHeight()-offset));
-        } else {
-            setIcon(resizeIcon(normal, getWidth()-offset, getHeight()-offset));
-        }
-        super.paintComponent(g);
+        updateIcons();
     }
 
-    private static Icon resizeIcon(ImageIcon icon, int resizedWidth, int resizedHeight) {
-        Image img = icon.getImage();
-        Image resizedImage = img.getScaledInstance(resizedWidth, resizedHeight,  java.awt.Image.SCALE_SMOOTH);
-        return new ImageIcon(resizedImage);
+    @Override
+    public void setBounds(int x, int y, int width, int height) {
+        boolean resized = getWidth() != width || getHeight() != height;
+        super.setBounds(x, y, width, height);
+        if (resized)
+            updateIcons();
+    }
+
+    // Swing sam wybiera stan przycisku. Malowanie nie zmienia ikony i nie zleca kolejnego przeskalowania.
+    private void updateIcons() {
+        if (normal == null || getWidth() <= 0 || getHeight() <= 0)
+            return;
+        setIcon(resizeIcon(normal));
+        setRolloverIcon(resizeIcon(hover));
+        setPressedIcon(resizeIcon(clicked));
+    }
+
+    private ImageIcon resizeIcon(ImageIcon icon) {
+        if (icon.getImage() == null)
+            return icon;
+        // Bufor ARGB eliminuje asynchroniczny filtr SCALE_SMOOTH przy PNG z paletą i przezroczystością.
+        BufferedImage image = new BufferedImage(getWidth(), getHeight(), BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = image.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.drawImage(icon.getImage(), 0, 0, image.getWidth(), image.getHeight(), null);
+        } finally {
+            g.dispose();
+        }
+        return new ImageIcon(image);
     }
 
     @Override

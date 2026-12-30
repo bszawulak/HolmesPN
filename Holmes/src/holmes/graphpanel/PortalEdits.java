@@ -8,7 +8,12 @@ import holmes.petrinet.elements.Arc.TypeOfArc;
 import java.awt.Point;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** Zmiana reprezentacji graficznej bez usuwania węzłów i łuków z projektu. */
 final class PortalEdits {
@@ -158,6 +163,86 @@ final class PortalEdits {
 			case ALPHA, BETA, TAU -> node instanceof TransitionXTPN;
 			default -> false;
 		};
+	}
+
+	/** Przy remisie wybieramy mniejszy indeks EL. Cel musi przetrwać całą operację. */
+	private static ElementLocation nearest(ElementLocation source, Set<ElementLocation> removing) {
+		Node node = source.getParentNode();
+		if (!(node instanceof Place || node instanceof Transition))
+			return null;
+		ElementLocation best = null;
+		double min = Double.POSITIVE_INFINITY;
+		for (ElementLocation candidate : node.getElementLocations()) {
+			if (removing.contains(candidate) || candidate.getSheetID() != source.getSheetID()
+					|| candidate.getParentNode() != node)
+				continue;
+			double distance = source.getPosition().distanceSq(candidate.getPosition());
+			if (distance < min) {
+				min = distance;
+				best = candidate;
+			}
+		}
+		return best;
+	}
+
+	/** Plan przygotowujemy bez modyfikacji sieci, także gdy kasowane są oba końce jednej pary. */
+	record Removal(Map<ElementLocation, ElementLocation> targets, Set<Arc> attached, Set<Arc> moving,
+				   boolean hasBreaks) {
+		void moveArcs(boolean straighten) {
+			for (Arc a : moving) {
+				move(a, targets.getOrDefault(a.getStartLocation(), a.getStartLocation()),
+						targets.getOrDefault(a.getEndLocation(), a.getEndLocation()));
+				if (straighten)
+					a.clearBreakPoints();
+			}
+		}
+	}
+
+	static Removal planRemoval(GraphPanel panel, List<ElementLocation> locations) {
+		Set<ElementLocation> removing = new HashSet<>(locations);
+		Map<ElementLocation, ElementLocation> targets = new HashMap<>();
+		if (removing.size() != locations.size())
+			return null;
+		Set<Node> active = new HashSet<>(panel.getNodes());
+		int ends = 0;
+		for (ElementLocation el : locations) {
+			if (!onSheet(panel, el) || !active.contains(el.getParentNode()))
+				return null;
+			Node node = el.getParentNode();
+			for (locationMoveType label : LABELS)
+				if (required(node, label) && node.getTextsLocations(label).size() != node.getElementLocations().size())
+					return null;
+
+			ends += el.getInArcs().size() + el.getOutArcs().size()
+					+ el.accessMetaInArcs().size() + el.accessMetaOutArcs().size();
+			ElementLocation target = nearest(el, removing);
+			if (target != null)
+				targets.put(el, target);
+		}
+
+		Set<Arc> attached = new HashSet<>(), moving = new LinkedHashSet<>();
+		for (Arc a : panel.getArcs()) {
+			ElementLocation from = a.getStartLocation(), to = a.getEndLocation();
+			boolean start = removing.contains(from), end = removing.contains(to);
+			if (!start && !end)
+				continue;
+			if (!attached.add(a) || (start && Collections.frequency(outgoing(from, a), a) != 1)
+					|| (end && Collections.frequency(incoming(to, a), a) != 1))
+				return null;
+			ends -= (start ? 1 : 0) + (end ? 1 : 0);
+			// Gdy drugi koniec znika wraz z węzłem, tego łuku nie da się zachować.
+			if ((start && !targets.containsKey(from)) || (end && !targets.containsKey(to)))
+				continue;
+			if (from == to || !canMove(panel, a, targets.getOrDefault(from, from), targets.getOrDefault(to, to)))
+				return null;
+			moving.add(a);
+		}
+		if (ends != 0)
+			return null;
+		for (Arc a : moving)
+			if (a.getVisualPartner() != null && !moving.contains(a.getVisualPartner()))
+				return null;
+		return new Removal(targets, attached, moving, moving.stream().anyMatch(a -> !a.accessBreaks().isEmpty()));
 	}
 
 	/** Najpierw sprawdzamy całość. W razie niespójności nie przepinamy nawet pierwszego łuku. */

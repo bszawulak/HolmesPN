@@ -18,6 +18,7 @@ import holmes.darkgui.LanguageManager;
  * Klasa zarządzająca plikiem konfiguracyjnym programu.
  */
 public class SettingsManager {
+    public static final String ASK_TO_MOVE_PORTAL_ARCS = "editorAskToMovePortalArcs";
     public static final String ARC_WEIGHT_FONT_SIZE = "editorGraphArcWeightFontSize";
     public static final int ARC_WEIGHT_FONT_MIN = 7;
     public static final int ARC_WEIGHT_FONT_MAX = 30;
@@ -179,6 +180,7 @@ public class SettingsManager {
         checkAndFix(settingsNew, "editorShowShortNames", "0");
         checkAndFix(settingsNew, "editorExportCheckAndWarning", "1");
         checkAndFix(settingsNew, "editorPortalLines", "1");
+        settingsNew.add(new Setting(ASK_TO_MOVE_PORTAL_ARCS, "0".equals(getValue(ASK_TO_MOVE_PORTAL_ARCS)) ? "0" : "1"));
         checkAndFix(settingsNew, "editorNewPortalPlace", "0");
 
         try {

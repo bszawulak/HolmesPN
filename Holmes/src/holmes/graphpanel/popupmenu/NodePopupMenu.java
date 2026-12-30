@@ -70,6 +70,10 @@ public class NodePopupMenu extends GraphPanelPopupMenu {
 					graphPanel.getSelectionManager().deleteDoubleArc(arc, click);
 					return;
 				}
+				if (!graphPanel.getSelectionManager().getSelectedElementLocations().isEmpty()) {
+					graphPanel.getSelectionManager().deleteFromEditor(null);
+					return;
+				}
 				if(overlord.reset.isSimulatorActiveWarning(
 						lang.getText("NPM_entry002"), "Warning"))
 					return;
@@ -97,7 +101,8 @@ public class NodePopupMenu extends GraphPanelPopupMenu {
 			this.add(pasteMenuItem);
 		}
 
-		if (graphPanel.getSelectionManager().getSelectedElementLocations().size() > 1 && graphPanel.getSelectionManager().getSelectedElementLocations().stream()
+		if (eloc != null && graphPanel.getSelectionManager().getSelectedElementLocations().size() > 1
+				&& graphPanel.getSelectionManager().getSelectedElementLocations().stream()
 				.allMatch(location -> eloc.getParentNode() == location.getParentNode())) {
 			this.addMenuItem(lang.getText("NPM_entry005"), "", e ->
 					overlord.subnetsHQ.mergePortals(eloc, graphPanel.getSelectionManager().getSelectedElementLocations())

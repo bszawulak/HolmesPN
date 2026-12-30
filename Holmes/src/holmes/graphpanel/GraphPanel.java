@@ -51,6 +51,7 @@ public class GraphPanel extends JComponent {
 	private boolean autoDragScroll = false;
 	private boolean isSimulationActive = false;
 	private int zoom = 100;
+	private transient Point zoomHint;
 	private Dimension originSize;
 	private boolean drawMesh = false;
 	private boolean snapToMesh = false;
@@ -249,6 +250,49 @@ public class GraphPanel extends JComponent {
 			//e.printStackTrace();
 			overlord.log(lang.getText("LOGentry00331critErr")+"\n"+e.getMessage(), "error", true);
 			overlord.reset.emergencyRestart();
+		} finally {
+			g2d.dispose();
+		}
+		// Wskaźnik skali należy do widoku. Eksport sieci korzysta z drawPetriNet().
+		if (zoomHint != null && !isPaintingForPrint())
+			drawZoomHint(g);
+	}
+
+	// Po centrowaniu zmienia się początek widocznego fragmentu arkusza, a nie pozycja kursora w oknie.
+	private Point cursorInView(MouseEvent e) {
+		Rectangle view = getVisibleRect();
+		return new Point(e.getX() - view.x, e.getY() - view.y);
+	}
+
+	private void hideZoomHint() {
+		if (zoomHint != null) {
+			zoomHint = null;
+			repaint();
+		}
+	}
+
+	private void drawZoomHint(Graphics g) {
+		Rectangle view = getVisibleRect();
+		Graphics2D hint = (Graphics2D) g.create();
+		try {
+			hint.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+			hint.setFont(hint.getFont().deriveFont(Font.BOLD));
+			FontMetrics fm = hint.getFontMetrics();
+			String label = getZoom() + "%";
+			int width = fm.stringWidth(label) + 16, height = fm.getHeight() + 8;
+			int x = zoomHint.x + 16, y = zoomHint.y + 16;
+			if (x + width > view.width)
+				x = zoomHint.x - width - 12;
+			if (y + height > view.height)
+				y = zoomHint.y - height - 12;
+			x = view.x + Math.max(0, Math.min(x, view.width - width));
+			y = view.y + Math.max(0, Math.min(y, view.height - height));
+			hint.setColor(new Color(32, 45, 59));
+			hint.fillRoundRect(x, y, width, height, 10, 10);
+			hint.setColor(Color.WHITE);
+			hint.drawString(label, x + 8, y + 4 + fm.getAscent());
+		} finally {
+			hint.dispose();
 		}
 	}
 
@@ -407,6 +451,7 @@ public class GraphPanel extends JComponent {
 		if (getOriginSize().width * zoom / 100 < 10)
 			return;
 
+		zoomHint = null;
 		this.zoom = zoom;
 		//System.out.println(this.getOriginSize().width * zoom / 100);
 		//this.setSize(this.getOriginSize().width * zoom / 100, this.getOriginSize().height * zoom / 100);
@@ -1044,6 +1089,11 @@ public class GraphPanel extends JComponent {
 		private Point portalOrigin;
 		private Point breakPointOrigin;
 
+		@Override
+		public void mouseExited(MouseEvent e) {
+			hideZoomHint();
+		}
+
 		private boolean onlySelected(ElementLocation el) {
 			List<ElementLocation> selected = getSelectionManager().getSelectedElementLocations();
 			return selected.size() == 1 && selected.get(0) == el && getSelectionManager().getSelectedArcs().isEmpty();
@@ -1132,6 +1182,7 @@ public class GraphPanel extends JComponent {
 		 * @param e (<b>MouseEvent</b>) obiekt klasy przekazywany w efekcie kliknięcia myszą.
 		 */
 		public void mousePressed(MouseEvent e) {
+			hideZoomHint();
 			draggedPortal = null;
 			portalOrigin = null;
 			//reset trybu przesuwania napisu:
@@ -1319,22 +1370,9 @@ public class GraphPanel extends JComponent {
 					else
 						clearDrawnArc();
 					
-				} else if (getDrawMode() == DrawModes.ERASER) { //kasowanie czegoś
-					if(overlord.reset.isSimulatorActiveWarning(lang.getText("GP_entry010"), lang.getText("warning")))
-						return;
-					if(overlord.reset.isXTPNSimulatorActiveWarning(lang.getText("GP_entry011"), lang.getText("warning")))
-						return;
-					
-					Object[] options = {lang.getText("delete"), lang.getText("cancel"),};
-					int n = JOptionPane.showOptionDialog(dialogOwner(), lang.getText("GP_entry012"),
-							lang.getText("GP_entry012t"), JOptionPane.YES_NO_OPTION,
-							JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
-					if (n == 0) {
-						getSelectionManager().deleteElementLocation(el);
-						overlord.reset.reset2ndOrderData(true);
-						overlord.markNetChange();
-					}
-					
+				} else if (getDrawMode() == DrawModes.ERASER && e.getButton() == MouseEvent.BUTTON1) {
+					getSelectionManager().deleteFromEditor(el);
+					return;
 				} else {
 					if (e.isShiftDown())
 						getSelectionManager().selectElementLocation(el);
@@ -1684,6 +1722,7 @@ public class GraphPanel extends JComponent {
 		 * @param e (<b>MouseEvent</b>) obiekt klasy przekazywany w efekcie przeciągnięcia myszą.
 		 */
 		public void mouseDragged(MouseEvent e) {
+			hideZoomHint();
 			Point dragPoint = e.getPoint();
 			dragPoint.setLocation(e.getX() * 100 / zoom, e.getY() * 100 / zoom);
 			if(arcBreakPoint != null) {
@@ -1739,7 +1778,9 @@ public class GraphPanel extends JComponent {
 		 * się uruchamiał w ogóle...
 		 */
 		@Override
-		public void mouseMoved(MouseEvent e) { 
+		public void mouseMoved(MouseEvent e) {
+			if (zoomHint != null && !zoomHint.equals(cursorInView(e)))
+				hideZoomHint();
 			if (e.getButton() == MouseEvent.BUTTON3) {
 				return;
 			}
@@ -1773,16 +1814,19 @@ public class GraphPanel extends JComponent {
 		 * @param e MouseWheelEvent - obiekt klasy przekazywany w efekcie użycia wałka myszy
 		 */
 		public void mouseWheelMoved(MouseWheelEvent e) {
+			if (!e.isControlDown())
+				hideZoomHint();
 			if (e.isControlDown()) { //zoom
-				double oldZoom = getZoom();
-				setZoom(getZoom() - 10 * e.getWheelRotation(), getZoom());
-				double newZoom = getZoom();
-	
-				//double deviation = newZoom - oldZoom;
-				Point dragPoint = e.getPoint();
+				Point cursor = cursorInView(e);
+				int oldZoom = getZoom();
+				setZoom(oldZoom - 10 * e.getWheelRotation(), oldZoom);
+				if (getZoom() == oldZoom)
+					return;
 				Point newPoint = new Point();
-				newPoint.setLocation(e.getX() * 100 / newZoom, e.getY() * 100 / newZoom);
+				newPoint.setLocation(e.getX() * 100.0 / getZoom(), e.getY() * 100.0 / getZoom());
 				centerOnPoint(newPoint);
+				zoomHint = cursor;
+				repaint();
 
 			} else if (e.isShiftDown()) {  // przewijanie lewo/prawo
 				try {

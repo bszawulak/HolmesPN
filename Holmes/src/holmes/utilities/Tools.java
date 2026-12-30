@@ -446,24 +446,14 @@ public final class Tools {
 	 */
 	public static boolean overwriteDecision(String selectedFilePath) {
 		File file = new File(selectedFilePath);
-		if(file.exists()) {
-			String name = selectedFilePath;
-			int ind = name.lastIndexOf("\\");
-			if(ind > 1) {
-				name = name.substring(ind+1);
-				Object[] options = {"Yes", "No",};
-				int n = JOptionPane.showOptionDialog(null,
-								"File "+name+" already exists.\nDo you want to overwrite it?",
-								"File exists", JOptionPane.YES_NO_OPTION,
-								JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-				if (n == 1) // NO
-					return false;
-				else //YES, overwrite
-					return true;
-			}
-		} 
-		
-		return true; //no file, continue
+		if (!file.exists())
+			return true;
+
+		Object[] options = {"Yes", "No"};
+		int choice = JOptionPane.showOptionDialog(overlord.getFrame(),
+				"File " + file.getName() + " already exists.\nDo you want to overwrite it?",
+				"File exists", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
+		return choice == 0; // Wyłącznie jawne Yes zezwala na nadpisanie.
 	}
 	
 	/**

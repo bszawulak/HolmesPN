@@ -53,24 +53,17 @@ public class GUIReset {
 			return false;
 		}
 
-		boolean hasSomethingChanged = overlord.getNetChangeStatus();
-		if(hasSomethingChanged) {
-			Object[] options = {lang.getText("continue"), lang.getText("saveAndCont"), lang.getText("cancel"),};
-			int n = JOptionPane.showOptionDialog(null,
-							lang.getText("GUIR_reset003"),
-							lang.getText("GUIR_reset004"), JOptionPane.YES_NO_OPTION,
-							JOptionPane.QUESTION_MESSAGE, null, options, options[2]);
-			if (n == 2) { //save the file
-				return false;
-			} else if (n == 1) {
-				boolean savingStatus = overlord.io.saveAsGlobal();
-				if(!savingStatus)
+		if (overlord.getNetChangeStatus()) {
+			int choice = askBeforeClearing();
+			if (choice == 1) {
+				if (!overlord.io.saveAsGlobal())
 					return false;
+			} else if (choice != 0) { // Cancel, Esc lub zamknięcie okna
+				return false;
 			}
 		}
 
 		PetriNet pNet = overlord.getWorkspace().getProject();
-		overlord.log(lang.getText("LOGentry00034"), "text", true);
 		for (GraphPanel gp : pNet.getGraphPanels()) {
 			gp.getSelectionManager().forceDeselectAllElements();
 		}
@@ -78,6 +71,13 @@ public class GUIReset {
 		return true;
 	}
 	
+	int askBeforeClearing() {
+		Object[] options = {lang.getText("continue"), lang.getText("saveAndCont"), lang.getText("cancel")};
+		return JOptionPane.showOptionDialog(overlord.getFrame(),
+				lang.getText("GUIR_reset003"), lang.getText("GUIR_reset004"),
+				JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[2]);
+	}
+
 	/**
 	 * Używana w przypadku krytycznego błędu rysowania sieci.
 	 */

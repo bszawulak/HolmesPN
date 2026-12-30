@@ -513,7 +513,7 @@ public class DarkMenu extends JMenuBar {
 		// reduction window
 		JMenuItem reductionWindowItem = new JMenuItem(lang.getText("DM_menuAnalysisNetDecoE"), KeyEvent.VK_0);
 		reductionWindowItem.setIcon(Tools.getResIcon32("/icons/menu/menu_decompReduction.png"));
-		reductionWindowItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_O, InputEvent.CTRL_DOWN_MASK));
+		reductionWindowItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_R, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
 		//reductionWindowItem.getAccessibleContext().setAccessibleDescription("Decomposition analysis tools");
 		reductionWindowItem.addActionListener(arg0 -> {
 			overlord.createReductionWindow();

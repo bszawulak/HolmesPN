@@ -726,11 +726,27 @@ public class HolmesProgramProperties extends JFrame {
 
 		//Panel opcji ogólnych edytora
 		panel.add(createGeneralEditorPanel(0, 210, 590, 90));
+		panel.add(createPortalEditorPanel());
 		
 		panel.repaint();
 		return panel;
 	}
 	
+	private static JPanel createPortalEditorPanel() {
+		JPanel panel = new JPanel(null);
+		panel.setBorder(BorderFactory.createTitledBorder("Portals"));
+		panel.setBounds(0, 300, 590, 55);
+		SettingsManager settings = overlord.getSettingsManager();
+		JCheckBox ask = new JCheckBox("Ask whether to move arcs to the nearest portal when deleting a portal",
+				!"0".equals(settings.getValue(SettingsManager.ASK_TO_MOVE_PORTAL_ARCS)));
+		ask.setBounds(10, 19, 568, 24);
+		ask.setToolTipText("If unchecked, deleting a portal also deletes its attached arcs.");
+		ask.addActionListener(e -> settings.setValue(SettingsManager.ASK_TO_MOVE_PORTAL_ARCS,
+				ask.isSelected() ? "1" : "0", true));
+		panel.add(ask);
+		return panel;
+	}
+
 	private static void addArcWeightControls(JPanel panel, int x, int y) {
 		SettingsManager settings = overlord.getSettingsManager();
 		JLabel label = new JLabel("Arc weight font size");

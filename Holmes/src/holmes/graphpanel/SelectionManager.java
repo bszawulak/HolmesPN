@@ -10,6 +10,7 @@ import javax.swing.*;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
+import holmes.darkgui.settings.SettingsManager;
 import holmes.files.io.IOprotocols;
 import holmes.graphpanel.SelectionActionListener.SelectionActionEvent;
 import holmes.graphpanel.SelectionActionListener.SelectionActionEvent.SelectionActionType;
@@ -271,6 +272,89 @@ public class SelectionManager {
 		return this.selectedElementLocations.contains(el);
 	}
 
+	/** Gumka usuwa tylko kliknięty EL. Menu kontekstowe usuwa całe zaznaczenie. */
+	public void deleteFromEditor(ElementLocation eraserTarget) {
+		GraphPanel panel = getGraphPanel();
+		boolean group = eraserTarget == null;
+		List<ElementLocation> locations = group ? List.copyOf(getSelectedElementLocations()) : List.of(eraserTarget);
+		List<Arc> selected = group ? List.copyOf(getSelectedArcs()) : List.of();
+		if (locations.isEmpty() || panel.portalEditBlocked())
+			return;
+		panel.clearDrawnArc();
+
+		PortalEdits.Removal plan = PortalEdits.planRemoval(panel, locations);
+		if (plan == null) {
+			panel.warnPortalEdit("Inconsistent locations, labels or arcs. Nothing was deleted.");
+			return;
+		}
+		boolean transfer = false, straighten = false;
+		if (!plan.moving().isEmpty()
+				&& !"0".equals(overlord.getSettingsManager().getValue(SettingsManager.ASK_TO_MOVE_PORTAL_ARCS))) {
+			String question;
+			if (locations.size() == 1) {
+				ElementLocation source = locations.get(0);  //bylo: getFirst();
+				question = "Remove " + PortalEdits.describe(source) + "?\n\n"
+						+ "Move its arcs to the nearest portal on this sheet?\n"
+						+ PortalEdits.describe(plan.targets().get(source));
+			} else {
+				question = "Delete all " + locations.size() + " selected locations?\n\n"
+						+ "Move arcs to the nearest remaining portal of each node on this sheet?\n"
+						+ "Arcs without a remaining endpoint will be deleted.";
+			}
+			if (selected.stream().anyMatch(a -> !plan.attached().contains(a)))
+				question += "\nOther selected arcs will also be deleted.";
+			int result = panel.chooseArcOption("Remove portal", question, "Move arcs", "Delete arcs");
+			if (result != 0 && result != 1)
+				return;
+			transfer = result == 0;
+			if (transfer && plan.hasBreaks()) {
+				if (panel.portalEditBlocked())
+					return;
+				int route = panel.chooseArcOption("Arc breakpoints",
+						"Keep the breakpoints on the moved arcs or make the arcs straight?", "Keep", "Remove");
+				if (route != 0 && route != 1)
+					return;
+				straighten = route == 1;
+			}
+		} else if (panel.chooseArcOption("Delete", group
+				? "Delete the selected elements and their attached arcs?"
+				: "Delete this location and its attached arcs?", "Delete") != 0) {
+			return;
+		}
+
+		// Okna modalne obsługują zdarzenia. Przed pierwszą zmianą sprawdzamy ponownie cały plan.
+		if (panel.portalEditBlocked())
+			return;
+		if ((group && (!locations.equals(getSelectedElementLocations()) || !selected.equals(getSelectedArcs())))
+				|| !plan.equals(PortalEdits.planRemoval(panel, locations))) {
+			panel.warnPortalEdit("The network or selection changed. Nothing was deleted.");
+			return;
+		}
+		if (transfer)
+			plan.moveArcs(straighten);
+
+		// Łuk między dwoma zaznaczonymi EL trafia automatycznie na listę zaznaczenia.
+		// Po przeniesieniu nie może zostać ponownie skasowany przez deleteAllSelectedElements.
+		getSelectedArcs().removeIf(a -> {
+			if (!plan.attached().contains(a))
+				return false;
+			a.setSelected(false);
+			return true;
+		});
+		int nodes = getGraphPanelNodes().size(), arcs = getGraphPanelArcs().size();
+		if (group) {
+			for (ElementLocation el : locations)
+				el.setSelected(false);
+			deleteAllSelectedElements();
+		} else {
+			deleteElementLocation(eraserTarget);
+		}
+		overlord.markNetChange();
+		if (nodes != getGraphPanelNodes().size() || arcs != getGraphPanelArcs().size())
+			overlord.reset.reset2ndOrderData(true);
+		panel.repaint();
+	}
+
 	/**
 	 * Metoda usuwa podaną w parametrze lokalizację wierzchołka oraz wszystkie przyłączone do
 	 * niego łuki (Arc). W sytuacji gdy podana lokalizacja była jedną lokalizacją jej
@@ -371,7 +455,8 @@ public class SelectionManager {
 	 */
 	public void deleteAllSelectedElements() {
 		PetriNet pn = overlord.getWorkspace().getProject();
-		ArrayList<Place> places = pn.getPlaces();
+		ArrayList<Place> originalPlaces = pn.getPlaces();
+		ArrayList<Place> places = new ArrayList<>(originalPlaces);
 		ArrayList<Transition> transitions = pn.getTransitions();
 		ArrayList<Integer> sheetsModified = new ArrayList<>();
 		boolean functionWarning = false;
@@ -390,12 +475,15 @@ public class SelectionManager {
 					int index = places.indexOf((Place)n);
 					pn.accessStatesManager().removePlace(index);
 					pn.accessSSAmanager().removePlace(index);
-					if(FunctionsTools.revalidateFunctions((Place)n, index))
+					// Wektory kurczą się po każdym usunięciu, a nazwy pN we wzorach mają pierwotne indeksy.
+					places.remove(index);
+					if (FunctionsTools.revalidateFunctions((Place)n, originalPlaces.indexOf(n)))
 						functionWarning = true;
 				}
 				if(n instanceof Transition) {
 					int index = transitions.indexOf((Transition)n);
 					pn.accessFiringRatesManager().removeTrans(index);
+					transitions.remove(index);
 				}
 				this.getGraphPanelNodes().remove(n);
 				
@@ -1086,6 +1174,7 @@ public class SelectionManager {
 	 * również automatycznie zaznaczony.
 	 */
 	public void checkArcsForSelection() {
+		getSelectedArcs().clear();
 		for (Arc a : this.getGraphPanelArcs())
 			if (a.checkSelection())
 				this.getSelectedArcs().add(a);
