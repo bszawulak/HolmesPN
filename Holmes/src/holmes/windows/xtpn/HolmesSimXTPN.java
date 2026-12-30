@@ -198,7 +198,6 @@ public class HolmesSimXTPN extends JFrame {
         acqDataButton.setBounds(posXda, posYda, 110, 40);
         acqDataButton.setMargin(new Insets(0, 0, 0, 0));
         acqDataButton.setFocusPainted(false);
-        acqDataButton.setIcon(Tools.getResIcon32("/icons/stateSim/computeData.png"));
         acqDataButton.setToolTipText(lang.getText("HSXTPNwin_entry007t"));
         //acqDataButton.addActionListener(actionEvent -> acquireDataFromSimulation());
 
@@ -212,8 +211,7 @@ public class HolmesSimXTPN extends JFrame {
 
         cancelButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry008") //Cancel
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-        cancelButton.setText(lang.getText("HSXTPNwin_entry008t")); //STOP
-        cancelButton.setIcon(Tools.getResIcon32("/icons/simulationKnockout/stopIcon.png"));
+        cancelButton.setToolTipText(lang.getText("HSXTPNwin_entry008t")); //STOP
         cancelButton.setBounds(posXda, posYda+45, 110, 30);
         cancelButton.setMargin(new Insets(0, 0, 0, 0));
         cancelButton.setEnabled(false);
@@ -233,7 +231,6 @@ public class HolmesSimXTPN extends JFrame {
         simSettingsButton.setBounds(posXda+120, posYda, 130, 40);
         simSettingsButton.setMargin(new Insets(0, 0, 0, 0));
         simSettingsButton.setFocusPainted(false);
-        simSettingsButton.setIcon(Tools.getResIcon32("/icons/simSettings/setupIcon.png"));
         simSettingsButton.setToolTipText(lang.getText("HSXTPNwin_entry009t"));
         simSettingsButton.setEnabled(false);
         //simSettingsButton.addActionListener(actionEvent -> new HolmesSimSetup(ego));
@@ -243,7 +240,6 @@ public class HolmesSimXTPN extends JFrame {
 
         stateManagerButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry010") //States Manager
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-        stateManagerButton.setIcon(Tools.getResIcon32("/icons/stateManager/stManIcon.png"));
         stateManagerButton.setBounds(posXda+260, posYda, 130, 40);
         stateManagerButton.setMargin(new Insets(0, 0, 0, 0));
         stateManagerButton.setFocusPainted(false);
@@ -261,7 +257,6 @@ public class HolmesSimXTPN extends JFrame {
         clearDataButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry012") //Clear all data
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
         clearDataButton.setBounds(posXda+550, posYda, 110, 40);
-        clearDataButton.setIcon(Tools.getResIcon32("/icons/stateSim/clearData.png"));
         clearDataButton.setToolTipText(lang.getText("HSXTPNwin_entry012t"));
         clearDataButton.setFocusPainted(false);
         clearDataButton.addActionListener(actionEvent -> {
@@ -461,7 +456,6 @@ public class HolmesSimXTPN extends JFrame {
         showAllButton.setBounds(posXchart, posYchart, 120, 24);
         showAllButton.setMargin(new Insets(0, 0, 0, 0));
         showAllButton.setFocusPainted(false);
-        showAllButton.setIcon(Tools.getResIcon16("/icons/stateSim/showAll.png"));
         showAllButton.setToolTipText(lang.getText("HSXTPNwin_entry024t"));
         showAllButton.addActionListener(actionEvent -> showAllPlacesData());
         placesChartOptionsPanel.add(showAllButton);
@@ -471,7 +465,6 @@ public class HolmesSimXTPN extends JFrame {
         showNotepadButton.setBounds(posXchart+130, posYchart, 120, 24);
         showNotepadButton.setMargin(new Insets(0, 0, 0, 0));
         showNotepadButton.setFocusPainted(false);
-        showNotepadButton.setIcon(Tools.getResIcon16("/icons/stateSim/showNotepad.png"));
         showNotepadButton.setToolTipText(lang.getText("HSXTPNwin_entry025t"));
         showNotepadButton.addActionListener(actionEvent -> showPlacesAllInNotepad());
         placesChartOptionsPanel.add(showNotepadButton);
@@ -510,7 +503,6 @@ public class HolmesSimXTPN extends JFrame {
         addPlaceButton.setBounds(posXchart, posYchart+2, 110, 24);
         addPlaceButton.setMargin(new Insets(0, 0, 0, 0));
         addPlaceButton.setFocusPainted(false);
-        addPlaceButton.setIcon(Tools.getResIcon16("/icons/stateSim/addChart.png"));
         addPlaceButton.setToolTipText(lang.getText("HSXTPNwin_entry028t"));
         addPlaceButton.addActionListener(actionEvent -> {
             if(simDataBox == null || simDataBox.avgTokens.isEmpty())
@@ -542,7 +534,6 @@ public class HolmesSimXTPN extends JFrame {
         removePlaceButton.setBounds(posXchart+120, posYchart+2, 110, 24);
         removePlaceButton.setMargin(new Insets(0, 0, 0, 0));
         removePlaceButton.setFocusPainted(false);
-        removePlaceButton.setIcon(Tools.getResIcon16("/icons/stateSim/removeChart.png"));
         removePlaceButton.setToolTipText(lang.getText("HSXTPNwin_entry029t"));
         removePlaceButton.addActionListener(actionEvent -> {
             if(simDataBox == null || simDataBox.avgTokens.isEmpty())
@@ -572,7 +563,6 @@ public class HolmesSimXTPN extends JFrame {
         clearPlacesChartButton.setBounds(posXchart+240, posYchart+2, 110, 24);
         clearPlacesChartButton.setMargin(new Insets(0, 0, 0, 0));
         clearPlacesChartButton.setFocusPainted(false);
-        clearPlacesChartButton.setIcon(Tools.getResIcon16("/icons/stateSim/clearChart.png"));
         clearPlacesChartButton.setToolTipText(lang.getText("HSXTPNwin_entry030t"));
         clearPlacesChartButton.addActionListener(actionEvent -> clearPlacesChart());
         placesChartOptionsPanel.add(clearPlacesChartButton);
@@ -582,7 +572,6 @@ public class HolmesSimXTPN extends JFrame {
         savePlacesChartButton.setBounds(posXchart+360, posYchart+2, 110, 24);
         savePlacesChartButton.setMargin(new Insets(0, 0, 0, 0));
         savePlacesChartButton.setFocusPainted(false);
-        savePlacesChartButton.setIcon(Tools.getResIcon16("/icons/stateSim/saveImage.png"));
         savePlacesChartButton.setToolTipText(lang.getText("HSXTPNwin_entry031t"));
         savePlacesChartButton.addActionListener(actionEvent -> saveChartImage("places", 1200, 1024));
         placesChartOptionsPanel.add(savePlacesChartButton);
@@ -592,7 +581,6 @@ public class HolmesSimXTPN extends JFrame {
         showPlaceButton.setBounds(posXchart+480, posYchart+2, 110, 24);
         showPlaceButton.setMargin(new Insets(0, 0, 0, 0));
         showPlaceButton.setFocusPainted(false);
-        showPlaceButton.setIcon(Tools.getResIcon16("/icons/stateSim/findNode.png"));
         showPlaceButton.setToolTipText(lang.getText("HSXTPNwin_entry032t"));
         showPlaceButton.addActionListener(actionEvent -> {
             int selected = placesCombo.getSelectedIndex();
@@ -713,7 +701,6 @@ public class HolmesSimXTPN extends JFrame {
         showAllButton.setBounds(posXchart, posYchart, 120, 24);
         showAllButton.setMargin(new Insets(0, 0, 0, 0));
         showAllButton.setFocusPainted(false);
-        showAllButton.setIcon(Tools.getResIcon16("/icons/stateSim/showAll.png"));
         showAllButton.setToolTipText(lang.getText("HSXTPNwin_entry042t"));
         showAllButton.addActionListener(actionEvent -> showAllTransData());
 
@@ -725,7 +712,6 @@ public class HolmesSimXTPN extends JFrame {
         showNotepadButton.setBounds(posXchart+130, posYchart, 120, 24);
         showNotepadButton.setMargin(new Insets(0, 0, 0, 0));
         showNotepadButton.setFocusPainted(false);
-        showNotepadButton.setIcon(Tools.getResIcon16("/icons/stateSim/showNotepad.png"));
         showNotepadButton.setToolTipText(lang.getText("HSXTPNwin_entry043t"));
         showNotepadButton.addActionListener(actionEvent -> showTransAllInNotepad());
 
@@ -776,7 +762,6 @@ public class HolmesSimXTPN extends JFrame {
         addTransitionButton.setBounds(posXchart, posYchart+2, 110, 24);
         addTransitionButton.setMargin(new Insets(0, 0, 0, 0));
         addTransitionButton.setFocusPainted(false);
-        addTransitionButton.setIcon(Tools.getResIcon16("/icons/stateSim/addChart.png"));
         addTransitionButton.setToolTipText(lang.getText("HSXTPNwin_entry047t"));
         addTransitionButton.addActionListener(actionEvent -> {
             if(simDataBox == null || simDataBox.avgFired.isEmpty())
@@ -808,7 +793,6 @@ public class HolmesSimXTPN extends JFrame {
         removeTransitionButton.setBounds(posXchart+120, posYchart+2, 110, 24);
         removeTransitionButton.setMargin(new Insets(0, 0, 0, 0));
         removeTransitionButton.setFocusPainted(false);
-        removeTransitionButton.setIcon(Tools.getResIcon16("/icons/stateSim/removeChart.png"));
         removeTransitionButton.setToolTipText(lang.getText("HSXTPNwin_entry048t"));
         removeTransitionButton.addActionListener(actionEvent -> {
             if(simDataBox == null || simDataBox.avgFired.isEmpty())
@@ -838,7 +822,6 @@ public class HolmesSimXTPN extends JFrame {
         clearTransChartButton.setBounds(posXchart+240, posYchart+2, 110, 24);
         clearTransChartButton.setMargin(new Insets(0, 0, 0, 0));
         clearTransChartButton.setFocusPainted(false);
-        clearTransChartButton.setIcon(Tools.getResIcon16("/icons/stateSim/clearChart.png"));
         clearTransChartButton.setToolTipText(lang.getText("HSXTPNwin_entry049t"));
         clearTransChartButton.addActionListener(actionEvent -> clearTransitionsChart());
         transChartOptionsPanel.add(clearTransChartButton);
@@ -848,7 +831,6 @@ public class HolmesSimXTPN extends JFrame {
         saveTransitionsChartButton.setBounds(posXchart+360, posYchart+2, 110, 24);
         saveTransitionsChartButton.setMargin(new Insets(0, 0, 0, 0));
         saveTransitionsChartButton.setFocusPainted(false);
-        saveTransitionsChartButton.setIcon(Tools.getResIcon16("/icons/stateSim/saveImage.png"));
         saveTransitionsChartButton.setToolTipText(lang.getText("HSXTPNwin_entry050t"));
         saveTransitionsChartButton.addActionListener(actionEvent -> saveChartImage("transitions", 1200, 1024));
         transChartOptionsPanel.add(saveTransitionsChartButton);
@@ -858,7 +840,6 @@ public class HolmesSimXTPN extends JFrame {
         showTransButton.setBounds(posXchart+480, posYchart+2, 110, 24);
         showTransButton.setMargin(new Insets(0, 0, 0, 0));
         showTransButton.setFocusPainted(false);
-        showTransButton.setIcon(Tools.getResIcon16("/icons/stateSim/findNode.png"));
         showTransButton.setToolTipText(lang.getText("HSXTPNwin_entry051t"));
         showTransButton.addActionListener(actionEvent -> {
             int selected = transitionsCombo.getSelectedIndex();

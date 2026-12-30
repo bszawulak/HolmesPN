@@ -1108,7 +1108,6 @@ public class HolmesDockWindowsTable extends JPanel {
             acqDataButtonXTPN.setBounds(internalX, internalY, 100, 30);
             acqDataButtonXTPN.setMargin(new Insets(0, 0, 0, 0));
             acqDataButtonXTPN.setFocusPainted(false);
-            acqDataButtonXTPN.setIcon(Tools.getResIcon32("/icons/stateSim/computeData.png"));
             acqDataButtonXTPN.setToolTipText(lang.getText("HDWT_entry036XTPNsim"));
             acqDataButtonXTPN.addActionListener(actionEvent -> {
                 if (!canUseXTPNControls())
@@ -1223,7 +1222,6 @@ public class HolmesDockWindowsTable extends JPanel {
             sSimAlpha.setBounds(internalX, internalY, 100, 35);
             sSimAlpha.setMargin(new Insets(0, 0, 0, 0));
             sSimAlpha.setFocusPainted(false);
-            sSimAlpha.setIcon(Tools.getResIcon32("/icons/stateSim/computeData.png"));
             sSimAlpha.setToolTipText(lang.getText("HDWT_entry041XTPNsim"));
             sSimAlpha.addActionListener(actionEvent -> {
                 if(overlord.getWorkspace().getProject().isSimulationActive()) {

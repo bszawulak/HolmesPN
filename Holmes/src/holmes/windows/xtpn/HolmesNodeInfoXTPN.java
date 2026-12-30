@@ -409,7 +409,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 gammaVisibilityButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
             } else {
                 gammaVisibilityButton.setNewText(lang.getText("HNXTPN_entry016invis"));  //\u03B3:hidden
-                gammaVisibilityButton.repaintBackground("amber_bH3_press_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
+                gammaVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
             }
         } else {
             //gammaVisibilityButton.setNewText("<html>\u03B3: Hidden<html>");
@@ -2292,7 +2292,6 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         acqDataButton.setBounds(positionX, positionY-10, 110, 35);
         acqDataButton.setMargin(new Insets(0, 0, 0, 0));
-        acqDataButton.setIcon(Tools.getResIcon32("/icons/stateSim/computeData.png"));
         acqDataButton.setToolTipText(lang.getText("HNXTPN_entry057t"));
         acqDataButton.addActionListener(actionEvent -> {
             if(overlord.getWorkspace().getProject().isSimulationActive()) {
@@ -2413,7 +2412,6 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         acqTransSimDataButton.setBounds(positionX+300, positionY, 110, 20);
         acqTransSimDataButton.setMargin(new Insets(0, 0, 0, 0));
-        acqTransSimDataButton.setIcon(Tools.getResIcon32("/icons/stateSim/computeData.png"));
         acqTransSimDataButton.setToolTipText(lang.getText("HNXTPN_entry067t"));
         acqTransSimDataButton.addActionListener(actionEvent -> {
             if(overlord.getWorkspace().getProject().isSimulationActive()) {
@@ -2736,7 +2734,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 }
             } else { //GAMMA OFFLINE
                 buttonGammaMode.setNewText(lang.getText("HNXTPN_entry077off")); //Gamma: OFF
-                buttonGammaMode.repaintBackground("pearl_bH1_neutr.png", "paerl_bH2_hover.png", "paerl_bH3_press.png");
+                buttonGammaMode.repaintBackground("pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
 
                 gammaVisibilityButton.setEnabled(false);
 
