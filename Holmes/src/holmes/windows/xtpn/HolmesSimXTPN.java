@@ -213,13 +213,13 @@ public class HolmesSimXTPN extends JFrame {
         acqDataButton.setMargin(new Insets(0, 0, 0, 0));
         acqDataButton.setFocusPainted(false);
         acqDataButton.setToolTipText(lang.getText("HSXTPNwin_entry007t"));
-        //acqDataButton.addActionListener(actionEvent -> acquireDataFromSimulation());
+        acqDataButton.addActionListener(actionEvent -> acquireDataFromSimulation());
 
-        acqDataButton.addActionListener(
-                holmes.petrinet.simulators.xtpn.XTPNStateTests.action(
-                        this, dataAcquisitionPanel, this::acquireDataFromSimulation
-                )
-        );
+        //acqDataButton.addActionListener(
+        //        holmes.petrinet.simulators.xtpn.XTPNStateTests.action(
+        //                this, dataAcquisitionPanel, this::acquireDataFromSimulation
+        //        )
+       // );
 
         dataAcquisitionPanel.add(acqDataButton);
 
