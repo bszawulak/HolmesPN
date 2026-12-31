@@ -108,6 +108,64 @@ public class TransitionXTPN extends Transition {
         readArcReturnVector = new ArrayList<>();
     }
 
+    /** Stored interval. A disabled interval retains its bounds, even a legacy sentinel. */
+    public record Interval(boolean enabled, double min, double max) {
+        public boolean validBounds() {
+            return Double.isFinite(min) && Double.isFinite(max) && min >= 0 && min <= max;
+        }
+
+        public Interval withMode(boolean on) {
+            return new Interval(on, min, max);
+        }
+
+        public boolean validForProject() {
+            return enabled ? validBounds() : Double.isFinite(min) && Double.isFinite(max);
+        }
+
+        public boolean affectsTimingComparedTo(Interval previous) {
+            return (enabled || previous.enabled) && !equals(previous);
+        }
+
+        private void validate(String id) {
+            if (!validForProject())
+                throw new IllegalArgumentException(id + " [" + min + ", " + max + "]");
+        }
+    }
+
+    /** Configuration only. No live clocks, sampled delays or display settings. */
+    public record Timing(Interval alpha, Interval beta) {
+        public void validate(String id) {
+            alpha.validate(id + " α");
+            beta.validate(id + " β");
+        }
+
+        public boolean classical() {
+            return !alpha.enabled() && !beta.enabled();
+        }
+
+        public boolean immediateAt(double accuracy) {
+            double threshold = Math.max(accuracy, Double.MIN_VALUE);
+            return !classical() && (!alpha.enabled() || alpha.max() < threshold)
+                    && (!beta.enabled() || beta.max() < threshold);
+        }
+    }
+
+    public Timing timing() {
+        return new Timing(new Interval(alphaMode_xTPN, alphaMin_xTPN, alphaMax_xTPN),
+                new Interval(betaMode_xTPN, betaMin_xTPN, betaMax_xTPN));
+    }
+
+    /** Validate the entire candidate before assigning either interval. */
+    public void applyTiming(Timing value) {
+        value.validate(getName());
+        alphaMode_xTPN = value.alpha().enabled();
+        alphaMin_xTPN = value.alpha().min();
+        alphaMax_xTPN = value.alpha().max();
+        betaMode_xTPN = value.beta().enabled();
+        betaMin_xTPN = value.beta().min();
+        betaMax_xTPN = value.beta().max();
+    }
+
     /**
      * Metoda resetuje zegary tranzycji XTPN.
      */
@@ -128,19 +186,11 @@ public class TransitionXTPN extends Transition {
      * @param force (<b>boolean</b>) czy wymusić wartość bez weryfikacji
      */
     public void setAlphaMinValue(double value, boolean force) {
-        if(force) {
-            this.alphaMin_xTPN = value;
-            return;
-        }
-        if (value < 0) {
-            this.alphaMin_xTPN = 0.0;
-            return;
-        }
-        if (value > alphaMax_xTPN) { //musi być mniejszy równy niż alphaU
-            this.alphaMin_xTPN = alphaMax_xTPN;
-            return;
-        }
-        this.alphaMin_xTPN = value;
+        // Parsing and detached simulator copies can assign bounds in either order.
+        if (force)
+            alphaMin_xTPN = value;
+        else if (Double.isFinite(value))
+            alphaMin_xTPN = Math.max(0, Math.min(value, alphaMax_xTPN));
     }
 
     /**
@@ -157,19 +207,11 @@ public class TransitionXTPN extends Transition {
      * @param force (<b>boolean</b>) czy wymusić wartość bez weryfikacji
      */
     public void setAlphaMaxValue(double value, boolean force) {
-        if(force) {
-            this.alphaMax_xTPN = value;
-            return;
-        }
-        if (value < 0) {
-            this.alphaMax_xTPN = -1.0; //domyślnie do redukcji -> classicalPN
-            return;
-        }
-        if (value < alphaMin_xTPN) { //musi być większy równy niż alphaL
-            this.alphaMax_xTPN = alphaMin_xTPN;
-            return;
-        }
-        this.alphaMax_xTPN = value;
+        // Parsing and detached simulator copies can assign bounds in either order.
+        if (force)
+            alphaMax_xTPN = value;
+        else if (Double.isFinite(value))
+            alphaMax_xTPN = Math.max(0, Math.max(value, alphaMin_xTPN));
     }
 
     /**
@@ -186,19 +228,11 @@ public class TransitionXTPN extends Transition {
      * @param force (<b>boolean</b>) czy wymusić wartość bez weryfikacji
      */
     public void setBetaMinValue(double value, boolean force) {
-        if(force) {
-            this.betaMin_xTPN = value;
-            return;
-        }
-        if (value < 0) {
-            this.betaMin_xTPN = 0.0;
-            return;
-        }
-        if (value > betaMax_xTPN) { //musi być mniejszy równy niż betaU
-            this.betaMin_xTPN = betaMax_xTPN;
-            return;
-        }
-        this.betaMin_xTPN = value;
+        // Parsing and detached simulator copies can assign bounds in either order.
+        if (force)
+            betaMin_xTPN = value;
+        else if (Double.isFinite(value))
+            betaMin_xTPN = Math.max(0, Math.min(value, betaMax_xTPN));
     }
 
     /**
@@ -215,19 +249,11 @@ public class TransitionXTPN extends Transition {
      * @param force (<b>boolean</b>) czy wymusić wartość bez weryfikacji
      */
     public void setBetaMaxValue(double value, boolean force) {
-        if(force) {
-            this.betaMax_xTPN = value;
-            return;
-        }
-        if (value < 0) {
-            this.betaMax_xTPN = 0.0; //domyślnie do redukcji -> classical DPN
-            return;
-        }
-        if (value < betaMin_xTPN) { //musi być większy równy niż betaL
-            this.betaMax_xTPN = betaMin_xTPN;
-            return;
-        }
-        this.betaMax_xTPN = value;
+        // Parsing and detached simulator copies can assign bounds in either order.
+        if (force)
+            betaMax_xTPN = value;
+        else if (Double.isFinite(value))
+            betaMax_xTPN = Math.max(0, Math.max(value, betaMin_xTPN));
     }
 
     /**

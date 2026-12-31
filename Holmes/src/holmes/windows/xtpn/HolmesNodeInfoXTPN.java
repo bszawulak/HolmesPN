@@ -244,6 +244,26 @@ public class HolmesNodeInfoXTPN extends JFrame {
         this.setVisible(true);
     }
 
+    private void timingButton(HolmesRoundedButton button, boolean selected, String on, String off) {
+        button.setNewText(lang.getText(selected ? on : off));
+        if (selected)
+            button.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
+        else
+            button.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
+    }
+
+    private void switchTimingMode(SharedActionsXTPN.ModeSwitch mode) {
+        if (doNotUpdate)
+            return;
+        doNotUpdate = true;
+        try {
+            SharedActionsXTPN.access().switchTimingMode(theTransition, eLocation, mode, this);
+        } finally {
+            doNotUpdate = false;
+            setFieldStatus(false);
+        }
+    }
+
     private JFormattedTextField createTransitionField(double initial, java.util.function.DoublePredicate edit) {
         JFormattedTextField field = new JFormattedTextField(initial);
         field.setFormatterFactory(new javax.swing.text.DefaultFormatterFactory(new XTPNTimeFormatter(Double.MAX_VALUE)));
@@ -1866,22 +1886,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         buttonAlphaMode.setName("alphaButton1");
         buttonAlphaMode.setBounds(infPanelX+80, infPanelY, 100, 25);
         buttonAlphaMode.setFocusPainted(false);
-        if(theTransition.isAlphaModeActive()) {
-            buttonAlphaMode.setNewText(lang.getText("HNXTPN_entry042on")); //Alpha: ON
-            buttonAlphaMode.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-        } else {
-            buttonAlphaMode.setNewText(lang.getText("HNXTPN_entry042off"));
-            buttonAlphaMode.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-        }
-        buttonAlphaMode.addActionListener(e -> {
-
-            doNotUpdate = true;
-            SharedActionsXTPN.access().buttonAlphaSwitchMode(e, theTransition, this, tauVisibilityButton, buttonClassXTPNmode, alphaMaxTextField, eLocation);
-            doNotUpdate = false;
-
-            action.reselectElement(eLocation);
-            setFieldStatus(false);
-        });
+        buttonAlphaMode.addActionListener(e -> switchTimingMode(SharedActionsXTPN.ModeSwitch.ALPHA));
         infoPanel.add(buttonAlphaMode);
 
         JLabel alphaVisInfoLabel = new JLabel(lang.getText("HNXTPN_entry043")); //Visibility:
@@ -1891,22 +1896,9 @@ public class HolmesNodeInfoXTPN extends JFrame {
         alphaVisibilityButton = new HolmesRoundedButton(lang.getText("HNXTPN_entry044vis") //Alpha: Visible
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         alphaVisibilityButton.setMargin(new Insets(0, 0, 0, 0));
-        alphaVisibilityButton.setName("gammaVisButton1");
+        alphaVisibilityButton.setName("alphaVisButton1");
         alphaVisibilityButton.setBounds(infPanelX+250, infPanelY, 100, 25);
         alphaVisibilityButton.setFocusPainted(false);
-        if(theTransition.isAlphaModeActive()) {
-            if (theTransition.isAlphaRangeVisible()) {
-                alphaVisibilityButton.setNewText(lang.getText("HNXTPN_entry044vis")); //Alpha: Visible
-                alphaVisibilityButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-            } else {
-                alphaVisibilityButton.setNewText(lang.getText("HNXTPN_entry044invis")); //Alpha: Hidden
-                alphaVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-            }
-        } else {
-            alphaVisibilityButton.setNewText(lang.getText("HNXTPN_entry044invis")); //Alpha: Hidden
-            alphaVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-            alphaVisibilityButton.setEnabled(false);
-        }
         alphaVisibilityButton.addActionListener(e -> {
             HolmesRoundedButton button = (HolmesRoundedButton) e.getSource();
             if (theTransition.isAlphaRangeVisible()) { //wyłączamy
@@ -1933,24 +1925,10 @@ public class HolmesNodeInfoXTPN extends JFrame {
         buttonBetaMode = new HolmesRoundedButton(lang.getText("HNXTPN_entry045on") //Beta: ON
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         buttonBetaMode.setMargin(new Insets(0, 0, 0, 0));
-        buttonBetaMode.setName("alphaButton1");
+        buttonBetaMode.setName("betaButton1");
         buttonBetaMode.setBounds(infPanelX+80, infPanelY, 100, 25);
         buttonBetaMode.setFocusPainted(false);
-        if(theTransition.isBetaModeActive()) {
-            buttonBetaMode.setNewText(lang.getText("HNXTPN_entry045on")); //Beta: ON
-            buttonBetaMode.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-        } else {
-            buttonBetaMode.setNewText(lang.getText("HNXTPN_entry045off")); //Beta: OFF
-            buttonBetaMode.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-        }
-        buttonBetaMode.addActionListener(e -> {
-            doNotUpdate = true;
-            SharedActionsXTPN.access().buttonBetaSwitchMode(e, theTransition, this, tauVisibilityButton, buttonClassXTPNmode, betaMaxTextField, eLocation);
-            doNotUpdate = false;
-
-            action.reselectElement(eLocation);
-            setFieldStatus(false);
-        });
+        buttonBetaMode.addActionListener(e -> switchTimingMode(SharedActionsXTPN.ModeSwitch.BETA));
         infoPanel.add(buttonBetaMode);
 
         JLabel betaVisInfoLabel = new JLabel(lang.getText("HNXTPN_entry046")); //Visibility:
@@ -1960,22 +1938,9 @@ public class HolmesNodeInfoXTPN extends JFrame {
         betaVisibilityButton = new HolmesRoundedButton(lang.getText("HNXTPN_entry047vis")   //Beta: Visible
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         betaVisibilityButton.setMargin(new Insets(0, 0, 0, 0));
-        betaVisibilityButton.setName("gammaVisButton1");
+        betaVisibilityButton.setName("betaVisButton1");
         betaVisibilityButton.setBounds(infPanelX+250, infPanelY, 100, 25);
         betaVisibilityButton.setFocusPainted(false);
-        if(theTransition.isBetaModeActive()) {
-            if (theTransition.isBetaRangeVisible()) {
-                betaVisibilityButton.setNewText(lang.getText("HNXTPN_entry047vis")); //Beta: Visible
-                betaVisibilityButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-            } else {
-                betaVisibilityButton.setNewText(lang.getText("HNXTPN_entry047invis")); //Beta: Hidden
-                betaVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-            }
-        } else {
-            betaVisibilityButton.setNewText(lang.getText("HNXTPN_entry047invis")); //Beta: Hidden
-            betaVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-            betaVisibilityButton.setEnabled(false);
-        }
         betaVisibilityButton.addActionListener(e -> {
             HolmesRoundedButton button = (HolmesRoundedButton) e.getSource();
             if (theTransition.isBetaRangeVisible()) { //wyłączamy
@@ -2004,26 +1969,11 @@ public class HolmesNodeInfoXTPN extends JFrame {
         buttonClassXTPNmode = new HolmesRoundedButton(lang.getText("HNXTPN_entry049") //XTPN
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         buttonClassXTPNmode.setMargin(new Insets(0, 0, 0, 0));
-        buttonClassXTPNmode.setName("alphaButton1");
+        buttonClassXTPNmode.setName("classXTPNswitchButton");
+        buttonClassXTPNmode.setToolTipText(lang.getText("SM8_classicTip"));
         buttonClassXTPNmode.setBounds(infPanelX+460, infPanelY, 100, 25);
         buttonClassXTPNmode.setFocusPainted(false);
-        if(!theTransition.isAlphaModeActive() && !theTransition.isBetaModeActive()) {
-            buttonClassXTPNmode.setNewText(lang.getText("HNXTPN_entry050")); //Classical
-            buttonClassXTPNmode.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-        } else { //gdy jeden z trybów włączony
-            buttonClassXTPNmode.setNewText(lang.getText("HNXTPN_entry049")); //XTPN
-            buttonClassXTPNmode.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-        }
-        buttonClassXTPNmode.addActionListener(e -> {
-            if (doNotUpdate)
-                return;
-
-            doNotUpdate = true;
-            SharedActionsXTPN.access().buttonTransitionToXTPN_classicSwitchMode(e, theTransition, this, alphaMaxTextField, betaMaxTextField, eLocation);
-            doNotUpdate = false;
-
-            setFieldStatus(false);
-        });
+        buttonClassXTPNmode.addActionListener(e -> switchTimingMode(SharedActionsXTPN.ModeSwitch.CLASSICAL));
         infoPanel.add(buttonClassXTPNmode);
 
         JLabel tauVisInfoLabel = new JLabel(lang.getText("HNXTPN_entry051"));
@@ -2033,20 +1983,9 @@ public class HolmesNodeInfoXTPN extends JFrame {
         tauVisibilityButton = new HolmesRoundedButton(lang.getText("HNXTPN_entry052vis") //Tau: Visible
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         tauVisibilityButton.setMargin(new Insets(0, 0, 0, 0));
-        tauVisibilityButton.setName("gammaVisButton1");
+        tauVisibilityButton.setName("tauVisButton1");
         tauVisibilityButton.setBounds(infPanelX+600, infPanelY, 100, 25);
         tauVisibilityButton.setFocusPainted(false);
-        if(theTransition.isAlphaModeActive() || theTransition.isBetaModeActive()) {
-            if (theTransition.isTauTimerVisible()) {
-                tauVisibilityButton.setNewText(lang.getText("HNXTPN_entry052vis")); //Tau: Visible
-                tauVisibilityButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-            } else {
-                tauVisibilityButton.setNewText(lang.getText("HNXTPN_entry052invis")); //Tau: Hidden
-                tauVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-            }
-        } else {
-            tauVisibilityButton.setEnabled(false);
-        }
         tauVisibilityButton.addActionListener(e -> {
             if (doNotUpdate)
                 return;
@@ -2086,11 +2025,6 @@ public class HolmesNodeInfoXTPN extends JFrame {
         alphaMaxTextField = createTransitionField(theTransition.getAlphaMaxValue(),
                 value -> SharedActionsXTPN.access().setAlfaMaxTime(value, theTransition, eLocation));
 
-        if(!theTransition.isAlphaModeActive()) {
-            alphaMinTextField.setEnabled(false);
-            alphaMaxTextField.setEnabled(false);
-        }
-
         alphaMinTextField.setBounds(infPanelX+80, infPanelY, 90, 20);
         infoPanel.add(alphaMinTextField);
         JLabel slash1 = new JLabel(" / ", JLabel.LEFT);
@@ -2112,11 +2046,6 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 value -> SharedActionsXTPN.access().setBetaMinTime(value, theTransition, eLocation));
         betaMaxTextField = createTransitionField(theTransition.getBetaMaxValue(),
                 value -> SharedActionsXTPN.access().setBetaMaxTime(value, theTransition, eLocation));
-
-        if(!theTransition.isBetaModeActive()) {
-            betaMinTextField.setEnabled(false);
-            betaMaxTextField.setEnabled(false);
-        }
 
         betaMinTextField.setBounds(infPanelX+80, infPanelY, 90, 20);
         infoPanel.add(betaMinTextField);
@@ -2553,92 +2482,25 @@ public class HolmesNodeInfoXTPN extends JFrame {
             gammaMaxTextField.setValue(thePlace.getGammaMaxValue());
             doNotUpdate = false;
 
-        } else { //dla tranzycji
-            if(theTransition.isAlphaModeActive()) {
-                buttonAlphaMode.setNewText(lang.getText("HNXTPN_entry042on")); //Alpha: ON
-                buttonAlphaMode.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
+        } else {
+            boolean alpha = theTransition.isAlphaModeActive(), beta = theTransition.isBetaModeActive();
+            timingButton(buttonAlphaMode, alpha, "HNXTPN_entry042on", "HNXTPN_entry042off");
+            timingButton(buttonBetaMode, beta, "HNXTPN_entry045on", "HNXTPN_entry045off");
+            timingButton(buttonClassXTPNmode, alpha || beta, "HNXTPN_entry049", "HNXTPN_entry050");
 
-                buttonClassXTPNmode.setNewText(lang.getText("HNXTPN_entry049")); //XTPN
-                buttonClassXTPNmode.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-
-                alphaMinTextField.setEnabled(true);
-                alphaMaxTextField.setEnabled(true);
-
-                alphaVisibilityButton.setEnabled(true);
-                tauVisibilityButton.setEnabled(true);
-
-                if(theTransition.isAlphaRangeVisible()) {
-                    alphaVisibilityButton.setNewText(lang.getText("HNXTPN_entry044vis"));    //Alpha: Visible
-                    alphaVisibilityButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                } else {
-                    alphaVisibilityButton.setNewText(lang.getText("HNXTPN_entry044invis"));   //Alpha: Hidden
-                    alphaVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                }
-
-                if(theTransition.isTauTimerVisible()) {
-                    tauVisibilityButton.setNewText(lang.getText("HNXTPN_entry079vis")); //Tau: Visible
-                    tauVisibilityButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                } else {
-                    tauVisibilityButton.setNewText(lang.getText("HNXTPN_entry079invis")); //Tau: Hidden
-                    tauVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                }
-            } else { //ALFA OFFLINE
-                buttonAlphaMode.setNewText(lang.getText("HNXTPN_entry042off")); //Alpha: OFF
-                buttonAlphaMode.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-
-                alphaMinTextField.setEnabled(false);
-                alphaMaxTextField.setEnabled(false);
-
-                alphaVisibilityButton.setEnabled(false);
-            }
-
-            if(theTransition.isBetaModeActive()) {
-                buttonBetaMode.setNewText(lang.getText("HNXTPN_entry045on")); //Beta: ON
-                buttonBetaMode.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-
-                buttonClassXTPNmode.setNewText(lang.getText("HNXTPN_entry049")); //XTPN
-                buttonClassXTPNmode.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-
-                betaMinTextField.setEnabled(true);
-                betaMaxTextField.setEnabled(true);
-
-                betaVisibilityButton.setEnabled(true);
-                tauVisibilityButton.setEnabled(true);
-
-                if(theTransition.isBetaRangeVisible()) {
-                    betaVisibilityButton.setNewText(lang.getText("HNXTPN_entry047vis")); //Beta: Visible
-                    betaVisibilityButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                } else {
-                    betaVisibilityButton.setNewText(lang.getText("HNXTPN_entry047invis")); //Beta: Hidden
-                    betaVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                }
-                if(theTransition.isTauTimerVisible()) {
-                    tauVisibilityButton.setNewText(lang.getText("HNXTPN_entry079vis")); //Tau: Visible
-                    tauVisibilityButton.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
-                } else {
-                    tauVisibilityButton.setNewText(lang.getText("HNXTPN_entry079invis")); //Tau: Hidden
-                    tauVisibilityButton.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-                }
-            } else { //BETA OFFLINE
-                buttonBetaMode.setNewText(lang.getText("HNXTPN_entry045off")); //Beta: OFF
-                buttonBetaMode.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-
-                betaMinTextField.setEnabled(false);
-                betaMaxTextField.setEnabled(false);
-
-                betaVisibilityButton.setEnabled(false);
-            }
-
-            if(!theTransition.isAlphaModeActive() && !theTransition.isBetaModeActive()) { //both offline
-                buttonClassXTPNmode.setNewText(lang.getText("HNXTPN_entry050")); //Classical
-                buttonClassXTPNmode.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
-
-                tauVisibilityButton.setEnabled(false);
-            }
+            // Display preferences survive a mode switch. Only the controls are disabled.
+            timingButton(alphaVisibilityButton, theTransition.isAlphaRangeVisible(), "HNXTPN_entry044vis", "HNXTPN_entry044invis");
+            timingButton(betaVisibilityButton, theTransition.isBetaRangeVisible(), "HNXTPN_entry047vis", "HNXTPN_entry047invis");
+            timingButton(tauVisibilityButton, theTransition.isTauTimerVisible(), "HNXTPN_entry052vis", "HNXTPN_entry052invis");
+            alphaVisibilityButton.setEnabled(alpha);
+            betaVisibilityButton.setEnabled(beta);
+            tauVisibilityButton.setEnabled(alpha || beta);
 
             doNotUpdate = true;
+            SharedActionsXTPN.access().describeInterval(alphaMinTextField, alphaMaxTextField, alpha);
             alphaMinTextField.setValue(theTransition.getAlphaMinValue());
             alphaMaxTextField.setValue(theTransition.getAlphaMaxValue());
+            SharedActionsXTPN.access().describeInterval(betaMinTextField, betaMaxTextField, beta);
             betaMinTextField.setValue(theTransition.getBetaMinValue());
             betaMaxTextField.setValue(theTransition.getBetaMaxValue());
             doNotUpdate = false;

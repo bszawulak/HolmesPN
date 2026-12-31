@@ -83,6 +83,10 @@ public class ProjectWriter {
             if (!places.equals(projectCore.getPlaces()) || !transitions.equals(projectCore.getTransitions()))
                 throw new IOException("The network changed. Start Save again.");
             stateIO.validate();
+            for (int i = 0; i < transitions.size(); i++) {
+                if (transitions.get(i) instanceof TransitionXTPN x)
+                    x.timing().validate("t" + i);
+            }
 			XTPNdataMode = projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN;
 
 			Path target = Path.of(filepath).toAbsolutePath();

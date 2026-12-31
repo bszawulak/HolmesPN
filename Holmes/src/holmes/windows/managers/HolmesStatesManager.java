@@ -925,17 +925,50 @@ public class HolmesStatesManager extends JDialog {
 		return sim != null && sim.getStepsCounterXTPN() > 0;
 	}
 
-	private String withDescription(int row) {
+	private Object withDescription(String key, int row) {
+		String template = lang.getText(key);
+		String id = entry(row);
 		String text = statesManager.getMultiset_M_Description(row);
-		if (text == null || text.isBlank()) return entry(row);
-		text = text.strip().replaceAll("\\s+", " ");
-		if (text.codePointCount(0, text.length()) > 60)
-			text = text.substring(0, text.offsetByCodePoints(0, 60)) + "…";
-		return entry(row) + "   “" + text + "”";
+		// Restore also uses the plain ID as its second argument.
+		if (text == null || text.isBlank()) return template.formatted(id, id);
+		Rectangle area = workArea();
+		int maxWidth = Math.max(220, Math.min(560, area.width - 160));
+		FontMetrics metrics = getFontMetrics(UIManager.getFont("Label.font"));
+		final int columns = 76;
+		if (text.length() <= columns && !text.contains("\n") && !text.contains("\r") && !text.contains("\t")) {
+			String inline = template.formatted(id + "   “" + text + "”", id);
+			if (inline.lines().allMatch(line -> line.length() <= columns && metrics.stringWidth(line) <= maxWidth))
+				return inline;
+		}
+
+		// Scroll just the description. Keep the question, warnings and both IDs visible.
+		JTextArea description = new JTextArea(text);
+		description.setEditable(false);
+		description.setLineWrap(true);
+		description.setWrapStyleWord(true);
+		description.setFont(new Font(Font.MONOSPACED, Font.PLAIN, metrics.getFont().getSize()));
+		description.setTabSize(4);
+		description.setCaretPosition(0);
+		description.getAccessibleContext().setAccessibleName(id);
+		FontMetrics font = description.getFontMetrics(description.getFont());
+		description.setColumns(Math.min(columns, maxWidth / Math.max(1, font.charWidth('m'))));
+		int height = font.getHeight();
+		description.setSize(description.getPreferredScrollableViewportSize().width, Short.MAX_VALUE);
+		Insets padding = description.getInsets();
+		int contentHeight = description.getPreferredSize().height - padding.top - padding.bottom;
+		int rows = (contentHeight + height - 1) / height;
+		int maxRows = Math.max(3, Math.min(7, area.height / (6 * height)));
+		description.setRows(Math.min(rows, maxRows));
+		JScrollPane scroll = new JScrollPane(description, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
+				JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		// Use a marker in the translated template only, never parse the user's text.
+		String[] parts = template.formatted(id + '\0', id).split("\0", 2);
+		return parts.length == 2 && !parts[1].isBlank()
+				? new Object[]{parts[0], scroll, parts[1].stripLeading()} : new Object[]{parts[0], scroll};
 	}
 
 	// Recheck after the modal prompt. Never treat closing its window as confirmation.
-	private boolean confirmEntry(String key, String message, int row) {
+	private boolean confirmEntry(String key, Object message, int row) {
 		var target = row < 0 ? null : statesManager.getMultiset_M(row);
 		int reset = statesManager.selectedStateXTPN;
 		int size = statesManager.accessStateMatrixXTPN().size();
@@ -963,10 +996,11 @@ public class HolmesStatesManager extends JDialog {
 		int row = statesTableXTPN.getSelectedRow();
 		if (!validRow(row) || !canApply(row)) return;
 		int changes = statesManager.gammaModeDifferences(row);
-		String message = lang.getText("SM6_restoreAsk").formatted(withDescription(row), entry(row));
-		if (changes > 0) message += "\n" + lang.getText("SM2_modes").formatted(changes);
-		if (hasRun()) message += "\n" + lang.getText("SM6_runWarn");
-		if (!confirmEntry("SM6_restore", message, row) || statesManager.gammaModeDifferences(row) != changes)
+		var message = new ArrayList<Object>();
+		message.add(withDescription("SM6_restoreAsk", row));
+		if (changes > 0) message.add(lang.getText("SM2_modes").formatted(changes));
+		if (hasRun()) message.add(lang.getText("SM6_runWarn"));
+		if (!confirmEntry("SM6_restore", message.toArray(), row) || statesManager.gammaModeDifferences(row) != changes)
 			return;
 		if (!statesManager.replaceNetStateWithSelectedMultiset_M(row)) {
 			StateAccess.showProblem(this, statesManager.validationProblem(row, true));
@@ -984,8 +1018,8 @@ public class HolmesStatesManager extends JDialog {
 	private void overwriteEntry() {
 		int row = statesTableXTPN.getSelectedRow();
 		if (!validRow(row)) return;
-		String message = lang.getText("SM6_overwriteAsk").formatted(withDescription(row));
-		if (row == statesManager.selectedStateXTPN) message += "\n" + lang.getText("SM6_overwriteX");
+		Object message = withDescription("SM6_overwriteAsk", row);
+		if (row == statesManager.selectedStateXTPN) message = new Object[]{message, lang.getText("SM6_overwriteX")};
 		if (!confirmEntry("SM6_overwrite", message, row)
 				|| !saved(statesManager.replaceStoredMultiset_M_withCurrentNetState(row))) return;
 		reload(row);
@@ -1003,13 +1037,14 @@ public class HolmesStatesManager extends JDialog {
 		int row = statesTableXTPN.getSelectedRow();
 		if (!validRow(row) || statesManager.accessStateMatrixXTPN().size() <= 1) return;
 		int reset = statesManager.selectedStateXTPN;
-		String message = lang.getText("SM6_deleteAsk").formatted(withDescription(row));
+		var message = new ArrayList<Object>();
+		message.add(withDescription("SM6_deleteAsk", row));
 		if (row == reset) {
-			message += "\n" + lang.getText("SM6_deleteX").formatted(withDescription(row == 0 ? 1 : 0));
+			message.add(withDescription("SM6_deleteX", row == 0 ? 1 : 0));
 		} else if (validRow(reset)) {
-			message += "\n" + lang.getText("SM6_keepX").formatted(entry(row < reset ? reset - 1 : reset));
+			message.add(lang.getText("SM6_keepX").formatted(entry(row < reset ? reset - 1 : reset)));
 		}
-		if (!confirmEntry("SM6_delete", message, row) || !statesManager.removeMultiset_M(row)) return;
+		if (!confirmEntry("SM6_delete", message.toArray(), row) || !statesManager.removeMultiset_M(row)) return;
 		reload(statesManager.selectedStateXTPN);
 		overlord.markNetChange();
 	}

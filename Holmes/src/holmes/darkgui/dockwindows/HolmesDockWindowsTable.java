@@ -4223,8 +4223,8 @@ public class HolmesDockWindowsTable extends JPanel {
 
             doNotUpdate = true;
             try {
-                SharedActionsXTPN.access().buttonAlphaSwitchMode(e, transition, null, tauVisibilityButton, buttonClassicMode,
-                        alphaMaxTextField.field(), location);
+                SharedActionsXTPN.access().switchTimingMode(transition, location, SharedActionsXTPN.ModeSwitch.ALPHA,
+                        (Component) e.getSource());
             } finally {
                 doNotUpdate = false;
             }
@@ -4251,8 +4251,8 @@ public class HolmesDockWindowsTable extends JPanel {
 
             doNotUpdate = true;
             try {
-                SharedActionsXTPN.access().buttonBetaSwitchMode(e, transition, null, tauVisibilityButton, buttonClassicMode,
-                        betaMaxTextField.field(), location);
+                SharedActionsXTPN.access().switchTimingMode(transition, location, SharedActionsXTPN.ModeSwitch.BETA,
+                        (Component) e.getSource());
             } finally {
                 doNotUpdate = false;
             }
@@ -4264,6 +4264,7 @@ public class HolmesDockWindowsTable extends JPanel {
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         //buttonClassicMode = new JButton("<html><center>PN<b>trans.</center></html>");
         buttonClassicMode.setName("classXTPNswitchButton");
+        buttonClassicMode.setToolTipText(lang.getText("SM8_classicTip"));
         buttonClassicMode.setMargin(new Insets(0, 0, 0, 0));
         buttonClassicMode.setBounds(columnB_posX + 130, columnB_Y, 65, 35);
         if (!transition.isAlphaModeActive() && !transition.isBetaModeActive()) {
@@ -4279,8 +4280,8 @@ public class HolmesDockWindowsTable extends JPanel {
 
             doNotUpdate = true;
             try {
-                SharedActionsXTPN.access().buttonTransitionToXTPN_classicSwitchMode(e, transition, null,
-                        alphaMaxTextField.field(), betaMaxTextField.field(), location);
+                SharedActionsXTPN.access().switchTimingMode(transition, location, SharedActionsXTPN.ModeSwitch.CLASSICAL,
+                        (Component) e.getSource());
             } finally {
                 doNotUpdate = false;
             }
@@ -4406,7 +4407,7 @@ public class HolmesDockWindowsTable extends JPanel {
         components.add(alphaLocChangeButton);
 
         // XTPN-transition beta offset
-        betaLocChangeButton = new HolmesRoundedButton(lang.getText("HDWT_entry152XTPNtransB_changeLoc")
+        betaLocChangeButton = new HolmesRoundedButton(lang.getText("HDWT_entry154XTPNtransB_off")
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         betaLocChangeButton.setName("betaOffsetButton");
         betaLocChangeButton.setToolTipText(lang.getText("HDWT_entry153XTPNtransB"));
@@ -4461,7 +4462,9 @@ public class HolmesDockWindowsTable extends JPanel {
         bindTimeRange(alphaMinTextField, alphaMaxTextField, transition::getAlphaMinValue, transition::getAlphaMaxValue,
                 value -> SharedActionsXTPN.access().setAlfaMinTime(value, transition, location),
                 value -> SharedActionsXTPN.access().setAlfaMaxTime(value, transition, location),
-                transition::isAlphaModeActive, location);
+                () -> true, location);
+        SharedActionsXTPN.access().describeInterval(alphaMinTextField.field(), alphaMaxTextField.field(),
+                transition.isAlphaModeActive());
 
         alphaMinTextField.setBounds(columnB_posX, columnB_Y += 36, 90, 20);
         components.add(alphaMinTextField);
@@ -4479,7 +4482,9 @@ public class HolmesDockWindowsTable extends JPanel {
         bindTimeRange(betaMinTextField, betaMaxTextField, transition::getBetaMinValue, transition::getBetaMaxValue,
                 value -> SharedActionsXTPN.access().setBetaMinTime(value, transition, location),
                 value -> SharedActionsXTPN.access().setBetaMaxTime(value, transition, location),
-                transition::isBetaModeActive, location);
+                () -> true, location);
+        SharedActionsXTPN.access().describeInterval(betaMinTextField.field(), betaMaxTextField.field(),
+                transition.isBetaModeActive());
 
         betaMinTextField.setBounds(columnB_posX, columnB_Y += 20, 90, 20);
         components.add(betaMinTextField);

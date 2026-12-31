@@ -611,9 +611,7 @@ public class ProjectReader {
 			parseTransitionLine(field, transition);
 		if (transition instanceof TransitionXTPN x) {
 			x.setTransType(TransitionType.XTPN);
-			String id = "t" + transitionsProcessed;
-			checkBounds(id + " α", x.isAlphaModeActive(), x.getAlphaMinValue(), x.getAlphaMaxValue());
-			checkBounds(id + " β", x.isBetaModeActive(), x.getBetaMinValue(), x.getBetaMaxValue());
+			x.timing().validate("t" + transitionsProcessed);
 		}
 	}
 

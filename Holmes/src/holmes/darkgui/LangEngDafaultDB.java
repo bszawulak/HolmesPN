@@ -2995,6 +2995,18 @@ public class LangEngDafaultDB {
         defaultEnglish.put("SM6_manageGroup","Selected entry");
         defaultEnglish.put("SM7_fitWidth", "Fit width");
         defaultEnglish.put("SM7_fitWidthTip", "Fit all columns on this screen, keeping the window height.");
+        defaultEnglish.put("SM8_disableBoth", "Switch this transition to Classical (α OFF, β OFF)?\nBoth intervals will be kept. Click Classical to enable both again.");
+        defaultEnglish.put("SM8_classicTip", "Switch both modes off or enable both from Classical. Keep all four bounds.");
+        defaultEnglish.put("SM8_onTip", "ON — the simulator uses this interval. [0, 0] keeps the mode on.");
+        defaultEnglish.put("SM8_offTip", "OFF — saved for later. Editing this interval does not enable it.");
+        defaultEnglish.put("SM8_conflict", "Check transition interval");
+        defaultEnglish.put("SM8_order", "%s minimum (%s) exceeds the maximum (%s).\nChoose which bound to adjust.");
+        defaultEnglish.put("SM8_raise", "Increase %s-max to %s");
+        defaultEnglish.put("SM8_lower", "Decrease %s-min to %s");
+        defaultEnglish.put("SM8_invalid", "The saved %s interval is invalid.\nSet 0 ≤ minimum ≤ maximum before enabling this mode.");
+        defaultEnglish.put("SM8_pair", "Use [%1$s, %1$s]");
+        defaultEnglish.put("SM8_boundary", "An input or output transition needs at least one active interval\nwith a positive upper bound at the simulation precision.\nEdit a bound first, or switch to Classical to turn off both modes.");
+
         defaultEnglish.put("SM7_show", "Show differences");
         defaultEnglish.put("SM7_manager", "Manager (Ctrl+T)");
         defaultEnglish.put("SM7_compare", "Net vs X");
