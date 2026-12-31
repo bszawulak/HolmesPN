@@ -2,80 +2,61 @@ package holmes.tables.managers;
 
 import javax.swing.*;
 import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.TableCellRenderer;
 import java.awt.*;
-import java.text.DecimalFormat;
+import java.io.Serial;
 
-/**
- * Klasa obiektu rysującego tablicę stanów sieci (XTPN).
- */
-public class StatesPlacesTableRendererXTPN implements TableCellRenderer {
-   // @Serial
-    //private static final long serialVersionUID = 9082638442589827284L;
+/** Wiersz sieci, zapisy oraz legenda korzystają z tych samych oznaczeń. */
+public final class StatesPlacesTableRendererXTPN extends DefaultTableCellRenderer {
+    @Serial
+    private static final long serialVersionUID = 1L;
 
-    public DefaultTableCellRenderer DEFAULT_RENDERER = new DefaultTableCellRenderer();
-    private static final DecimalFormat formatter = new DecimalFormat( "#" );
-    private final JTable table;
-    private static final Font fontNormal =  new Font("Verdana", Font.PLAIN, 9);
-    private static final Font fontBold =  new Font("Verdana", Font.BOLD, 9);
+    public enum Tone {
+        MATCH(0xd8f4e3, 0x0b5639), DIFFERENT(0xffe7c2, 0x854106), CONFLICT(0xffe0e0, 0x891727),
+        NET(0xeaf0f4, 0x17384d), SELECTED(0xdcebff, 0x143951), NORMAL(0xffffff, 0x142f43);
 
-    /**
-     * Konstruktor domyślny obiektów klasy StatesPlacesTableRenderer.
-     */
+        private final Color background;
+        private final Color foreground;
+
+        Tone(int background, int foreground) {
+            this.background = new Color(background);
+            this.foreground = new Color(foreground);
+        }
+
+        public void apply(JLabel label) {
+            label.setOpaque(true);
+            label.setBackground(background);
+            label.setForeground(foreground);
+        }
+    }
+
+    private final boolean preview;
+
     public StatesPlacesTableRendererXTPN(JTable table) {
-        this.table = table;
+        preview = table.getModel() instanceof StatesPlacesTableModelXTPN.NetPreview;
+        setHorizontalAlignment(CENTER);
     }
 
-
-    /**
-     * Przeciążona metoda odpowiedzialna za zwrócenie komórki tabeli w zależności od ustawionego
-     * modelu tabeli.
-     * @param table Jtable - tabela danych
-     * @param value Object - wartość do komórki
-     * @param isSelected boolean - czy zaznaczona komórka
-     * @param hasFocus boolean - czy aktywna komórka
-     * @param row int - numer wiersza
-     * @param column int - numer kolumny
-     */
-    public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+    @Override
+    public Component getTableCellRendererComponent(JTable table, Object value, boolean selected,
                                                    boolean hasFocus, int row, int column) {
-        return paintCellsInvariants(value, isSelected, hasFocus, row, column);
-    }
-
-    /**
-     * Metoda trybu rysowania dla komórek tabeli.
-     * @param value Object - wartość do wpisania
-     * @param isSelected boolean - czy komórka jest wybrana
-     * @param hasFocus boolean - czy jest aktywna
-     * @param row int - nr wiersza
-     * @param column int - nr kolumny
-     * @return Component - konkretnie: JTextField jako komórka tabeli
-     */
-    private Component paintCellsInvariants(Object value, boolean isSelected, boolean hasFocus, int row, int column) {
-        //Component renderer = DEFAULT_RENDERER.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-        //renderer.setBackground(Color.white);
-        //renderer.setFont(new Font("Arial", Font.BOLD, 9));
-        //renderer.setFont(fontNormal);
-
-        JLabel oLabel = (JLabel) DEFAULT_RENDERER.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-        oLabel.setBackground(Color.white);
-        oLabel.setFont(fontNormal);
-        int selectedRow = table.getSelectedRow();
-        Object firstCell = table.getValueAt(row, 0);
-
-        if(firstCell.toString().equals("X")) {
-            oLabel.setFont(fontBold);
-        }
-        if(selectedRow == row)
-            oLabel.setBackground(Color.lightGray);
-
-        if(value instanceof Double) {
-            value = formatter.format(value);
-        }
-
-        oLabel.setText(value.toString());
-        return oLabel;
-
-        //return renderer;
+        super.getTableCellRendererComponent(table, value, selected, false, row, column);
+        String text = getText();
+        boolean marked = !preview && "X".equals(table.getValueAt(row, 0));
+        boolean error = column >= 2 && (text.startsWith("!") || text.startsWith("?"));
+        Tone tone;
+        if (error)
+            tone = Tone.CONFLICT;
+        else if (!preview)
+            tone = selected ? Tone.SELECTED : Tone.NORMAL;
+        else if (text.startsWith("="))
+            tone = Tone.MATCH;
+        else if (text.startsWith("≠"))
+            tone = Tone.DIFFERENT;
+        else
+            tone = Tone.NET;
+        tone.apply(this);
+        setFont(preview || marked || error ? table.getFont().deriveFont(Font.BOLD) : table.getFont());
+        setBorder(hasFocus && !preview ? BorderFactory.createLineBorder(new Color(0x4470a4)) : null);
+        return this;
     }
 }

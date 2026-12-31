@@ -2974,6 +2974,26 @@ public class LangEngDafaultDB {
         defaultEnglish.put("HSMwin_entry047","Replace selected XTPN state (table row: %d) with the current XTPN net state?");
         defaultEnglish.put("HSMwin_entry047t","Replacing XTPN state");
         defaultEnglish.put("HSMwin_entry048","XTPN state description:");
+        defaultEnglish.put("SM35_net","Net");
+        defaultEnglish.put("SM35_reset","Reset");
+        defaultEnglish.put("SM35_netTip","Current p-state on the drawing. The comparison with X ignores transition clocks and production.");
+        defaultEnglish.put("SM35_resetTip","X marks the p-state used by Reset. Highlighting a row only selects it for an action.");
+        defaultEnglish.put("SM35_ref","Net vs X · m0(%d)");
+        defaultEnglish.put("SM35_match","= %d/%d matching");
+        defaultEnglish.put("SM35_diff","≠ %d different");
+        defaultEnglish.put("SM35_conflict","! %d conflicts");
+        defaultEnglish.put("SM35_singleConflict","! 1 conflict");
+        defaultEnglish.put("SM35_noRef","No p-state marked X");
+        defaultEnglish.put("SM35_unreadable","Invalid saved p-state");
+        defaultEnglish.put("SM35_noPlaces","No places to compare");
+        defaultEnglish.put("SM35_blocked","Reset blocked");
+        defaultEnglish.put("SM35_netIssue","Check net data");
+        defaultEnglish.put("SM35_sameTip","The p-state of this place matches X.");
+        defaultEnglish.put("SM35_diffTip","Different p-state. The saved data for this place are valid.");
+        defaultEnglish.put("SM35_modeTip","Different γ mode. Restore will also change the mode.");
+        defaultEnglish.put("SM35_conflictTip","! indicates an age conflict. ? indicates missing or inconsistent data. Hover over the cell for details.");
+        defaultEnglish.put("SM35_count","γ OFF · %d (C)");
+        defaultEnglish.put("SM35_ages","γ ON · %d  %s");
         defaultEnglish.put("LOGentry00532exception","Exception (1000261): HolmesStatesManager.cellClickActionXTPN() failed:");
 
         //HolmesStatesEditorXTPN:

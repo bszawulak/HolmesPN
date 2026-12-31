@@ -25,6 +25,8 @@ import holmes.tables.managers.StatesPlacesTableModel;
 import holmes.tables.managers.StatesPlacesTableModelXTPN;
 import holmes.tables.managers.StatesPlacesTableRenderer;
 import holmes.tables.managers.StatesPlacesTableRendererXTPN;
+import holmes.tables.managers.StatesPlacesTableModelXTPN.NetPreview;
+import holmes.tables.managers.StatesPlacesTableRendererXTPN.Tone;
 import holmes.utilities.Tools;
 import holmes.windows.xtpn.managers.HolmesStatesEditorXTPN;
 
@@ -43,6 +45,9 @@ public class HolmesStatesManager extends JDialog {
 	private StatesPlacesTableModelXTPN tableModelXTPN;
 	private JTable statesTablePN;
 	private JTable statesTableXTPN;
+	private NetPreview previewModel;
+	private JTable netPreview;
+	private JLabel previewReference, previewMatching, previewDifferent, previewConflicts;
 	private JTextArea stateDescrTextAreaPN;
 	private JTextArea stateDescrTextAreaXTPN;
 	private final ArrayList<Place> places;
@@ -623,35 +628,127 @@ public class HolmesStatesManager extends JDialog {
 		result.setPreferredSize(new Dimension(500, 500));
 
 		tableModelXTPN = new StatesPlacesTableModelXTPN(places.size(), this);
-		statesTableXTPN = new RXTable(tableModelXTPN);
-		((RXTable)statesTableXTPN).setSelectAllForEdit(true);
-
-		statesTableXTPN.getColumnModel().getColumn(0).setHeaderValue("Sel:");
-		statesTableXTPN.getColumnModel().getColumn(0).setPreferredWidth(30);
-		statesTableXTPN.getColumnModel().getColumn(0).setMinWidth(30);
-		statesTableXTPN.getColumnModel().getColumn(0).setMaxWidth(30);
+		previewModel = new NetPreview(places);
+		statesTableXTPN = new RXTable(tableModelXTPN) {
+			@Override public String getToolTipText(MouseEvent event) {
+				int row = rowAtPoint(event.getPoint());
+				int col = columnAtPoint(event.getPoint());
+				if (row < 0 || col < 0)
+					return null;
+				return previewModel.storedTip(statesManager.getMultiset_M(convertRowIndexToModel(row)),
+						convertColumnIndexToModel(col));
+			}
+		};
+		statesTableXTPN.setName("XTPNStatesTable");
+		statesTableXTPN.setFillsViewportHeight(true);
+		statesTableXTPN.getTableHeader().setResizingAllowed(false);
+		statesTableXTPN.getColumnModel().getColumn(0).setHeaderValue(lang.getText("SM35_reset"));
 		statesTableXTPN.getColumnModel().getColumn(1).setHeaderValue("State ID");
-		statesTableXTPN.getColumnModel().getColumn(1).setPreferredWidth(50);
-		statesTableXTPN.getColumnModel().getColumn(1).setMinWidth(50);
-		statesTableXTPN.getColumnModel().getColumn(1).setMaxWidth(50);
-		for(int i=0; i<places.size(); i++) {
-			statesTableXTPN.getColumnModel().getColumn(i+2).setHeaderValue("p"+i);
-			statesTableXTPN.getColumnModel().getColumn(i+2).setPreferredWidth(cellWidth);
-			statesTableXTPN.getColumnModel().getColumn(i+2).setMinWidth(cellWidth);
-			statesTableXTPN.getColumnModel().getColumn(i+2).setMaxWidth(cellWidth);
+
+		// Wspólne szerokości kolumn, oddzielne wiersze. Kliknięcie w Net nie zmienia celu operacji.
+		netPreview = new JTable(previewModel, statesTableXTPN.getColumnModel()) {
+			@Override public String getToolTipText(MouseEvent event) {
+				int col = columnAtPoint(event.getPoint());
+				return col < 0 ? null : previewModel.netTip(convertColumnIndexToModel(col));
+			}
+
+			@Override public void changeSelection(int row, int column, boolean toggle, boolean extend) {
+				// Wiersz informacyjny.
+			}
+		};
+		netPreview.setName("XTPNNetPreview");
+		netPreview.setTableHeader(null);
+		netPreview.setEnabled(false);
+		netPreview.setFocusable(false);
+		netPreview.setRowSelectionAllowed(false);
+		netPreview.getAccessibleContext().setAccessibleName(lang.getText("SM35_netTip"));
+
+		for (JTable table : new JTable[]{statesTableXTPN, netPreview}) {
+			table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+			table.setRowHeight(Math.max(22, table.getFontMetrics(table.getFont()).getHeight() + 6));
+			table.setGridColor(new Color(0xcfdce4));
+			table.setDefaultRenderer(Object.class, new StatesPlacesTableRendererXTPN(table));
 		}
 
-		statesTableXTPN.setName("XTPNStatesTable");
-		statesTableXTPN.setFillsViewportHeight(true); // tabela zajmująca tyle miejsca, ale jest w panelu - związane ze scrollbar
-		StatesPlacesTableRendererXTPN tableRendererXTPN = new StatesPlacesTableRendererXTPN(statesTableXTPN);
-		statesTableXTPN.setDefaultRenderer(Object.class, tableRendererXTPN);
-		statesTableXTPN.setDefaultRenderer(Double.class, tableRendererXTPN);
-
-		statesTableXTPN.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-		JScrollPane tableScrollPane = new JScrollPane(statesTableXTPN, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-		result.add(tableScrollPane, BorderLayout.CENTER);
+		JPanel header = new JPanel(new BorderLayout());
+		header.add(statesTableXTPN.getTableHeader(), BorderLayout.NORTH);
+		header.add(netPreview, BorderLayout.CENTER);
+		JScrollPane scroll = new JScrollPane(statesTableXTPN) {
+			// JTable ponownie instaluje nagłówek przy addNotify i zmianie wyglądu Swinga.
+			@Override public void setColumnHeaderView(Component view) {
+				super.setColumnHeaderView(view == statesTableXTPN.getTableHeader() ? header : view);
+			}
+		};
+		scroll.setViewportBorder(BorderFactory.createEmptyBorder());
+		scroll.setColumnHeaderView(header);
+		result.add(previewLegend(), BorderLayout.NORTH);
+		result.add(scroll, BorderLayout.CENTER);
 		return result;
 	}
+
+	private JPanel previewLegend() {
+		JPanel legend = new JPanel(new FlowLayout(FlowLayout.LEADING, 5, 4)) {
+			// BorderLayout ustala szerokość przed pobraniem wysokości. Uwzględnij zawijanie legendy.
+			@Override public Dimension getPreferredSize() {
+				Dimension size = super.getPreferredSize();
+				if (getWidth() <= 0 || getWidth() >= size.width)
+					return size;
+				FlowLayout layout = (FlowLayout) getLayout();
+				int available = getWidth() - 2 * layout.getHgap();
+				int used = 0, line = 0, height = layout.getVgap();
+				for (Component child : getComponents()) {
+					Dimension item = child.getPreferredSize();
+					if (used > 0 && used + item.width > available) {
+						height += line + layout.getVgap();
+						used = line = 0;
+					}
+					used += item.width + layout.getHgap();
+					line = Math.max(line, item.height);
+				}
+				return new Dimension(size.width, height + line + layout.getVgap());
+			}
+		};
+		previewReference = new JLabel();
+		previewReference.setToolTipText(lang.getText("SM35_resetTip"));
+		legend.add(previewReference);
+		previewMatching = legendChip(legend, Tone.MATCH, "SM35_sameTip");
+		previewDifferent = legendChip(legend, Tone.DIFFERENT, "SM35_diffTip");
+		previewConflicts = legendChip(legend, Tone.CONFLICT, "SM35_conflictTip");
+		return legend;
+	}
+
+	private JLabel legendChip(JPanel legend, Tone tone, String key) {
+		JLabel label = new JLabel();
+		label.setBorder(BorderFactory.createEmptyBorder(3, 7, 3, 7));
+		tone.apply(label);
+		label.setToolTipText(lang.getText(key));
+		legend.add(label);
+		return label;
+	}
+
+	private void refreshPreview() {
+		previewModel.refresh(statesManager);
+		previewReference.setText(previewModel.summary());
+		previewMatching.setText(lang.getText("SM35_match").formatted(previewModel.matches(), places.size()));
+		previewDifferent.setText(lang.getText("SM35_diff").formatted(previewModel.differences()));
+		previewConflicts.setText(previewModel.conflicts() == 1 ? lang.getText("SM35_singleConflict")
+				: lang.getText("SM35_conflict").formatted(previewModel.conflicts()));
+
+		// Dobierz szerokość również do dużych liczności i znaczników trybu klasycznego.
+		var font = netPreview.getFont().deriveFont(Font.BOLD);
+		var metrics = netPreview.getFontMetrics(font);
+		for (int col = 0; col < previewModel.getColumnCount(); col++) {
+			var column = statesTableXTPN.getColumnModel().getColumn(col);
+			int width = Math.max(cellWidth, metrics.stringWidth(column.getHeaderValue().toString()) + 16);
+			width = Math.max(width, metrics.stringWidth(previewModel.getValueAt(0, col)) + 14);
+			for (int row = 0; row < tableModelXTPN.getRowCount(); row++)
+				width = Math.max(width, metrics.stringWidth(tableModelXTPN.getValueAt(row, col).toString()) + 14);
+			column.setMinWidth(width);
+			column.setMaxWidth(width);
+			column.setPreferredWidth(width);
+		}
+	}
+
 
 	/**
 	 * Tworzy panel przycisków bocznych.
@@ -700,6 +797,7 @@ public class HolmesStatesManager extends JDialog {
 				boolean status = statesManager.replaceNetStateWithSelectedMultiset_M(selected);
 				if(status) {
 					tableModelXTPN.setSelected(selected);
+					refreshPreview();
 					pn.repaintAllGraphPanels();
 					StateAccess.refreshXTPNPlace(pn);
 					tableModelXTPN.fireTableRowsUpdated(0, tableModelXTPN.getRowCount() - 1);
@@ -912,6 +1010,7 @@ public class HolmesStatesManager extends JDialog {
 		}
 
 		tableModelXTPN.fireTableDataChanged();
+		refreshPreview();
 	}
 
 	/**

@@ -99,13 +99,9 @@ public class P_StateManager {
 			if (m == null || !m.hasDimensions(places.size()))
 				return lang.getText("HSMwin_entry031");
 			for (int p = 0; p < places.size(); p++) {
-				if (!m.hasValidCell(p))
-					return lang.getText("SM2_cellError").formatted(p);
-				if (m.isPlaceStoredAsGammaActive(p)) {
-					String problem = ageProblem(m.accessMultiset_K(p), (PlaceXTPN) places.get(p), p);
-					if (!problem.isEmpty())
-						return problem;
-				}
+				String problem = savedProblem(m, (PlaceXTPN) places.get(p), p);
+				if (!problem.isEmpty())
+					return problem;
 			}
 		} else {
 			var row = getStatePN(id);
@@ -132,6 +128,34 @@ public class P_StateManager {
 		return count;
 	}
 
+	public static String savedProblem(MultisetM state, PlaceXTPN place, int p) {
+		if (state == null || !state.hasValidCell(p))
+			return lang.getText("SM2_cellError").formatted(p);
+		return state.isPlaceStoredAsGammaActive(p) ? ageProblem(state.accessMultiset_K(p), place, p) : "";
+	}
+
+	/** Porównanie pojedynczego miejsca nie przerywa diagnostyki pozostałych kolumn. */
+	public record PlaceComparison(boolean matches, String netProblem, String savedProblem) {}
+
+	public static PlaceComparison comparePlace(MultisetM state, PlaceXTPN place, int p) {
+		String netProblem = liveProblem(place, p);
+		String savedProblem = savedProblem(state, place, p);
+		boolean matches = netProblem.isEmpty() && savedProblem.isEmpty() && samePlace(state, place, p);
+		return new PlaceComparison(matches, netProblem, savedProblem);
+	}
+
+	private static boolean samePlace(MultisetM state, PlaceXTPN place, int p) {
+		if (place.isGammaModeActive() != state.isPlaceStoredAsGammaActive(p))
+			return false;
+		List<Double> saved = state.accessMultiset_K(p);
+		if (!place.isGammaModeActive())
+			return saved.get(0) == place.getTokensNumber();
+		if (saved.size() != place.getTokensNumber())
+			return false;
+		// Typowo oba K są już uporządkowane. Sortujemy wyłącznie kopie.
+		return saved.equals(place.accessMultiset()) || sameValues(saved, cell(place, false));
+	}
+
 	public record Comparison(List<Integer> differentPlaces, String problem) {
 		public Comparison {
 			differentPlaces = List.copyOf(differentPlaces);
@@ -154,10 +178,7 @@ public class P_StateManager {
 		for (int p = 0; p < places.size(); p++) {
 			Place place = places.get(p);
 			if (xtpn) {
-				PlaceXTPN x = (PlaceXTPN) place;
-				MultisetM m = getMultiset_M(stateID);
-				if (x.isGammaModeActive() != m.isPlaceStoredAsGammaActive(p)
-						|| !sameValues(m.accessMultiset_K(p), cell(x, false)))
+				if (!samePlace(getMultiset_M(stateID), (PlaceXTPN) place, p))
 					differences.add(p);
 			} else if (place.getTokensNumber() != getStatePN(stateID).getTokens(p)) {
 				differences.add(p);
