@@ -47,6 +47,9 @@ public class HolmesStatesManager extends JDialog {
 	private JTable statesTableXTPN;
 	private NetPreview previewModel;
 	private JTable netPreview;
+	private JLabel selectionInfo;
+	private JTextArea selectionHint;
+	private HolmesRoundedButton storeEntry, emptyEntry, restoreEntry, overwriteEntry, editEntry, deleteEntry;
 	private JLabel previewReference, previewMatching, previewDifferent, previewConflicts;
 	private JTextArea stateDescrTextAreaPN;
 	private JTextArea stateDescrTextAreaXTPN;
@@ -192,6 +195,8 @@ public class HolmesStatesManager extends JDialog {
 			int target = validRow(row) ? row : 0;
 			table.setRowSelectionInterval(target, target);
 			table.scrollRectToVisible(table.getCellRect(target, 0, true));
+		} else if (xtpn) {
+			updateActions();
 		}
 	}
 
@@ -220,6 +225,7 @@ public class HolmesStatesManager extends JDialog {
 			} finally {
 				loadingDescription = false;
 			}
+			if (xtpn) updateActions();
 		});
 
 		field.getDocument().addDocumentListener(new DocumentListener() {
@@ -248,7 +254,8 @@ public class HolmesStatesManager extends JDialog {
 	 */
 	private void initalizeComponents() {
 		setLayout(new BorderLayout());
-		setSize(new Dimension(900, 660));
+		setSize(new Dimension(xtpn ? 960 : 900, 660));
+		if (xtpn) setMinimumSize(new Dimension(660, 540));
 		setLocation(50, 50);
 		setResizable(true);
 		
@@ -754,226 +761,189 @@ public class HolmesStatesManager extends JDialog {
 	 * Tworzy panel przycisków bocznych.
 	 * @return JPanel - panel
 	 */
+	// X is the reset target. The highlighted row is only the operand of the next action.
 	public JPanel getButtonsPanelXTPN() {
-		JPanel result = new JPanel(null);
-		result.setBorder(BorderFactory.createTitledBorder(lang.getText("HSMwin_entry027"))); //Buttons
-		result.setPreferredSize(new Dimension(150, 500));
+		JPanel panel = new JPanel(new GridLayout(3, 1, 0, 6));
+		panel.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 0));
+		panel.add(actionGroup("SM6_newGroup",
+				storeEntry = pearl("store", "SM6_store", () -> addEntry(false)),
+				emptyEntry = pearl("empty", "SM6_empty", () -> addEntry(true))));
+		panel.add(actionGroup("SM6_transferGroup",
+				restoreEntry = pearl("restore", "SM6_restore", this::restoreEntry),
+				overwriteEntry = pearl("overwrite", "SM6_overwrite", this::overwriteEntry)));
+		panel.add(actionGroup("SM6_manageGroup",
+				editEntry = pearl("edit", "SM6_edit", this::editEntry),
+				deleteEntry = pearl("delete", "SM6_delete", this::deleteEntry)));
 
-		int posXda = 10;
-		int posYda = 25;
-
-		HolmesRoundedButton selectStateButton = new HolmesRoundedButton(lang.getText("HSMwin_entry028") //Set net state
-				, "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-		selectStateButton.setBounds(posXda, posYda, 130, 55);
-		selectStateButton.setMargin(new Insets(0, 0, 0, 0));
-		selectStateButton.setFocusPainted(false);
-		selectStateButton.setToolTipText(lang.getText("HSMwin_entry028t"));
-		selectStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(true))
-				return;
-			int selected = statesTableXTPN.getSelectedRow();
-			if(!validRow(selected)) {
-				JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry029"), lang.getText("HSMwin_entry029t"),
-						JOptionPane.INFORMATION_MESSAGE);
-				return;
-			}
-
-			Object[] options = {lang.getText("HSMwin_entry030op1"), lang.getText("HSMwin_entry030op2"),}; //Set new state, Keep current state
-			String strB = "err.";
-			try {
-				strB = String.format(lang.getText("HSMwin_entry030"), (selected+1));
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentryLNGexc")+" "+"HSMwin_entry030", "error", true);
-			}
-			if (!canApply(selected))
-				return;
-			int changes = statesManager.gammaModeDifferences(selected);
-			if (changes > 0)
-				strB += "\n" + lang.getText("SM2_modes").formatted(changes);
-			int n = JOptionPane.showOptionDialog(this,
-					strB, lang.getText("HSMwin_entry030t"), JOptionPane.YES_NO_OPTION,
-					JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, true) && statesManager.gammaModeDifferences(selected) == changes) {
-				boolean status = statesManager.replaceNetStateWithSelectedMultiset_M(selected);
-				if(status) {
-					tableModelXTPN.setSelected(selected);
-					refreshPreview();
-					pn.repaintAllGraphPanels();
-					StateAccess.refreshXTPNPlace(pn);
-					tableModelXTPN.fireTableRowsUpdated(0, tableModelXTPN.getRowCount() - 1);
-					overlord.markNetChange();
-				} else {
-					JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry031"),
-							lang.getText("error"), JOptionPane.ERROR_MESSAGE);
-				}
-
-			}
-		});
-		result.add(selectStateButton);
-
-		HolmesRoundedButton addNewStateButton = new HolmesRoundedButton(lang.getText("HSMwin_entry032") //Add new state
-				, "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-		addNewStateButton.setBounds(posXda, posYda+=60, 130, 55);
-		addNewStateButton.setMargin(new Insets(0, 0, 0, 0));
-		addNewStateButton.setFocusPainted(false);
-		addNewStateButton.setToolTipText(lang.getText("HSMwin_entry032t"));
-		addNewStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(true))
-				return;
-			Object[] options = {lang.getText("HSMwin_entry033op1"), lang.getText("HSMwin_entry033op2"),}; //Add new XTPN state, Cancel
-			int n = JOptionPane.showOptionDialog(this,
-					lang.getText("HSMwin_entry033"),
-					lang.getText("HSMwin_entry033t"), JOptionPane.YES_NO_OPTION,
-					JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, true) && saved(statesManager.createNewMultiset_M_basedOnNet())) {
-				reload(statesManager.accessStateMatrixXTPN().size() - 1);
-				overlord.markNetChange();
-			}
-		});
-		result.add(addNewStateButton);
-
-		HolmesRoundedButton addNewCleanStateButton = new HolmesRoundedButton(lang.getText("HSMwin_entry034") //Create new state vector
-				, "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-		addNewCleanStateButton.setBounds(posXda, posYda+=60, 130, 55);
-		addNewCleanStateButton.setMargin(new Insets(0, 0, 0, 0));
-		addNewCleanStateButton.setFocusPainted(false);
-		addNewCleanStateButton.setToolTipText(lang.getText("HSMwin_entry034t"));
-		addNewCleanStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(true))
-				return;
-			Object[] options = {lang.getText("HSMwin_entry035op1"), lang.getText("HSMwin_entry035op2"),}; //Add new XTPN state, Cancel
-			int n = JOptionPane.showOptionDialog(this,
-					lang.getText("HSMwin_entry035"),
-					lang.getText("HSMwin_entry035t"), JOptionPane.YES_NO_OPTION,
-					JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, true) && saved(statesManager.addNewCleanMultiset_M())) {
-				reload(statesManager.accessStateMatrixXTPN().size() - 1);
-				overlord.markNetChange();
-			}
-		});
-		result.add(addNewCleanStateButton);
-
-		HolmesRoundedButton replaceStateButton = new HolmesRoundedButton(lang.getText("HSMwin_entry036") //Overwrite selected state
-				, "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-		replaceStateButton.setBounds(posXda, posYda+=60, 130, 55);
-		replaceStateButton.setMargin(new Insets(0, 0, 0, 0));
-		replaceStateButton.setFocusPainted(false);
-		replaceStateButton.setToolTipText(lang.getText("HSMwin_entry036t"));
-		replaceStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(true))
-				return;
-
-			int selected = statesTableXTPN.getSelectedRow();
-			if(!validRow(selected)) {
-				JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry037"), lang.getText("problem"),
-						JOptionPane.INFORMATION_MESSAGE);
-			} else {
-				replaceStateActionXTPN();
-			}
-		});
-		result.add(replaceStateButton);
-
-		HolmesRoundedButton removeStateButton = new HolmesRoundedButton(lang.getText("HSMwin_entry038") //Remove stored state
-				, "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-		removeStateButton.setBounds(posXda, posYda+=60, 130, 55);
-		removeStateButton.setMargin(new Insets(0, 0, 0, 0));
-		removeStateButton.setFocusPainted(false);
-		removeStateButton.setToolTipText(lang.getText("HSMwin_entry038t"));
-		removeStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(true))
-				return;
-
-			int selected = statesTableXTPN.getSelectedRow();
-			if(!validRow(selected)) {
-				JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry039"), lang.getText("problem"),
-						JOptionPane.INFORMATION_MESSAGE);
-			} else {
-				removeStateActionXTPN();
-			}
-		});
-		result.add(removeStateButton);
-
-		HolmesRoundedButton editStateButton = new HolmesRoundedButton(lang.getText("HSMwin_entry040") //XTNP state editor
-				, "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-		editStateButton.setBounds(posXda, posYda+60, 130, 55);
-		editStateButton.setMargin(new Insets(0, 0, 0, 0));
-		editStateButton.setFocusPainted(false);
-		editStateButton.setToolTipText(lang.getText("HSMwin_entry041"));
-		editStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(true))
-				return;
-			int selected = statesTableXTPN.getSelectedRow();
-			if (validRow(selected)) {
-				if (checkState(selected)) {
-					new HolmesStatesEditorXTPN(this, statesManager.getMultiset_M(selected), selected);
-					reload(selected);
-				}
-			} else {
-				JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry042"),
-						lang.getText("HSMwin_entry042t"), JOptionPane.WARNING_MESSAGE);
-			}
-		});
-		result.add(editStateButton);
-		return result;
+		JPanel side = new JPanel(new BorderLayout());
+		side.add(panel, BorderLayout.NORTH);
+		return side;
 	}
 
-	/**
-	 * Obsługa usuwania stanu sieci.
-	 */
-	private void removeStateActionXTPN() {
-		int selected = statesTableXTPN.getSelectedRow();
-		int states = statesManager.accessStateMatrixXTPN().size();
-		if(states == 1) {
-			JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry044"),
-					lang.getText("warning"),JOptionPane.WARNING_MESSAGE);
-			return;
-		}
+	private JPanel actionGroup(String title, JButton first, JButton second) {
+		JPanel panel = new JPanel(new GridLayout(2, 1, 0, 5));
+		panel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createTitledBorder(lang.getText(title)),
+				BorderFactory.createEmptyBorder(3, 5, 6, 5)));
+		panel.add(first);
+		panel.add(second);
+		return panel;
+	}
 
-		Object[] options = {lang.getText("HSMwin_entry045op1"), lang.getText("HSMwin_entry045op2"),}; //Remove XTPN state, Cancel
-		String strB = "err.";
-		try {
-			strB = String.format(lang.getText("HSMwin_entry045"), (selected+1));
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentryLNGexc")+" "+"HSMwin_entry045", "error", true);
-		}
-		int n = JOptionPane.showOptionDialog(this,
-				strB, lang.getText("HSMwin_entry045t"), JOptionPane.YES_NO_OPTION,
+	private HolmesRoundedButton pearl(String id, String key, Runnable action) {
+		String name = lang.getText(key);
+		HolmesRoundedButton button = new HolmesRoundedButton(name,
+				"pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
+		button.setName("XTPN." + id);
+		button.setMargin(new Insets(0, 0, 0, 0));
+		button.setPreferredSize(new Dimension(174, 45));
+		button.setFocusPainted(true);
+		button.getAccessibleContext().setAccessibleName(name);
+		button.setToolTipText(lang.getText(key + "Tip"));
+		button.addActionListener(event -> {
+			if (beginAction(true))
+				action.run();
+		});
+		return button;
+	}
+
+	private static String entry(int row) {
+		return "m0(" + (row + 1) + ")";
+	}
+
+	private void transferCaption(HolmesRoundedButton button, String key, String direction) {
+		String name = lang.getText(key);
+		button.setNewText("<html><center>" + name + "<br>" + direction + "</center></html>");
+		button.getAccessibleContext().setAccessibleName(name + "   " + direction);
+	}
+
+	private void updateActions() {
+		int row = statesTableXTPN.getSelectedRow();
+		boolean present = validRow(row);
+		boolean ready = !places.isEmpty() && canEdit(true);
+		String fromNet = ready ? statesManager.captureProblem(true) : "";
+		String toNet = ready && present ? statesManager.validationProblem(row, true) : "";
+		boolean readable = present && StateAccess.readable(statesManager.getMultiset_M(row), places.size());
+		String target = present ? entry(row) : "—";
+
+		transferCaption(restoreEntry, "SM6_restore", target + " → Net");
+		transferCaption(overwriteEntry, "SM6_overwrite", "Net → " + target);
+		storeEntry.setEnabled(ready && fromNet.isEmpty());
+		emptyEntry.setEnabled(ready);
+		restoreEntry.setEnabled(ready && present && toNet.isEmpty());
+		overwriteEntry.setEnabled(ready && present && fromNet.isEmpty());
+		editEntry.setEnabled(ready && readable);
+		boolean last = statesManager.accessStateMatrixXTPN().size() <= 1;
+		deleteEntry.setEnabled(ready && present && !last);
+		deleteEntry.setToolTipText(lang.getText(last ? "HSMwin_entry044" : "SM6_deleteTip"));
+		restoreEntry.setToolTipText(toNet.isEmpty() ? lang.getText("SM6_restoreTip") : toNet);
+		storeEntry.setToolTipText(fromNet.isEmpty() ? lang.getText("SM6_storeTip") : fromNet);
+		overwriteEntry.setToolTipText(fromNet.isEmpty() ? lang.getText("SM6_overwriteTip") : fromNet);
+		stateDescrTextAreaXTPN.setEditable(ready && present);
+		int reset = statesManager.selectedStateXTPN;
+		selectionInfo.setText(lang.getText("SM6_selection").formatted(target, validRow(reset) ? entry(reset) : "—"));
+		String hint;
+		if (places.isEmpty()) hint = lang.getText("SM35_noPlaces");
+		else if (!toNet.isEmpty()) hint = lang.getText("SM6_cannotRestore").formatted(toNet);
+		else if (!fromNet.isEmpty()) hint = lang.getText("SM6_cannotSave").formatted(fromNet);
+		else if (hasRun()) hint = lang.getText("SM6_runHint");
+		else hint = lang.getText("SM6_selectionHint");
+		selectionHint.setForeground(toNet.isEmpty() && fromNet.isEmpty() ? new Color(0x334a60) : new Color(0x9b2328));
+		selectionHint.setText(hint);
+		selectionHint.setCaretPosition(0);
+		selectionHint.setToolTipText(hint);
+	}
+
+	private boolean hasRun() {
+		var sim = pn.getSimulatorXTPN();
+		return sim != null && sim.getStepsCounterXTPN() > 0;
+	}
+
+	private String withDescription(int row) {
+		String text = statesManager.getMultiset_M_Description(row);
+		if (text == null || text.isBlank()) return entry(row);
+		text = text.strip().replaceAll("\\s+", " ");
+		if (text.codePointCount(0, text.length()) > 60)
+			text = text.substring(0, text.offsetByCodePoints(0, 60)) + "…";
+		return entry(row) + "   “" + text + "”";
+	}
+
+	// Recheck after the modal prompt. Never treat closing its window as confirmation.
+	private boolean confirmEntry(String key, String message, int row) {
+		var target = row < 0 ? null : statesManager.getMultiset_M(row);
+		int reset = statesManager.selectedStateXTPN;
+		int size = statesManager.accessStateMatrixXTPN().size();
+		String action = lang.getText(key);
+		Object[] options = {action, lang.getText("cancel")};
+		int answer = JOptionPane.showOptionDialog(this, message, action, JOptionPane.YES_NO_OPTION,
 				JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-		if (!confirmed(n, true) || !validRow(selected))
-			return;
+		return confirmed(answer, true) && reset == statesManager.selectedStateXTPN
+				&& size == statesManager.accessStateMatrixXTPN().size()
+				&& (row < 0 || (target != null && target == statesManager.getMultiset_M(row)
+				&& row == statesTableXTPN.getSelectedRow()));
+	}
 
-		if (!statesManager.removeMultiset_M(selected))
+	private void addEntry(boolean empty) {
+		int next = statesManager.accessStateMatrixXTPN().size();
+		String message = lang.getText(empty ? "SM6_emptyAsk" : "SM6_storeAsk").formatted(entry(next));
+		if (!confirmEntry(empty ? "SM6_empty" : "SM6_store", message, -1)) return;
+		if (saved(empty ? statesManager.addNewCleanMultiset_M() : statesManager.createNewMultiset_M_basedOnNet())) {
+			reload(next);
+			overlord.markNetChange();
+		}
+	}
+
+	private void restoreEntry() {
+		int row = statesTableXTPN.getSelectedRow();
+		if (!validRow(row) || !canApply(row)) return;
+		int changes = statesManager.gammaModeDifferences(row);
+		String message = lang.getText("SM6_restoreAsk").formatted(withDescription(row), entry(row));
+		if (changes > 0) message += "\n" + lang.getText("SM2_modes").formatted(changes);
+		if (hasRun()) message += "\n" + lang.getText("SM6_runWarn");
+		if (!confirmEntry("SM6_restore", message, row) || statesManager.gammaModeDifferences(row) != changes)
 			return;
-		reload(statesManager.selectedStateXTPN);
+		if (!statesManager.replaceNetStateWithSelectedMultiset_M(row)) {
+			StateAccess.showProblem(this, statesManager.validationProblem(row, true));
+			return;
+		}
+		tableModelXTPN.setSelected(row);
+		refreshPreview();
+		pn.repaintAllGraphPanels();
+		StateAccess.refreshXTPNPlace(pn);
+		tableModelXTPN.fireTableRowsUpdated(0, tableModelXTPN.getRowCount() - 1);
+		updateActions();
 		overlord.markNetChange();
 	}
 
-	/**
-	 * Zastępowanie stanu z tabeli, aktualnym stanem sieci.
-	 */
-	private void replaceStateActionXTPN() {
-		int selected = statesTableXTPN.getSelectedRow();
-		if(!validRow(selected)) {
-			JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry046"), lang.getText("problem"),
-					JOptionPane.INFORMATION_MESSAGE);
-			return;
-		}
-		Object[] options = {lang.getText("HSMwin_entry047op1"), lang.getText("HSMwin_entry047op2"),}; //Replace XTPN state, Cancel
-		String strB = "err.";
-		try {
-			strB = String.format(lang.getText("HSMwin_entry047"), (selected+1));
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentryLNGexc")+" "+"HSMwin_entry047", "error", true);
-		}
-		int n = JOptionPane.showOptionDialog(this,
-				strB, lang.getText("HSMwin_entry047t"), JOptionPane.YES_NO_OPTION,
-				JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-		if (!confirmed(n, true) || !validRow(selected))
-			return;
+	private void overwriteEntry() {
+		int row = statesTableXTPN.getSelectedRow();
+		if (!validRow(row)) return;
+		String message = lang.getText("SM6_overwriteAsk").formatted(withDescription(row));
+		if (row == statesManager.selectedStateXTPN) message += "\n" + lang.getText("SM6_overwriteX");
+		if (!confirmEntry("SM6_overwrite", message, row)
+				|| !saved(statesManager.replaceStoredMultiset_M_withCurrentNetState(row))) return;
+		reload(row);
+		overlord.markNetChange();
+	}
 
-		if (!saved(statesManager.replaceStoredMultiset_M_withCurrentNetState(selected)))
-			return;
-		reload(selected);
+	private void editEntry() {
+		int row = statesTableXTPN.getSelectedRow();
+		if (!checkState(row)) return;
+		new HolmesStatesEditorXTPN(this, statesManager.getMultiset_M(row), row);
+		reload(row);
+	}
+
+	private void deleteEntry() {
+		int row = statesTableXTPN.getSelectedRow();
+		if (!validRow(row) || statesManager.accessStateMatrixXTPN().size() <= 1) return;
+		int reset = statesManager.selectedStateXTPN;
+		String message = lang.getText("SM6_deleteAsk").formatted(withDescription(row));
+		if (row == reset) {
+			message += "\n" + lang.getText("SM6_deleteX").formatted(withDescription(row == 0 ? 1 : 0));
+		} else if (validRow(reset)) {
+			message += "\n" + lang.getText("SM6_keepX").formatted(entry(row < reset ? reset - 1 : reset));
+		}
+		if (!confirmEntry("SM6_delete", message, row) || !statesManager.removeMultiset_M(row)) return;
+		reload(statesManager.selectedStateXTPN);
 		overlord.markNetChange();
 	}
 
@@ -992,7 +962,7 @@ public class HolmesStatesManager extends JDialog {
 				rowVector.add("");
 
 			MultisetM multisetM = statesManager.getMultiset_M(row);
-			rowVector.add("m0("+(row+1)+")");
+			rowVector.add(entry(row));
 
 			boolean valid = StateAccess.readable(multisetM, places.size());
 			for (int p = 0; p < places.size(); p++) {
@@ -1018,22 +988,36 @@ public class HolmesStatesManager extends JDialog {
 	 * @return JPanel - panel
 	 */
 	public JPanel getBottomPanelXTPN() {
-		JPanel result = new JPanel(new BorderLayout());
-		result.setBorder(BorderFactory.createTitledBorder(lang.getText("HSMwin_entry048")));
-		result.setPreferredSize(new Dimension(900, 150));
+		JPanel result = new JPanel(new BorderLayout(0, 5));
+		result.setBorder(BorderFactory.createEmptyBorder(4, 6, 3, 5));
 
-		int posXda = 10;
-		int posYda = 15;
+		JPanel banner = new JPanel(new BorderLayout(0, 3));
+		banner.setBackground(new Color(0xe9f1fb));
+		banner.setBorder(BorderFactory.createEmptyBorder(6, 10, 5, 10));
+		selectionInfo = new JLabel();
+		selectionInfo.setFont(selectionInfo.getFont().deriveFont(Font.BOLD));
+		selectionInfo.setForeground(new Color(0x173e67));
+		banner.add(selectionInfo, BorderLayout.NORTH);
+		selectionHint = new JTextArea(2, 1);
+		selectionHint.setEditable(false);
+		selectionHint.setFocusable(false);
+		selectionHint.setOpaque(false);
+		selectionHint.setFont(selectionInfo.getFont().deriveFont(Font.PLAIN));
+		selectionHint.setLineWrap(true);
+		selectionHint.setBorder(null);
+		selectionHint.setWrapStyleWord(true);
+		banner.add(selectionHint, BorderLayout.CENTER);
+		result.add(banner, BorderLayout.NORTH);
 
-		stateDescrTextAreaXTPN = new JTextArea();
+		stateDescrTextAreaXTPN = new JTextArea(4, 1);
 		stateDescrTextAreaXTPN.setLineWrap(true);
-
-		JPanel CreationPanel = new JPanel();
-		CreationPanel.setLayout(new BorderLayout());
-		CreationPanel.add(new JScrollPane(stateDescrTextAreaXTPN), BorderLayout.CENTER);
-		CreationPanel.setBounds(posXda, posYda+25, 600, 100);
-		result.add(CreationPanel, BorderLayout.CENTER);
+		stateDescrTextAreaXTPN.setWrapStyleWord(true);
+		JLabel label = new JLabel(lang.getText("SM6_description"));
+		label.setLabelFor(stateDescrTextAreaXTPN);
+		JPanel description = new JPanel(new BorderLayout(0, 3));
+		description.add(label, BorderLayout.NORTH);
+		description.add(new JScrollPane(stateDescrTextAreaXTPN), BorderLayout.CENTER);
+		result.add(description, BorderLayout.CENTER);
 		return result;
 	}
-
 }

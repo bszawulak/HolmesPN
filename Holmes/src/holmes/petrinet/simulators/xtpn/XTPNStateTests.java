@@ -2,14 +2,13 @@ package holmes.petrinet.simulators.xtpn;
 
 import holmes.darkgui.GUIManager;
 import holmes.petrinet.elements.*;
-import holmes.petrinet.simulators.GraphicalSimulator;
+import holmes.darkgui.StateAccess;
 import holmes.petrinet.simulators.SimulatorGlobals;
 import holmes.windows.HolmesNotepad;
 import holmes.windows.xtpn.HolmesSimXTPN;
 
 import javax.swing.*;
 import java.awt.Graphics;
-import java.awt.event.ActionListener;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -24,80 +23,64 @@ public final class XTPNStateTests extends StateSimulatorXTPN {
     private static final String TITLE = "Test xTPN";
     private static boolean busy; // odczyt i zapis tylko na EDT
 
-    /** Zastępuje samo powiązanie przycisku. Brak zaznaczenia wywołuje oryginalną metodę. */
-    public static ActionListener action(HolmesSimXTPN owner, JPanel panel, Runnable normal) {
-        JCheckBox test = new JCheckBox(TITLE, false);
-        test.setBounds(410, 40, 150, 20); // pod etykietą m0, nad paskiem postępu
-        test.setOpaque(false);
-        test.setToolTipText("Tylko sieci HX. Parametry z testu, wyniki w HolmesNotepad.");
-        panel.add(test);
-        return e -> {
-            if (busy || owner.isWorkInProgress()) return;
-            if (!test.isSelected()) {
-                normal.run();
-                return;
+    /** Tryb diagnostyczny HX. Widok oraz obsługę przycisku Start tworzy okno symulatora. */
+    public static void runTest(HolmesSimXTPN owner) {
+        if (busy || owner.isWorkInProgress()) return;
+        GUIManager gui = GUIManager.getDefaultGUIManager();
+        if (!StateAccess.allow(gui.getWorkspace().getProject(), true, owner)) return;
+        final XTPNStateTests probe;
+        try {
+            probe = new XTPNStateTests(gui);
+        } catch (RuntimeException ex) {
+            JOptionPane.showMessageDialog(owner, ex.getMessage(), TITLE, JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        // Niewidoczny pasek jest odłączony od okna, nie rysujemy z wątku symulacji.
+        JProgressBar sink = new JProgressBar() {
+            @Override public void update(Graphics g) { }
+            @Override public void setValue(int n) { }
+            @Override public void setMaximum(int n) { }
+        };
+        boolean mainEnabled = gui.getFrame().isEnabled();
+        Runnable unlock = () -> {
+            owner.setWorkInProgress(false);
+            owner.setEnabled(true);
+            gui.getFrame().setEnabled(mainEnabled);
+            busy = false;
+        };
+        SwingWorker<String, Void> worker = new SwingWorker<>() {
+            @Override protected String doInBackground() {
+                return probe.executeTest(sink);
             }
-            GUIManager gui = GUIManager.getDefaultGUIManager();
-            var dock = gui.getSimulatorBox().getCurrentDockWindow();
-            if (dock.getSimulator().getSimulatorStatus() != GraphicalSimulator.SimulatorMode.STOPPED
-                    || dock.getSimulatorXTPN().getsimulatorStatusXTPN() != GraphicalSimulatorXTPN.SimulatorModeXTPN.STOPPED) {
-                JOptionPane.showMessageDialog(owner, "Najpierw zatrzymaj oba symulatory graficzne.");
-                return;
-            }
-            final XTPNStateTests probe;
-            try {
-                probe = new XTPNStateTests(gui);
-            } catch (RuntimeException ex) {
-                JOptionPane.showMessageDialog(owner, ex.getMessage(), TITLE, JOptionPane.WARNING_MESSAGE);
-                return;
-            }
-            // Niewidoczny pasek jest odłączony od okna, nie rysujemy z wątku symulacji.
-            JProgressBar sink = new JProgressBar() {
-                @Override public void update(Graphics g) { }
-                @Override public void setValue(int n) { }
-                @Override public void setMaximum(int n) { }
-            };
-            boolean mainEnabled = gui.getFrame().isEnabled();
-            Runnable unlock = () -> {
-                owner.setWorkInProgress(false);
-                owner.setEnabled(true);
-                gui.getFrame().setEnabled(mainEnabled);
-                busy = false;
-            };
-            SwingWorker<String, Void> worker = new SwingWorker<>() {
-                @Override protected String doInBackground() {
-                    return probe.executeTest(sink);
+            @Override protected void done() {
+                String report;
+                try {
+                    report = get();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    report = "Przerwano odczyt wyniku.";
+                } catch (ExecutionException ex) {
+                    report = "Błąd testu " + probe.id + "\n" + ex.getCause();
+                } finally {
+                    unlock.run();
                 }
-                @Override protected void done() {
-                    String report;
-                    try {
-                        report = get();
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        report = "Przerwano odczyt wyniku.";
-                    } catch (ExecutionException ex) {
-                        report = "Błąd testu " + probe.id + "\n" + ex.getCause();
-                    } finally {
-                        unlock.run();
-                    }
-                    HolmesNotepad pad = new HolmesNotepad(1080, 715, true);
-                    pad.setTitle(TITLE + " / " + probe.id + " / StateSimulatorXTPN");
-                    pad.addText(report, "text", false, false);
-                    pad.setCaretFirstLine();
-                    pad.setVisible(true);
-                }
-            };
-            busy = true;
-            owner.setWorkInProgress(true);
-            owner.setEnabled(false);
-            gui.getFrame().setEnabled(false);
-            try {
-                worker.execute();
-            } catch (RuntimeException ex) {
-                unlock.run();
-                throw ex;
+                HolmesNotepad pad = new HolmesNotepad(1080, 715, true);
+                pad.setTitle(TITLE + " / " + probe.id + " / StateSimulatorXTPN");
+                pad.addText(report, "text", false, false);
+                pad.setCaretFirstLine();
+                pad.setVisible(true);
             }
         };
+        busy = true;
+        owner.setWorkInProgress(true);
+        owner.setEnabled(false);
+        gui.getFrame().setEnabled(false);
+        try {
+            worker.execute();
+        } catch (RuntimeException ex) {
+            unlock.run();
+            throw ex;
+        }
     }
 
     private final GUIManager gui;

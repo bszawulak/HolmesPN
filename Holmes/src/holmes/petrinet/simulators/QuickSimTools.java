@@ -14,12 +14,15 @@ import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.darkgui.dockwindows.HolmesDockWindowsTable;
 import holmes.darkgui.holmesInterface.HolmesRoundedButton;
+import holmes.petrinet.data.P_StateManager;
 import holmes.petrinet.data.PetriNet;
+import holmes.petrinet.data.StatePlacesVector;
 import holmes.petrinet.elements.*;
 import holmes.petrinet.simulators.xtpn.StateSimDataContainer;
 import holmes.petrinet.simulators.xtpn.StateSimulatorXTPN;
 import holmes.utilities.Tools;
 import holmes.windows.HolmesNotepad;
+import holmes.windows.managers.HolmesStatesManager;
 
 /**
  * Nakładka na symulator stanów odpowiedzialna za wyświetlanie informacji statystycznych na obrazie sieci.
@@ -40,13 +43,65 @@ public class QuickSimTools {
 	private Runnable publication;
 	private boolean maxMode;
 	private String input;
+	private StartMarking marking;
+	private StatePlacesVector resultRow;
 	private PetriNet project;
 	private long started;
 	private static long nextRun;
 
 	public QuickSimTools(HolmesDockWindowsTable panel) { }
 
+	/** The displayed index is one-based. Compare logical places, never their portals. */
+	public record StartMarking(int number, int differences) {
+		private static final int INVALID = -1, EMPTY = -2;
+
+		public static StartMarking read(PetriNet net) {
+			var manager = net.accessStatesManager();
+			int index = manager.selectedStatePN;
+			var row = manager.getStatePN(index);
+			if (row == null) return new StartMarking(0, INVALID);
+			int placeIndex = 0, differences = 0;
+			// This is also used by the visible tab's timer. Avoid copying all places on each tick.
+			for (Node node : net.getNodes()) {
+				if (!(node instanceof Place place)) continue;
+				if (placeIndex >= row.getSize()) return new StartMarking(index + 1, INVALID);
+				Double count = row.accessVector().get(placeIndex++);
+				if (count == null || !P_StateManager.validCount(count))
+					return new StartMarking(index + 1, INVALID);
+				if (count.intValue() != place.getTokensNumber()) differences++;
+			}
+			if (placeIndex != row.getSize()) return new StartMarking(index + 1, INVALID);
+			return new StartMarking(index + 1, placeIndex == 0 ? EMPTY : differences);
+		}
+
+		public String sourceText() {
+			return number == 0 ? lang.getText("SM6_qOpen") : lang.getText("SM6_qStart").formatted(number);
+		}
+
+		public String drawingText() {
+			return switch (differences) {
+				case EMPTY -> lang.getText("SM35_noPlaces");
+				case INVALID -> lang.getText("SM6_qInvalid");
+				case 0 -> lang.getText("SM6_qSame").formatted(number);
+				case 1 -> lang.getText("SM6_qOne").formatted(number);
+				default -> lang.getText("SM6_qOther").formatted(number, differences);
+			};
+		}
+	}
+
 	public static boolean isRunning() { return running.get(); }
+
+	/** Reopening a project reuses the same PetriNet, but replaces its rows. */
+	public void clearStaleResult(PetriNet net, JProgressBar bar) {
+		if (resultRow == null || progress != null) return;
+		if (net.getProjectType() == PetriNet.GlobalNetType.XTPN ||
+				net.accessStatesManager().getStatePN(marking.number() - 1) != resultRow) {
+			resultRow = null;
+			bar.setValue(0);
+			bar.setString(null);
+			bar.setToolTipText(null);
+		}
+	}
 
 	public void bind(AbstractButton start, AbstractButton stop) {
 		startButton = start;
@@ -111,12 +166,18 @@ public class QuickSimTools {
 	}
 
 	private void finish(Throwable failure) {
+		JProgressBar bar = progress;
+		String notice = null;
 		try {
 			if (failure != null) {
 				overlord.log(failure.toString(), "error", true);
 				progress.setString(lang.getText("error"));
 			} else if (cancelled || overlord.getWorkspace().getProject() != project) {
 				progress.setString(lang.getText("SM4_stopped"));
+			} else if (stateSimulatorPN != null && stateSimulatorPN.quickDeadlock() != null
+					&& stateSimulatorPN.quickDeadlock().lastStep() == 0) {
+				progress.setString(lang.getText("SM6_qDeadStart").formatted(marking.number()));
+				notice = lang.getText("SM6_qDead") + "\n\n" + marking.sourceText() + "\n" + marking.drawingText();
 			} else if (publication == null) {
 				progress.setString(lang.getText("SM4_noSteps"));
 			} else {
@@ -136,6 +197,14 @@ public class QuickSimTools {
 			if (startButton != null) startButton.setEnabled(true);
 			if (stopButton != null) stopButton.setEnabled(false);
 		}
+		// Unlock first: a modal dialog can open the manager immediately.
+		if (notice != null && !java.awt.GraphicsEnvironment.isHeadless()) {
+			Object[] options = {lang.getText("SM6_qOpen"), javax.swing.UIManager.getString("OptionPane.okButtonText")};
+			int answer = JOptionPane.showOptionDialog(bar, notice, lang.getText("SM6_qDeadTitle"),
+					JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[1]);
+			if (answer == 0 && project == overlord.getWorkspace().getProject() && project.acceptsSimulatorFamily(false))
+				HolmesStatesManager.open(SwingUtilities.getWindowAncestor(bar));
+		}
 	}
 
 	public void acquireData(boolean scanTransitions, boolean scanPlaces, boolean markArcs, boolean repetitions, JProgressBar bar) {
@@ -154,7 +223,9 @@ public class QuickSimTools {
 			return;
 		}
 		maxMode = options.isMaxMode();
-		input = "X = " + (stateSimulatorPN.sourceRow() + 1) + "   ·   " + options.getSimSteps()
+		marking = StartMarking.read(project);
+		resultRow = project.accessStatesManager().getStatePN(stateSimulatorPN.sourceRow());
+		input = marking.sourceText() + "   ·   " + options.getSimSteps()
 				+ " × " + (repetitions ? options.getRepetitions() : 1);
 		stateSimulatorPN.setThreadDetails(repetitions ? 5 : 6, bar, this);
 		overlord.simSettings.quickSimToken = false;
@@ -343,6 +414,17 @@ public class QuickSimTools {
 			}
 		}
 		overlord.getWorkspace().getProject().repaintAllGraphPanels();
+		// Preserve the run's source even if the user picks a different row for the next run.
+		var deadlock = stateSimulatorPN.quickDeadlock();
+		int number = marking.number();
+		if (deadlock == null)
+			progress.setString(lang.getText("SM6_qResult").formatted(number));
+		else if (deadlock.repetitions() > 1)
+			progress.setString(lang.getText("SM6_qDeadReps").formatted(number, deadlock.count(), deadlock.repetitions()));
+		else if (deadlock.lastStep() == 1)
+			progress.setString(lang.getText("SM6_qDeadOne").formatted(number));
+		else
+			progress.setString(lang.getText("SM6_qDeadAfter").formatted(number, deadlock.lastStep()));
 	}
 
 	/**

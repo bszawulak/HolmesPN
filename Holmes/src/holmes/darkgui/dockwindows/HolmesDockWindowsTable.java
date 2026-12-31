@@ -7973,7 +7973,7 @@ public class HolmesDockWindowsTable extends JPanel {
     @SuppressWarnings("UnusedAssignment")
     private void createQuickSimSubWindow() {
         int internalX = 10;
-        int internalY = 10;
+        int internalY = 6;
         initiateContainers();
 
         quickSim = new QuickSimTools(this);
@@ -7984,9 +7984,6 @@ public class HolmesDockWindowsTable extends JPanel {
         acqDataButton.setFocusPainted(false);
         acqDataButton.setIcon(Tools.getResIcon32("/icons/stateSim/computeData.png"));
         acqDataButton.setToolTipText(lang.getText("HDWT_entry299QuickSim"));
-        acqDataButton.addActionListener(actionEvent -> {
-            quickSim.acquireData(scanTransitions, scanPlaces, markArcs, repetitions, quickProgressBar);
-        });
         components.add(acqDataButton);
 
         JButton simSettingsButton = new JButton(lang.getText("HDWT_entry312QuickSim"));
@@ -8002,7 +7999,7 @@ public class HolmesDockWindowsTable extends JPanel {
         });
         components.add(simSettingsButton);
 
-        internalY += 45;
+        internalY += 43;
         JLabel stepsInfo = new JLabel();
         JLabel repsInfo = new JLabel();
         stepsInfo.setBounds(internalX, internalY, 200, 20);
@@ -8014,17 +8011,52 @@ public class HolmesDockWindowsTable extends JPanel {
         stop.setMargin(new Insets(0, 0, 0, 0));
         components.add(stop);
         quickSim.bind(acqDataButton, stop);
+
+        internalY += 40;
+        JButton source = new JButton();
+        source.setBounds(internalX, internalY, 280, 21);
+        source.setMargin(new Insets(0, 0, 0, 0));
+        source.setBorder(BorderFactory.createEmptyBorder());
+        source.setContentAreaFilled(false);
+        source.setHorizontalAlignment(SwingConstants.LEFT);
+        source.setForeground(new Color(16, 86, 154));
+        source.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        source.setToolTipText(lang.getText("SM6_qTip"));
+        components.add(source);
+        JLabel drawing = new JLabel();
+        drawing.setBounds(internalX, internalY + 21, 280, 20);
+        components.add(drawing);
+
         Runnable refresh = () -> {
             if (overlord.getWorkspace() == null || overlord.getWorkspace().getProject() == null) return;
-            var project = overlord.getWorkspace().getProject();
-            boolean pn = project.acceptsSimulatorFamily(false);
-            simSettingsButton.setEnabled(pn && acqDataButton.isEnabled());
             if (!acqDataButton.isEnabled()) return; // Freeze the values for the active run.
+            var project = overlord.getWorkspace().getProject();
+            quickSim.clearStaleResult(project, quickProgressBar);
+            boolean pn = project.acceptsSimulatorFamily(false);
+            simSettingsButton.setEnabled(pn && !StateAccess.busy());
+            source.setVisible(pn);
+            source.setEnabled(simSettingsButton.isEnabled());
+            drawing.setVisible(pn);
             stepsInfo.setText(pn ? lang.getText("SM4_steps") + ": " + overlord.simSettings.getSimSteps()
-                    + "   ·   X = " + (project.accessStatesManager().selectedStatePN + 1) : "xTPN   →   Simulator");
+                    : "xTPN   →   Simulator");
             repsInfo.setText(pn ? lang.getText("SM4_reps") + ": "
                     + (repetitions ? overlord.simSettings.getRepetitions() : 1) : "Fast simulation options");
+            if (pn) {
+                var marking = QuickSimTools.StartMarking.read(project);
+                source.setText(marking.sourceText());
+                drawing.setText(marking.drawingText());
+                drawing.setForeground(marking.differences() == 0 ? new Color(15, 100, 68) : new Color(159, 77, 0));
+            }
         };
+        source.addActionListener(e -> {
+            if (overlord.getWorkspace().getProject().acceptsSimulatorFamily(false))
+                HolmesStatesManager.open(SwingUtilities.getWindowAncestor(source));
+            refresh.run();
+        });
+        acqDataButton.addActionListener(e -> {
+            refresh.run(); // Do not wait for the next timer tick after a change of row or settings.
+            quickSim.acquireData(scanTransitions, scanPlaces, markArcs, repetitions, quickProgressBar);
+        });
         javax.swing.Timer monitor = new javax.swing.Timer(400, e -> refresh.run());
         panel.addHierarchyListener(e -> {
             if ((e.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) == 0) return;
@@ -8033,7 +8065,7 @@ public class HolmesDockWindowsTable extends JPanel {
                 monitor.start();
             } else monitor.stop();
         });
-        internalY += 45;
+        internalY += 43;
 
         quickProgressBar = new JProgressBar();
         quickProgressBar.setBounds(internalX, internalY, 280, 25);
@@ -8043,7 +8075,7 @@ public class HolmesDockWindowsTable extends JPanel {
         quickProgressBar.setStringPainted(true);
         components.add(quickProgressBar);
 
-        internalY += 30;
+        internalY += 28;
 
         JPanel borderPanel = new JPanel(null);
         //borderPanel.setLayout(new BorderLayout());
@@ -8085,8 +8117,16 @@ public class HolmesDockWindowsTable extends JPanel {
         });
         borderPanel.add(repsBox);
 
-
-        panel.setPreferredSize(new Dimension(300, 250));
+        acqDataButton.addPropertyChangeListener("enabled", e -> {
+            boolean idle = acqDataButton.isEnabled();
+            for (Component option : borderPanel.getComponents()) option.setEnabled(idle);
+            if (idle) refresh.run();
+            else {
+                source.setEnabled(false);
+                simSettingsButton.setEnabled(false);
+            }
+        });
+        panel.setPreferredSize(new Dimension(300, internalY + 115));
         panel.setLayout(null);
         for (JComponent component : components) panel.add(component);
         panel.setOpaque(true);

@@ -31,6 +31,12 @@ public class HolmesRoundedButton extends JButton {
         add(title, BorderLayout.CENTER);
     }
 
+    @Override
+    public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        if (title != null) title.setEnabled(enabled);
+    }
+
     public void setNewText(String text) {
         title.setText(text);
     }
@@ -80,6 +86,9 @@ public class HolmesRoundedButton extends JButton {
 
     @Override
     protected void paintBorder(Graphics g) {
-        g.setColor(getForeground());
+        if (isFocusPainted() && hasFocus()) {
+            g.setColor(new Color(0x4470a4));
+            g.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, getHeight(), getHeight());
+        }
     }
 }

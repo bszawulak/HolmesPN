@@ -92,9 +92,10 @@ public class HolmesSimSetup extends JFrame {
 		} catch (Exception ex) {
 			overlord.log(lang.getText("LOGentry00566exception")+"\n"+ex.getMessage(), "error", true);
 		}
-		setSize(new Dimension(620, 490));
+		setResizable(false);
 		
 		JPanel main = new JPanel(null); //główny panel okna
+		main.setPreferredSize(new Dimension(600, 450));
 		add(main);
 		
 		main.add(createGlobalOptionsPanel(0, 0, 600, 110));
@@ -102,6 +103,8 @@ public class HolmesSimSetup extends JFrame {
 		main.add(createStochasticSimSettingsPanel(0, 220, 600, 160));
 		main.add(createGillespieSSASimSettingsPanel(0, 380, 600, 70));
 
+		pack();
+		setSize(Math.max(620, getWidth()), Math.max(490, getHeight()));
 		setVisible(true);
 	}
 	

@@ -1096,8 +1096,15 @@ public class StateSimulator implements Runnable {
 		return quickSimGatherDataNoReps();
 	}
 
+	/** Only an early exit from the step loop counts here. Stop and a zero step limit are separate. */
+	record QuickDeadlock(int count, int repetitions, int lastStep) {}
+	private QuickDeadlock quickDeadlock;
+	QuickDeadlock quickDeadlock() { return quickDeadlock; }
+
 	/** Średnia oraz wariancja populacji z rzeczywistych długości przebiegów, bez pełnej historii. */
 	private ArrayList<ArrayList<Double>> gather(int steps, int reps, boolean emptySteps, boolean tokens) {
+		quickDeadlock = null;
+		int deadlocks = 0, lastStep = -1;
 		if (!readyToSimulate || steps <= 0 || reps <= 0) return null;
 		double[] avg = new double[transitions.size()], m2 = new double[transitions.size()];
 		double[] counts = new double[avg.length], sums = new double[places.size()], means = new double[sums.length];
@@ -1123,7 +1130,15 @@ public class StateSimulator implements Runnable {
 					reportProgress((long)r * steps + ++done, total);
 				}
 				if (terminate) return null;
-				if (done == 0 && tokens) return null;
+				if (tokens && done < steps) {
+					// isPossibleStep() returned false. The saved marking is the same in every run.
+					if (done == 0) {
+						if (r == 0) quickDeadlock = new QuickDeadlock(1, reps, 0);
+						return null;
+					}
+					deadlocks++;
+					lastStep = done;
+				}
 				for (int t = 0; t < avg.length; t++) {
 					double value = done == 0 ? 0 : counts[t] / done;
 					double delta = value - avg[t];
@@ -1143,6 +1158,7 @@ public class StateSimulator implements Runnable {
 				result.get(1).add(Math.sqrt(Math.max(0, m2[t] / reps)));
 			}
 			for (double mean : means) result.get(2).add(mean);
+			if (deadlocks > 0) quickDeadlock = new QuickDeadlock(deadlocks, reps, lastStep);
 			return result;
 		} finally {
 			readyToSimulate = false;

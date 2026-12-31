@@ -10,6 +10,7 @@ import holmes.petrinet.simulators.IRandomGenerator;
 import holmes.petrinet.simulators.xtpn.GraphicalSimulatorXTPN;
 import holmes.petrinet.simulators.xtpn.StateSimDataContainer;
 import holmes.petrinet.simulators.xtpn.StateSimulatorXTPN;
+import holmes.petrinet.simulators.xtpn.XTPNStateTests;
 import holmes.utilities.Tools;
 import holmes.windows.HolmesNotepad;
 import holmes.windows.managers.HolmesStatesManager;
@@ -82,8 +83,8 @@ public class HolmesSimXTPN extends JFrame {
 
     private SpinnerModel placeRepsSpinnerModel = null;  //reps
     private JCheckBox qSimXTPNRecordStepsCheckbox = null;  //simSettings.setRecordSomeSteps
-    private SpinnerModel selStepsSpinnerModel = null; //simSettings.setRecordedSteps
-    private JCheckBox qSimXTPNCompStatsCheckbox = null; //simSettings.setRecordStatictis
+    private JSpinner selStepsSpinner;
+    private JCheckBox hxTest;
     private SpinnerModel placeStepsSpinnerModel = null; //steps
     private SpinnerModel intervalPlaceStepsSpinnerModel = null; //placesStepsInterval
     private JCheckBox qSimXTPNStatsTimeCheckbox = null; //simSettings.setSimulateTime
@@ -202,7 +203,7 @@ public class HolmesSimXTPN extends JFrame {
         JPanel dataAcquisitionPanel = new JPanel(null);
         dataAcquisitionPanel.setBackground(Color.WHITE);
         dataAcquisitionPanel.setBorder(BorderFactory.createTitledBorder(lang.getText("HSXTPNwin_entry006"))); //Data acquisition
-        dataAcquisitionPanel.setPreferredSize(new Dimension(670, 110));
+        dataAcquisitionPanel.setPreferredSize(new Dimension(1060, 110));
 
         int posXda = 10;
         int posYda = 20;
@@ -212,15 +213,10 @@ public class HolmesSimXTPN extends JFrame {
         acqDataButton.setBounds(posXda, posYda, 110, 40);
         acqDataButton.setMargin(new Insets(0, 0, 0, 0));
         acqDataButton.setFocusPainted(false);
-        acqDataButton.setToolTipText(lang.getText("HSXTPNwin_entry007t"));
-        acqDataButton.addActionListener(actionEvent -> acquireDataFromSimulation());
-
-        //acqDataButton.addActionListener(
-        //        holmes.petrinet.simulators.xtpn.XTPNStateTests.action(
-        //                this, dataAcquisitionPanel, this::acquireDataFromSimulation
-        //        )
-       // );
-
+        acqDataButton.addActionListener(event -> {
+            if (hxTest.isSelected()) XTPNStateTests.runTest(this);
+            else acquireDataFromSimulation();
+        });
         dataAcquisitionPanel.add(acqDataButton);
 
         cancelButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry008") //Cancel
@@ -242,19 +238,16 @@ public class HolmesSimXTPN extends JFrame {
 
         JButton simSettingsButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry009") //Simulation Settings
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-        simSettingsButton.setBounds(posXda+120, posYda, 130, 40);
+        simSettingsButton.setBounds(posXda+120, posYda, 110, 40);
         simSettingsButton.setMargin(new Insets(0, 0, 0, 0));
         simSettingsButton.setFocusPainted(false);
         simSettingsButton.setToolTipText(lang.getText("HSXTPNwin_entry009t"));
-        simSettingsButton.setEnabled(false);
-        //simSettingsButton.addActionListener(actionEvent -> new HolmesSimSetup(ego));
-
         simSettingsButton.setEnabled(false);
         dataAcquisitionPanel.add(simSettingsButton);
 
         stateManagerButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry010") //States Manager
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-        stateManagerButton.setBounds(posXda+260, posYda, 130, 40);
+        stateManagerButton.setBounds(posXda+240, posYda, 110, 40);
         stateManagerButton.setMargin(new Insets(0, 0, 0, 0));
         stateManagerButton.setFocusPainted(false);
         stateManagerButton.addActionListener(event -> {
@@ -264,11 +257,12 @@ public class HolmesSimXTPN extends JFrame {
         dataAcquisitionPanel.add(stateManagerButton);
 
         JLabel stateLabel0 = new JLabel(lang.getText("SM4_drawing"));
-        stateLabel0.setBounds(posXda+400, posYda, 146, 20);
+        stateLabel0.setToolTipText(lang.getText("SM4_netTip"));
+        stateLabel0.setBounds(posXda+365, posYda, 180, 20);
         dataAcquisitionPanel.add(stateLabel0);
 
         selStateLabel = new JLabel();
-        selStateLabel.setBounds(posXda+400, posYda+20, 146, 20);
+        selStateLabel.setBounds(posXda+365, posYda+20, 180, 20);
         dataAcquisitionPanel.add(selStateLabel);
 
         clearDataButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry012") //Clear all data
@@ -307,12 +301,12 @@ public class HolmesSimXTPN extends JFrame {
         int internalY = 20;
 
         JLabel labelReps = new JLabel(lang.getText("HSXTPNwin_entry015")); //Repetitions:
-        labelReps.setBounds(internalX, internalY, 70, 20);
+        labelReps.setBounds(internalX, internalY, 80, 20);
         XTPNoptionsPanel.add(labelReps);
 
         placeRepsSpinnerModel = new SpinnerNumberModel(overlord.simSettings.getSimRepetitions_XTPN(), 1, 100, 1);
         JSpinner placesRepsSpinner = new JSpinner(placeRepsSpinnerModel);
-        placesRepsSpinner.setBounds(internalX+70, internalY, 50, 20);
+        placesRepsSpinner.setBounds(internalX+80, internalY, 90, 20);
         placesRepsSpinner.addChangeListener(e -> {
             if(doNotUpdate)
                 return;
@@ -325,20 +319,19 @@ public class HolmesSimXTPN extends JFrame {
 
         qSimXTPNRecordStepsCheckbox = new JCheckBox(lang.getText("HSXTPNwin_entry016")); //Sel. steps
         qSimXTPNRecordStepsCheckbox.setBackground(Color.WHITE);
-        qSimXTPNRecordStepsCheckbox.setBounds(internalX+130, internalY, 90, 20);
+        qSimXTPNRecordStepsCheckbox.setBounds(internalX+180, internalY, 105, 20);
+        qSimXTPNRecordStepsCheckbox.setToolTipText(lang.getText("SM6_selTip"));
         qSimXTPNRecordStepsCheckbox.setSelected(overlord.simSettings.isPartialRecordingSteps());
-        qSimXTPNRecordStepsCheckbox.addItemListener(e -> {
-            if(doNotUpdate)
-                return;
-
-            JCheckBox box = (JCheckBox) e.getSource();
-            overlord.simSettings.setPartialRecordingStetsStatus(box.isSelected() );
-        });
         XTPNoptionsPanel.add(qSimXTPNRecordStepsCheckbox);
 
-        selStepsSpinnerModel = new SpinnerNumberModel(10, 2, 100, 10);
-        JSpinner selStepsSpinner = new JSpinner(selStepsSpinnerModel);
-        selStepsSpinner.setBounds(internalX+220, internalY, 50, 20);
+        selStepsSpinner = new JSpinner(new SpinnerNumberModel(overlord.simSettings.getRecordedSteps(), 2, 100, 10));
+        selStepsSpinner.setBounds(internalX+285, internalY, 75, 20);
+        selStepsSpinner.setToolTipText(lang.getText("SM6_selTip"));
+        qSimXTPNRecordStepsCheckbox.addItemListener(e -> {
+            boolean selected = qSimXTPNRecordStepsCheckbox.isSelected();
+            selStepsSpinner.setEnabled(selected && qSimXTPNRecordStepsCheckbox.isEnabled());
+            if (!doNotUpdate) overlord.simSettings.setPartialRecordingStetsStatus(selected);
+        });
         selStepsSpinner.addChangeListener(e -> {
             if(doNotUpdate)
                 return;
@@ -349,29 +342,16 @@ public class HolmesSimXTPN extends JFrame {
         });
         XTPNoptionsPanel.add(selStepsSpinner);
 
-        qSimXTPNCompStatsCheckbox = new JCheckBox(lang.getText("HSXTPNwin_entry017")); //Comp. stats
-        qSimXTPNCompStatsCheckbox.setBackground(Color.WHITE);
-        qSimXTPNCompStatsCheckbox.setBounds(internalX+130, internalY, 90, 20);
-        qSimXTPNCompStatsCheckbox.setSelected(overlord.simSettings.isStatsRecorded());
-        qSimXTPNCompStatsCheckbox.addItemListener(e -> {
-            if(doNotUpdate)
-                return;
-
-            JCheckBox box = (JCheckBox) e.getSource();
-            overlord.simSettings.setStatsRecordingStatus(box.isSelected() );
-        });
-        XTPNoptionsPanel.add(qSimXTPNCompStatsCheckbox);
-
         internalY += 20;
 
         JLabel labelSteps = new JLabel(lang.getText("HSXTPNwin_entry018")); //Steps:
-        labelSteps.setBounds(internalX, internalY, 40, 20);
+        labelSteps.setBounds(internalX, internalY, 70, 20);
         XTPNoptionsPanel.add(labelSteps);
 
         long stepValue = overlord.simSettings.getSimSteps_XTPN();
         placeStepsSpinnerModel = new SpinnerNumberModel((int)stepValue, 0, 100000000, 10000);
         JSpinner placesStepsSpinner = new JSpinner(placeStepsSpinnerModel);
-        placesStepsSpinner.setBounds(internalX+45, internalY, 90, 20);
+        placesStepsSpinner.setBounds(internalX+70, internalY, 100, 20);
         placesStepsSpinner.addChangeListener(e -> {
             if(doNotUpdate) return;
             JSpinner spinner = (JSpinner) e.getSource();
@@ -381,13 +361,13 @@ public class HolmesSimXTPN extends JFrame {
         XTPNoptionsPanel.add(placesStepsSpinner);
 
         JLabel labelPInterval = new JLabel(lang.getText("HSXTPNwin_entry019")); //Interval:
-        labelPInterval.setBounds(internalX+140, internalY, 50, 20);
+        labelPInterval.setBounds(internalX+185, internalY, 75, 20);
         XTPNoptionsPanel.add(labelPInterval);
 
         // Interwał musi być dodatni także dla K < 10 lub K = 0. Nie zależy od K/10.
         intervalPlaceStepsSpinnerModel = new SpinnerNumberModel(placesStepsInterval, 1, 100000000, 1);
         placesStepsIntervalSpinner = new JSpinner(intervalPlaceStepsSpinnerModel);
-        placesStepsIntervalSpinner.setBounds(internalX+190, internalY, 60, 20);
+        placesStepsIntervalSpinner.setBounds(internalX+260, internalY, 100, 20);
         placesStepsIntervalSpinner.addChangeListener(e -> {
             if(doNotUpdate)
                 return;
@@ -402,7 +382,7 @@ public class HolmesSimXTPN extends JFrame {
 
         qSimXTPNStatsTimeCheckbox = new JCheckBox(lang.getText("HSXTPNwin_entry020")); //Time simulation
         qSimXTPNStatsTimeCheckbox.setBackground(Color.WHITE);
-        qSimXTPNStatsTimeCheckbox.setBounds(internalX, internalY, 120, 20);
+        qSimXTPNStatsTimeCheckbox.setBounds(internalX, internalY, 170, 20);
         qSimXTPNStatsTimeCheckbox.setSelected(overlord.simSettings.isTimeSimulation_XTPN());
         qSimXTPNStatsTimeCheckbox.addItemListener(e -> {
             if(doNotUpdate)
@@ -413,16 +393,23 @@ public class HolmesSimXTPN extends JFrame {
         });
         XTPNoptionsPanel.add(qSimXTPNStatsTimeCheckbox);
 
+        hxTest = new JCheckBox(lang.getText("SM6_hxTest"));
+        hxTest.setBounds(internalX+180, internalY, 180, 20);
+        hxTest.setOpaque(false);
+        hxTest.setToolTipText(lang.getText("SM6_hxTip"));
+        hxTest.addItemListener(e -> refreshStartMode());
+        XTPNoptionsPanel.add(hxTest);
+
         internalY += 20;
 
         JLabel labelTime = new JLabel(lang.getText("HSXTPNwin_entry021")); //Time:
-        labelTime.setBounds(internalX, internalY, 40, 20);
+        labelTime.setBounds(internalX, internalY, 70, 20);
         XTPNoptionsPanel.add(labelTime);
 
         double timeValue = overlord.simSettings.getSimTime_XTPN();
         placeTimeSpinnerModel = new SpinnerNumberModel((int)timeValue, 0, 1000000, 5000);
         JSpinner placesTimeSpinner = new JSpinner(placeTimeSpinnerModel);
-        placesTimeSpinner.setBounds(internalX+45, internalY, 90, 20);
+        placesTimeSpinner.setBounds(internalX+70, internalY, 100, 20);
         placesTimeSpinner.addChangeListener(e -> {
             if(doNotUpdate) return;
             JSpinner spinner = (JSpinner) e.getSource();
@@ -432,12 +419,12 @@ public class HolmesSimXTPN extends JFrame {
         XTPNoptionsPanel.add(placesTimeSpinner);
 
         JLabel labelPTimeInterval = new JLabel(lang.getText("HSXTPNwin_entry022")); //Interval:
-        labelPTimeInterval.setBounds(internalX+140, internalY, 50, 20);
+        labelPTimeInterval.setBounds(internalX+185, internalY, 75, 20);
         XTPNoptionsPanel.add(labelPTimeInterval);
 
         SpinnerModel intervalPlaceTimeSpinnerModel = new SpinnerNumberModel(placesTimeInterval, 1, 1000000, 1);
         placesTimeIntervalSpinner = new JSpinner(intervalPlaceTimeSpinnerModel);
-        placesTimeIntervalSpinner.setBounds(internalX+190, internalY, 60, 20);
+        placesTimeIntervalSpinner.setBounds(internalX+260, internalY, 100, 20);
         placesTimeIntervalSpinner.addChangeListener(e -> {
             JSpinner spinner = (JSpinner) e.getSource();
             placesTimeInterval = Math.max(1, (int) spinner.getValue());
@@ -445,6 +432,7 @@ public class HolmesSimXTPN extends JFrame {
         });
         XTPNoptionsPanel.add(placesTimeIntervalSpinner);
         
+        refreshStartMode();
         return dataAcquisitionPanel;
     }
 
@@ -1498,8 +1486,7 @@ public class HolmesSimXTPN extends JFrame {
             // ile powtórzeń wykonał XTPNStateSeries.
             placeRepsSpinnerModel.setValue(overlord.simSettings.getSimRepetitions_XTPN());
             qSimXTPNRecordStepsCheckbox.setSelected(overlord.simSettings.isPartialRecordingSteps());
-            selStepsSpinnerModel.setValue(overlord.simSettings.getRecordedSteps());
-            qSimXTPNCompStatsCheckbox.setSelected(overlord.simSettings.isStatsRecorded());
+            selStepsSpinner.setValue(overlord.simSettings.getRecordedSteps());
             placeStepsSpinnerModel.setValue((int)overlord.simSettings.getSimSteps_XTPN());
             qSimXTPNStatsTimeCheckbox.setSelected(overlord.simSettings.isTimeSimulation_XTPN());
             placeTimeSpinnerModel.setValue((int)overlord.simSettings.getSimTime_XTPN());
@@ -1626,7 +1613,7 @@ public class HolmesSimXTPN extends JFrame {
     /** Uwzględnij też liczbę dopiero co wpisaną w edytorze JSpinner. */
     private boolean commitOptions() {
         for(Component component : XTPNoptionsPanel.getComponents()) {
-            if(component instanceof JSpinner spinner) {
+            if(component instanceof JSpinner spinner && spinner.isEnabled()) {
                 try {
                     spinner.commitEdit();
                 } catch (java.text.ParseException ex) {
@@ -1641,13 +1628,25 @@ public class HolmesSimXTPN extends JFrame {
         return true;
     }
 
+    private void refreshStartMode() {
+        boolean hx = hxTest.isSelected();
+        acqDataButton.setNewText(lang.getText(hx ? "SM6_hxStart" : "HSXTPNwin_entry007"));
+        acqDataButton.setToolTipText(lang.getText(hx ? "SM6_hxTip" : "HSXTPNwin_entry007t"));
+        setOptionsEnabled(!isWorkInProgress());
+    }
+
+    private void setOptionsEnabled(boolean enabled) {
+        for (Component option : XTPNoptionsPanel.getComponents())
+            option.setEnabled(enabled && (option == hxTest || !hxTest.isSelected()));
+        selStepsSpinner.setEnabled(qSimXTPNRecordStepsCheckbox.isEnabled() && qSimXTPNRecordStepsCheckbox.isSelected());
+    }
+
     private void setSimWindowComponentsStatus(boolean enabled) {
         acqDataButton.setEnabled(enabled);
         stateManagerButton.setEnabled(enabled);
         clearDataButton.setEnabled(enabled);
         cancelButton.setEnabled(!enabled);
-        for(Component option : XTPNoptionsPanel.getComponents())
-            option.setEnabled(enabled);
+        setOptionsEnabled(enabled);
         transIntervalSpinner.setEnabled(enabled);
         overlord.getFrame().setEnabled(enabled);
     }
@@ -1863,6 +1862,7 @@ public class HolmesSimXTPN extends JFrame {
      */
     public void resetSimWindow() {
         if(isWorkInProgress()) return;
+        hxTest.setSelected(false);
         clearTransitionsChart();
         clearPlacesChart();
         clearAllData();

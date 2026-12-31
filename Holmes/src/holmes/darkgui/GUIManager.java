@@ -332,7 +332,10 @@ public class GUIManager extends JPanel implements ComponentListener {
 				super.paintTab(g, tabPlacement, rects, tabIndex, iconRect, textRect);
 			}
 		});
-		analysisTabs.add(getQuickSimBox().getCurrentDockWindow().getPanel());
+		JScrollPane quickView = new JScrollPane(getQuickSimBox().getCurrentDockWindow().getPanel());
+		quickView.setBorder(null);
+		quickView.getVerticalScrollBar().setUnitIncrement(20);
+		analysisTabs.add(quickView);
 		analysisTabs.setTabComponentAt(0, new JLabel(lang.getText("GUIM_quicksimTabName")));
 		analysisTabs.add(getT_invBox().getCurrentDockWindow().getPanel());
 		analysisTabs.setTabComponentAt(1, new JLabel(lang.getText("GUIM_tinvTabName")));
@@ -1391,12 +1394,33 @@ public class GUIManager extends JPanel implements ComponentListener {
 		open.run();
 	}
 
+	/** Tylko przy tworzeniu okna. Ponowne otwarcie zachowuje pozycję i rozmiar wybrane przez użytkownika. */
+	private void positionDecompositionTool(JFrame window) {
+		JFrame main = getFrame();
+		GraphicsConfiguration screen = main.getGraphicsConfiguration();
+		Insets insets = main.getToolkit().getScreenInsets(screen);
+		window.setBounds(decompositionBounds(main.getLocation(), window.getSize(), screen.getBounds(), insets));
+	}
+
+	private static Rectangle decompositionBounds(Point origin, Dimension size, Rectangle screen, Insets insets) {
+		int left = screen.x + insets.left;
+		int top = screen.y + insets.top;
+		int right = screen.x + screen.width - insets.right;
+		int bottom = screen.y + screen.height - insets.bottom;
+		int width = Math.min(size.width, right - left);
+		int height = Math.min(size.height, bottom - top);
+		int x = Math.max(left, Math.min(origin.x + 40, right - width));
+		int y = Math.max(top, Math.min(origin.y + 40, bottom - height));
+		return new Rectangle(x, y, width, height);
+	}
+
 	/**
 	 * Metoda tworzy nowe okno analizatora dekompozycji.
 	 */
 	public void createDecompositionWindow() {
 		if (windowsDeco == null && !xtpnDecompositionBlocked()) {
 			windowsDeco = new HolmesDecomposition();
+			positionDecompositionTool(windowsDeco);
 		}
 	}
 
@@ -1406,6 +1430,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	public void createGraphletsWindow() {
 		if (windowsGraphlet == null && !xtpnDecompositionBlocked()) {
 			windowsGraphlet = new HolmesGraphlets();
+			positionDecompositionTool(windowsGraphlet);
 		}
 	}
 
@@ -1424,6 +1449,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	public void createBranchWindow() {
 		if (windowsBranch == null && !xtpnDecompositionBlocked()) {
 			windowsBranch = new HolmesBranchVerticesPrototype();
+			positionDecompositionTool(windowsBranch);
 		}
 	}
 
@@ -1433,6 +1459,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	public void createComparisonnWindow() {
 		if (windowsComp == null && !xtpnDecompositionBlocked()) {
 			windowsComp = new HolmesComparisonModule();
+			positionDecompositionTool(windowsComp);
 		}
 	}
 
@@ -1442,6 +1469,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	public void createReductionWindow() {
 		if (windowReduction == null && !xtpnDecompositionBlocked()) {
 			windowReduction = new HolmesReductionPrototype();
+			positionDecompositionTool(windowReduction);
 		}
 	}
 
