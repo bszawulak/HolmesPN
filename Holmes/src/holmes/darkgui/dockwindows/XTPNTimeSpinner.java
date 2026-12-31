@@ -13,7 +13,6 @@ import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
-import java.text.DecimalFormatSymbols;
 import java.text.ParseException;
 import java.util.function.DoubleConsumer;
 
@@ -35,7 +34,7 @@ final class XTPNTimeSpinner extends JSpinner {
         // Nimbus w wierszu o wysokości 20 px zostawia na cyfry tylko 8 px.
         if (text.getInsets().top + text.getInsets().bottom > 4)
             text.setBorder(BorderFactory.createEmptyBorder(2, 4, 2, 4));
-        text.setFormatterFactory(new DefaultFormatterFactory(new TimeFormatter(maximum)));
+        text.setFormatterFactory(new DefaultFormatterFactory(new XTPNTimeFormatter(maximum)));
         text.setFocusLostBehavior(JFormattedTextField.COMMIT_OR_REVERT);
         // Enter ma usunąć końcowe zera także po wpisaniu tej samej wartości.
         text.addActionListener(event -> text.setValue(getValue()));
@@ -156,35 +155,6 @@ final class XTPNTimeSpinner extends JSpinner {
                 value = actualValue;
                 fireStateChanged();
             }
-        }
-    }
-
-    private static final class TimeFormatter extends JFormattedTextField.AbstractFormatter {
-        private final double maximum;
-        private final char separator = DecimalFormatSymbols.getInstance().getDecimalSeparator() == ',' ? ',' : '.';
-
-        TimeFormatter(double maximum) {
-            this.maximum = maximum;
-        }
-
-        @Override
-        public String valueToString(Object input) {
-            double value = ((Number) input).doubleValue();
-            if (!Double.isFinite(value))
-                return Double.toString(value);
-            return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString().replace('.', separator);
-        }
-
-        @Override
-        public Double stringToValue(String text) throws ParseException {
-            String normalized = text.trim().replace(',', '.');
-            if (normalized.matches("[0-9]+([.][0-9]*)?|[.][0-9]+")) {
-                BigDecimal decimal = new BigDecimal(normalized);
-                double value = decimal.doubleValue();
-                if (value <= maximum && BigDecimal.valueOf(value).compareTo(decimal) == 0)
-                    return value;
-            }
-            throw new ParseException("Invalid xTPN time value", 0);
         }
     }
 }

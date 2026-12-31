@@ -34,6 +34,7 @@ import java.awt.image.BufferedImage;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 
 import javax.swing.*;
@@ -178,6 +179,54 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 		return returnPlaces;
 	}
 	
+	/** Sam metawęzeł nie narzuca rodziny pierwszego miejsca lub tranzycji. */
+	public boolean canInsertNode(boolean xtpn) {
+		return acceptsSimulatorFamily(xtpn)
+				|| getNodes().stream().noneMatch(n -> n instanceof Place || n instanceof Transition);
+	}
+
+	/** Dodaje miejsce logiczne. Dodatkowe lokalizacje tego samego miejsca nie tworzą kolumn. */
+	public boolean appendPlace(Place place) {
+		if (place == null || getNodes().contains(place) || !canInsertNode(place instanceof PlaceXTPN))
+			return false;
+		GlobalNetType previous = getProjectType();
+		if ((previous == GlobalNetType.XTPN) != (place instanceof PlaceXTPN))
+			setProjectType(place instanceof PlaceXTPN ? GlobalNetType.XTPN : GlobalNetType.PN);
+		getNodes().add(place);
+		if (!statesManager.addPlace(place)) {
+			getNodes().remove(getNodes().size() - 1);
+			setProjectType(previous);
+			return false;
+		}
+		ssaManager.addPlace();
+		return true;
+	}
+
+	/** Po sprawdzeniu całego zaznaczenia, przy usuwaniu ostatniej lokalizacji miejsca. */
+	public void removePlaceColumn(int index) {
+		if (!statesManager.removePlace(index))
+			throw new IllegalStateException("Cannot remove state column p" + index);
+		if (!ssaManager.accessSSAmatrix().isEmpty())
+			ssaManager.removePlace(index);
+	}
+
+	/** Indeksy dotyczą miejsc, nie całej listy wierzchołków zawierającej też tranzycje. */
+	public boolean swapPlaces(int first, int second) {
+		var places = getPlaces();
+		if (first == second || first < 0 || second < 0 || first >= places.size() || second >= places.size())
+			return false;
+		int firstNode = getNodes().indexOf(places.get(first));
+		int secondNode = getNodes().indexOf(places.get(second));
+		if (firstNode == secondNode || !statesManager.swapPlaces(first, second))
+			return false;
+		Collections.swap(getNodes(), firstNode, secondNode);
+		for (SSAplacesVector vector : ssaManager.accessSSAmatrix()) {
+			if (vector.getSize() == places.size())
+				Collections.swap(vector.accessVector(), first, second);
+		}
+		return true;
+	}
+
 	/**
 	 * Zwraca liczbę miejsc sieci.
 	 * @return int - liczba miejsc
@@ -937,7 +986,8 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 				restoreMarkingZeroXTPN();
 				return;
 			}
-			accessStatesManager().setNetworkStatePN(accessStatesManager().selectedStatePN);
+			if (!accessStatesManager().setNetworkStatePN(accessStatesManager().selectedStatePN))
+				return;
 
 			for(Transition trans : getTransitions()) {
 				trans.setLaunching(false);
@@ -958,13 +1008,11 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 		}
 	}
 
-	/**
-	 * Wywoływana TYLKO przez restoreMarkingZero(), jeśli ta wykryje elementy XTPN. Jedyny wyjątek to
-	 * dwa wywołania przy tworzeniu nowego miejsca i nowej tranzycji XTPN.
-	 */
+	/** Zresetuj zegary dopiero po pomyślnym przywróceniu wybranego p-stanu. */
 	public void restoreMarkingZeroXTPN() {
 		try {
-			accessStatesManager().replaceNetStateWithSelectedMultiset_M(accessStatesManager().selectedStateXTPN);
+			if (!accessStatesManager().replaceNetStateWithSelectedMultiset_M(accessStatesManager().selectedStateXTPN))
+				return;
 			for(Transition trans : getTransitions()) {
 				if( !(trans instanceof TransitionXTPN)) {
 					overlord.log(lang.getText("LOGentry00350critErr"), "error", true);
@@ -995,11 +1043,11 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	 */
 	public void restoreMarkingZeroFast(ArrayList<Transition> transitions) {
 		try {
-			if(checkIfXTPNpresent()) {
-				accessStatesManager().replaceNetStateWithSelectedMultiset_M(accessStatesManager().selectedStateXTPN);
-			} else {
-				accessStatesManager().setNetworkStatePN(accessStatesManager().selectedStatePN);
-			}
+			boolean restored = checkIfXTPNpresent()
+					? statesManager.replaceNetStateWithSelectedMultiset_M(statesManager.selectedStateXTPN)
+					: statesManager.setNetworkStatePN(statesManager.selectedStatePN);
+			if (!restored)
+				return;
 	
 			for(Transition trans : transitions) {
 				trans.setLaunching(false);
@@ -1094,27 +1142,24 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	}
 
 	/**
-	 * Metoda powoduje usunięcie arkusza GraphPanel o identyfikatorze podanym w
-	 * parametrze. Nie powoduje to jednak usunięcia zawartych na nim wierzchołków
-	 * oraz łuków.
+	 * Usuwa arkusz razem z jego lokalizacjami. Kolumna znika tylko z ostatnią lokalizacją.
 	 * @param sheetID (<b>int</b>) identyfikator który ma zostać usunięty.
 	 * @return (<b>boolean</b>) - true w sytuacji powodzenia operacji usunięcia, gdy GraphPanel o podanym identyfikatorze istniał.
 	 */
 	public boolean removeGraphPanel(int sheetID) {
-		System.out.println("Before deletion:");
-		for (GraphPanel g : getGraphPanels())
-			System.out.println(g);
-		for (Node n : getNodes())
-			System.out.println(n);
-		for (Arc n : getArcs())
-			System.out.println(n);
 		for (Iterator<GraphPanel> gpIterator = getGraphPanels().iterator(); gpIterator.hasNext();)
 			if (gpIterator.next().getSheetId() == sheetID) {
+				boolean removesPlaces = getPlaces().stream().anyMatch(p -> !p.getElementLocations().isEmpty()
+						&& p.getElementLocations().stream().allMatch(el -> el.getSheetID() == sheetID));
+				if (removesPlaces && !statesManager.canChangePlaces())
+					return false;
 				gpIterator.remove();
 				for (Iterator<Node> nodeIterator = getNodes().iterator(); nodeIterator.hasNext();) {
 					Node n = nodeIterator.next();
 					for (ElementLocation el : n.getNodeLocations(sheetID)) {
 						if (!n.removeElementLocation(el)) {
+							if (n instanceof Place)
+								removePlaceColumn(getPlaces().indexOf(n));
 							nodeIterator.remove();
 						}
 						for (Iterator<Arc> j = el.getInArcs().iterator(); j.hasNext(); ) {
@@ -1128,13 +1173,6 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 						}
 					}
 				}
-				System.out.println("After deletion:");
-				for (GraphPanel g : getGraphPanels())
-					System.out.println(g);
-				for (Node n : getNodes())
-					System.out.println(n);
-				for (Arc n : getArcs())
-					System.out.println(n);
 				return true;
 			}
 		return false;

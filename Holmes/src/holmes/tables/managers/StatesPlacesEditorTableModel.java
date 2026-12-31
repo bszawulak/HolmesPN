@@ -7,15 +7,11 @@ import java.util.EventObject;
 
 import javax.swing.table.DefaultTableModel;
 
-import holmes.darkgui.GUIManager;
-import holmes.darkgui.LanguageManager;
 import holmes.windows.managers.HolmesStatesEditor;
 
 public class StatesPlacesEditorTableModel extends DefaultTableModel {
 	@Serial
 	private static final long serialVersionUID = -7416704094839931505L;
-	private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
-	private static final LanguageManager lang = GUIManager.getLanguageManager();
 	private String[] columnNames;
 	private ArrayList<PlaceEditContainer> dataMatrix;
 	private int dataSize;
@@ -60,7 +56,7 @@ public class StatesPlacesEditorTableModel extends DefaultTableModel {
 	 * @param name String - nazwa miejsca
 	 * @param value double - liczba tokenów
 	 */
-	public void addNew(int ID, String name, double value) {
+	public void addNew(int ID, String name, Double value) {
 		PlaceEditContainer row = new PlaceEditContainer();
 		row.ID = ID;
 		row.name = name;
@@ -100,10 +96,12 @@ public class StatesPlacesEditorTableModel extends DefaultTableModel {
 	 * @return Class - typ danych w kolumnie
 	 */
     public Class<?> getColumnClass(int columnIndex) {
-        if (dataMatrix.isEmpty()) {
-            return Object.class;
-        }
-        return getValueAt(0, columnIndex).getClass();
+        return switch (columnIndex) {
+            case 0 -> Integer.class;
+            case 1 -> String.class;
+            case 2 -> Double.class;
+            default -> Object.class;
+        };
     }
     
     /**
@@ -148,27 +146,14 @@ public class StatesPlacesEditorTableModel extends DefaultTableModel {
 	 * @param col int - nr kolumny
 	 */
 	public void setValueAt(Object value, int row, int col) {
-		double newValue;
-		try {
-			if(col == 2) {
-				newValue = Double.parseDouble(value.toString());
-				dataMatrix.get(row).tokens = newValue;
-				boss.changeRealValue(stateVectorIndex, row, newValue);
-			}
-		} catch (Exception ex) {
-			overlord.log(lang.getText("LOGentry00423exception")+"\n"+ex.getMessage(), "error", true);
-		}
+		Integer count = TokenCountEditor.asCount(value);
+		if (count != null && col == 2 && row >= 0 && row < dataSize)
+			boss.changeRealValue(stateVectorIndex, row, count);
 	}
 	
 	public void setQuietlyValueAt(Object value, int row, int col) {
-		double newValue;
-		try {
-			if(col == 2) {
-				newValue = Double.parseDouble(value.toString());
-				dataMatrix.get(row).tokens = newValue;
-			}
-		} catch (Exception ex) {
-			overlord.log(lang.getText("LOGentry00424exception")+"\n"+ex.getMessage(), "error", true);
-		}
+		Integer count = TokenCountEditor.asCount(value);
+		if (count != null && col == 2 && row >= 0 && row < dataSize)
+			dataMatrix.get(row).tokens = count.doubleValue();
 	}
 }

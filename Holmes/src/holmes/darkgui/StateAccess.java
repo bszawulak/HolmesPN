@@ -2,6 +2,7 @@ package holmes.darkgui;
 
 import holmes.petrinet.data.MultisetM;
 import holmes.petrinet.data.PetriNet;
+import holmes.petrinet.elements.PlaceXTPN;
 import holmes.petrinet.simulators.GraphicalSimulator;
 import holmes.petrinet.simulators.QuickSimTools;
 import holmes.petrinet.simulators.xtpn.GraphicalSimulatorXTPN;
@@ -46,18 +47,38 @@ public final class StateAccess {
         return true;
     }
 
-    /** Minimalna kontrola struktury przed zastosowaniem przez manager lub Reset. */
+    /** Wiersz można edytować również po obniżeniu γU poniżej zapisanego wieku. */
     public static boolean readable(MultisetM state, int size) {
-        if (state == null || state.getMultiset_M_Size() != size || state.accessPlacesGammaVector().size() != size)
+        if (state == null || !state.hasDimensions(size))
             return false;
-        for (int p = 0; p < size; p++) {
-            Integer mode = state.accessPlacesGammaVector().get(p);
-            var k = state.accessMultiset_K(p);
-            if (k == null || mode == null || (mode != 0 && mode != 1))
+        for (int p = 0; p < size; p++)
+            if (!state.hasValidCell(p))
                 return false;
-            if (mode == 0 && (k.size() != 1 || k.get(0) == null || !Double.isFinite(k.get(0))
-                    || k.get(0) < 0 || k.get(0) > Integer.MAX_VALUE || k.get(0) != Math.rint(k.get(0))))
-                return false;
+        return true;
+    }
+
+    public static void showProblem(Component parent, String problem) {
+        LanguageManager lang = GUIManager.getLanguageManager();
+        JOptionPane.showMessageDialog(parent, problem.isEmpty() ? lang.getText("HSMwin_entry031") : problem,
+                lang.getText("error"), JOptionPane.ERROR_MESSAGE);
+    }
+
+    /** Wstępne oszacowanie kosztu listy wieku, jej kopii i sortowania. */
+    public static boolean roomForAges(int count) {
+        Runtime runtime = Runtime.getRuntime();
+        long available = runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory();
+        return count >= 0 && count <= Integer.MAX_VALUE - 8 && count * 64L <= available;
+    }
+
+    /** Konwersja γ OFF → ON tworzy osobny wpis dla każdego tokenu. */
+    public static boolean allowGammaChange(PlaceXTPN place, boolean expectedMode, int count, Component parent) {
+        PetriNet project = GUIManager.getDefaultGUIManager().getWorkspace().getProject();
+        if (!allow(project, true, parent) || !project.getPlaces().contains(place)
+                || place.isGammaModeActive() != expectedMode || place.getTokensNumber() != count)
+            return false;
+        if (!expectedMode && !roomForAges(count)) {
+            showProblem(parent, GUIManager.getLanguageManager().getText("SM2_noTokenMemory"));
+            return false;
         }
         return true;
     }
@@ -68,13 +89,22 @@ public final class StateAccess {
             return;
         var states = project.accessStatesManager();
         int id = xtpn ? states.selectedStateXTPN : states.selectedStatePN;
-        int size = project.getPlaces().size();
-        if (id < 0 || (xtpn ? !readable(states.getMultiset_M(id), size)
-                : states.getStatePN(id) == null || states.getStatePN(id).getSize() != size)) {
-            LanguageManager lang = GUIManager.getLanguageManager();
-            JOptionPane.showMessageDialog(parent, lang.getText("HSMwin_entry031"),
-                    lang.getText("error"), JOptionPane.ERROR_MESSAGE);
+        String problem = states.validationProblem(id, xtpn);
+        if (!problem.isEmpty()) {
+            showProblem(parent, problem);
             return;
+        }
+        int changes = xtpn ? states.gammaModeDifferences(id) : 0;
+        if (changes > 0) {
+            LanguageManager lang = GUIManager.getLanguageManager();
+            Object[] options = {lang.getText("HSMwin_entry030op1"), lang.getText("HSMwin_entry030op2")};
+            String message = lang.getText("HSMwin_entry030").formatted(id + 1)
+                    + "\n" + lang.getText("SM2_modes").formatted(changes);
+            int answer = JOptionPane.showOptionDialog(parent, message, lang.getText("HSMwin_entry030t"),
+                    JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
+            if (answer != 0 || !allow(project, true, parent) || project.accessStatesManager() != states
+                    || states.selectedStateXTPN != id || states.gammaModeDifferences(id) != changes)
+                return;
         }
         project.restoreMarkingZero();
     }

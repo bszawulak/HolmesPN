@@ -3,19 +3,23 @@ package holmes.files.io;
 import java.awt.*;
 import java.io.*;
 import java.util.ArrayList;
+import java.util.HashSet;
 
 import javax.swing.*;
 
 import holmes.analyse.SubnetCalculator;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
+import holmes.darkgui.StateAccess;
 import holmes.graphpanel.GraphPanel;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.elements.Arc;
 import holmes.petrinet.elements.ElementLocation;
 import holmes.petrinet.elements.Node;
 import holmes.petrinet.elements.Place;
+import holmes.petrinet.elements.PlaceXTPN;
 import holmes.petrinet.elements.Transition;
+import holmes.petrinet.elements.TransitionXTPN;
 import holmes.petrinet.elements.Arc.TypeOfArc;
 import holmes.petrinet.elements.PetriNetElement.PetriNetElementType;
 import holmes.windows.decompositions.HolmesBranchVerticesPrototype;
@@ -1884,36 +1888,64 @@ public class IOprotocols {
             // Method for deserialization of object
             SubnetCalculator.SubNet sn = (SubnetCalculator.SubNet) in.readObject();
 
-            for (Place p : sn.getSubPlaces()) {
-                p.setTokensNumber(0);
-            }
-
-            for (Node n : sn.getSubNode()) {
-                for (ElementLocation el : n.getElementLocations()) {
-                    el.getPosition().x += x;
-                    el.getPosition().y += y;
-                    el.setSelected(false);
-                }
-                overlord.getWorkspace().getProject().getNodes().add(n);
-
-                if (n.getType() == PetriNetElementType.PLACE) {
-                    overlord.getWorkspace().getProject().accessStatesManager().addPlace((Place)n);
-                }
-                for (Place p : overlord.getWorkspace().getProject().getPlaces()) {
-                    p.setTokensNumber(0);
-                }
-            }
-            for (Arc n : sn.getSubArcs()) {
-                n.setSelected(false);
-                overlord.getWorkspace().getProject().getArcs().add(n);
-            }
-
             in.close();
             file.close();
-
-            System.out.println("Object has been deserialized ");
+            appendSubnet(sn, x, y);
         } catch (ClassNotFoundException | IOException e) {
             overlord.log(lang.getText("LOGentry00204exception")+"\n"+e.getMessage(), "error", true);
         }
+    }
+
+    private void appendSubnet(SubnetCalculator.SubNet subnet, int x, int y) {
+        if (StateAccess.busy()) {
+            StateAccess.warnBusy(null);
+            return;
+        }
+        PetriNet project = overlord.getWorkspace().getProject();
+        var nodes = subnet.getSubNode();
+        if (nodes.isEmpty())
+            return;
+        boolean xtpn = nodes.get(0) instanceof PlaceXTPN || nodes.get(0) instanceof TransitionXTPN;
+        if (!project.canInsertNode(xtpn) || new HashSet<>(nodes).size() != nodes.size()
+                || !java.util.Collections.disjoint(nodes, project.getNodes())
+                || nodes.stream().anyMatch(n -> !(n instanceof Place || n instanceof Transition)
+                        || xtpn != (n instanceof PlaceXTPN || n instanceof TransitionXTPN))) {
+            overlord.log("Incompatible subnet. No nodes were imported.", "error", true);
+            return;
+        }
+        var previous = project.getProjectType();
+        if ((previous == PetriNet.GlobalNetType.XTPN) != xtpn)
+            project.setProjectType(xtpn ? PetriNet.GlobalNetType.XTPN : PetriNet.GlobalNetType.PN);
+        if (!project.accessStatesManager().canChangePlaces()) {
+            project.setProjectType(previous);
+            overlord.log(lang.getText("HSMwin_entry031"), "error", true);
+            return;
+        }
+
+        // Import struktury zeruje wyłącznie miejsca wczytanej podsieci.
+        for (Node node : nodes) {
+            for (ElementLocation el : node.getElementLocations()) {
+                el.getPosition().translate(x, y);
+                el.setSelected(false);
+            }
+            if (node instanceof Place place) {
+                place.setTokensNumber(0);
+                if (place instanceof PlaceXTPN timed)
+                    timed.replaceMultiset(new ArrayList<>());
+                if (!project.appendPlace(place))
+                    throw new IllegalStateException("Cannot append imported place " + place.getName());
+            } else {
+                project.getNodes().add(node);
+                project.accessFiringRatesManager().addTrans();
+            }
+        }
+        for (Arc arc : subnet.getSubArcs()) {
+            arc.setSelected(false);
+            project.getArcs().add(arc);
+        }
+        project.selectProperSimulatorBox(xtpn);
+        overlord.reset.reset2ndOrderData(true);
+        overlord.markNetChange();
+        project.repaintAllGraphPanels();
     }
 }

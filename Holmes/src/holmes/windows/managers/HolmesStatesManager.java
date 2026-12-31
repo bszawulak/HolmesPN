@@ -151,12 +151,26 @@ public class HolmesStatesManager extends JDialog {
 		return row >= 0 && row < (xtpn ? statesManager.accessStateMatrixXTPN().size() : statesManager.accessStateMatrix().size());
 	}
 
-	/** Nie stosuj części wektora, jeśli np. w klasycznym K brakuje jedynej liczby tokenów. */
+	private boolean saved(boolean success) {
+		if (!success)
+			StateAccess.showProblem(this, statesManager.captureProblem(xtpn));
+		return success;
+	}
+
+	private boolean canApply(int row) {
+		String problem = statesManager.validationProblem(row, xtpn);
+		if (problem.isEmpty())
+			return true;
+		StateAccess.showProblem(this, problem);
+		return false;
+	}
+
+	/** Edycja umożliwia poprawienie wieku po obniżeniu γU. */
 	private boolean checkState(int row) {
 		if (!validRow(row))
 			return false;
 		if (xtpn ? StateAccess.readable(statesManager.getMultiset_M(row), places.size())
-				: statesManager.getStatePN(row).getSize() == places.size())
+				: statesManager.getStatePN(row) != null && statesManager.getStatePN(row).getSize() == places.size())
 			return true;
 		JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry031"), lang.getText("error"), JOptionPane.ERROR_MESSAGE);
 		return false;
@@ -295,6 +309,7 @@ public class HolmesStatesManager extends JDialog {
 		StatesPlacesTableRenderer tableRendererPN = new StatesPlacesTableRenderer(statesTablePN);
 		statesTablePN.setDefaultRenderer(Object.class, tableRendererPN);
 		statesTablePN.setDefaultRenderer(Double.class, tableRendererPN);
+		statesTablePN.setDefaultEditor(Double.class, new holmes.tables.managers.TokenCountEditor());
 		
 		statesTablePN.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
     	statesTablePN.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
@@ -340,11 +355,12 @@ public class HolmesStatesManager extends JDialog {
 			} catch (Exception e) {
 				overlord.log(lang.getText("LOGentryLNGexc")+" "+"HSMwin_entry010", "error", true);
 			}
+			if (!canApply(selected))
+				return;
 			int n = JOptionPane.showOptionDialog(this,
 					strB, lang.getText("HSMwin_entry010t"), JOptionPane.YES_NO_OPTION,
 							JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, false) && checkState(selected)) {
-				statesManager.setNetworkStatePN(selected);
+			if (confirmed(n, false) && statesManager.setNetworkStatePN(selected)) {
 				tableModelPN.setSelected(selected);
 				pn.repaintAllGraphPanels();
 				tableModelPN.fireTableRowsUpdated(0, tableModelPN.getRowCount() - 1);
@@ -367,8 +383,7 @@ public class HolmesStatesManager extends JDialog {
 							lang.getText("HSMwin_entry012"),
 							lang.getText("HSMwin_entry012t"), JOptionPane.YES_NO_OPTION,
 							JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, false)) {
-				statesManager.addCurrentStatePN();
+			if (confirmed(n, false) && saved(statesManager.addCurrentStatePN())) {
 				reload(statesManager.accessStateMatrix().size() - 1);
 				overlord.markNetChange();
 			}
@@ -389,8 +404,7 @@ public class HolmesStatesManager extends JDialog {
 							lang.getText("HSMwin_entry014"),
 							lang.getText("HSMwin_entry014t"), JOptionPane.YES_NO_OPTION,
 							JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, false)) {
-				statesManager.addNewCleanStatePN();
+			if (confirmed(n, false) && saved(statesManager.addNewCleanStatePN())) {
 				reload(statesManager.accessStateMatrix().size() - 1);
 				overlord.markNetChange();
 			}
@@ -481,7 +495,8 @@ public class HolmesStatesManager extends JDialog {
 		if (!confirmed(n, false) || !validRow(selected))
 			return;
 
-		statesManager.removeStatePN(selected);
+		if (!statesManager.removeStatePN(selected))
+			return;
 		reload(statesManager.selectedStatePN);
 		overlord.markNetChange();
 	}
@@ -501,10 +516,9 @@ public class HolmesStatesManager extends JDialog {
 		int n = JOptionPane.showOptionDialog(this,
 				strB, lang.getText("HSMwin_entry024t"), JOptionPane.YES_NO_OPTION,
 						JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-		if (!confirmed(n, false) || !checkState(selected))
+		if (!confirmed(n, false) || !validRow(selected) || !saved(statesManager.replaceStoredStateWithNetStatePN(selected)))
 			return;
 
-		statesManager.replaceStoredStateWithNetStatePN(selected);
 		reload(selected);
 		overlord.markNetChange();
 	}
@@ -538,9 +552,8 @@ public class HolmesStatesManager extends JDialog {
     		StatePlacesVector psVector = statesManager.getStatePN(row);
     		rowVector.add("m0("+(row+1)+")");
     		
-    		for(int p=0; p<psVector.getSize(); p++) {
-    			rowVector.add(""+psVector.getTokens(p));
-        	}
+			for (int p = 0; p < places.size(); p++)
+				rowVector.add(psVector == null || p >= psVector.getSize() ? null : String.valueOf(psVector.accessVector().get(p)));
     		tableModelPN.addNew(rowVector);
     	}
     	
@@ -584,9 +597,9 @@ public class HolmesStatesManager extends JDialog {
 		if (!canEdit(false) || !validRow(row) || column < 2 || column >= places.size() + 2)
 			return;
 		StatePlacesVector state = statesManager.getStatePN(row);
-		if (column - 2 >= state.getSize())
+		if (state == null || column - 2 >= state.getSize() || !P_StateManager.validCount(value))
 			return;
-		if (Double.isFinite(value) && value >= 0 && value <= Integer.MAX_VALUE && state.getTokens(column - 2) != value) {
+		if (state.accessVector().get(column - 2) == null || state.getTokens(column - 2) != value) {
 			state.setTokens(column - 2, value);
 			overlord.markNetChange();
 		}
@@ -675,10 +688,15 @@ public class HolmesStatesManager extends JDialog {
 			} catch (Exception e) {
 				overlord.log(lang.getText("LOGentryLNGexc")+" "+"HSMwin_entry030", "error", true);
 			}
+			if (!canApply(selected))
+				return;
+			int changes = statesManager.gammaModeDifferences(selected);
+			if (changes > 0)
+				strB += "\n" + lang.getText("SM2_modes").formatted(changes);
 			int n = JOptionPane.showOptionDialog(this,
 					strB, lang.getText("HSMwin_entry030t"), JOptionPane.YES_NO_OPTION,
 					JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, true) && checkState(selected)) {
+			if (confirmed(n, true) && statesManager.gammaModeDifferences(selected) == changes) {
 				boolean status = statesManager.replaceNetStateWithSelectedMultiset_M(selected);
 				if(status) {
 					tableModelXTPN.setSelected(selected);
@@ -708,8 +726,7 @@ public class HolmesStatesManager extends JDialog {
 					lang.getText("HSMwin_entry033"),
 					lang.getText("HSMwin_entry033t"), JOptionPane.YES_NO_OPTION,
 					JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, true)) {
-				statesManager.createNewMultiset_M_basedOnNet();
+			if (confirmed(n, true) && saved(statesManager.createNewMultiset_M_basedOnNet())) {
 				reload(statesManager.accessStateMatrixXTPN().size() - 1);
 				overlord.markNetChange();
 			}
@@ -730,8 +747,7 @@ public class HolmesStatesManager extends JDialog {
 					lang.getText("HSMwin_entry035"),
 					lang.getText("HSMwin_entry035t"), JOptionPane.YES_NO_OPTION,
 					JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, true)) {
-				statesManager.addNewCleanMultiset_M();
+			if (confirmed(n, true) && saved(statesManager.addNewCleanMultiset_M())) {
 				reload(statesManager.accessStateMatrixXTPN().size() - 1);
 				overlord.markNetChange();
 			}
@@ -827,7 +843,8 @@ public class HolmesStatesManager extends JDialog {
 		if (!confirmed(n, true) || !validRow(selected))
 			return;
 
-		statesManager.removeMultiset_M(selected);
+		if (!statesManager.removeMultiset_M(selected))
+			return;
 		reload(statesManager.selectedStateXTPN);
 		overlord.markNetChange();
 	}
@@ -855,7 +872,8 @@ public class HolmesStatesManager extends JDialog {
 		if (!confirmed(n, true) || !validRow(selected))
 			return;
 
-		statesManager.replaceStoredMultiset_M_withCurrentNetState(selected);
+		if (!saved(statesManager.replaceStoredMultiset_M_withCurrentNetState(selected)))
+			return;
 		reload(selected);
 		overlord.markNetChange();
 	}
@@ -881,9 +899,12 @@ public class HolmesStatesManager extends JDialog {
 			for (int p = 0; p < places.size(); p++) {
 				if (!valid)
 					rowVector.add("?");
-				else if (multisetM.isPlaceStoredAsGammaActive(p))
-					rowVector.add(Integer.toString(multisetM.accessMultiset_K(p).size()));
-				else
+				else if (multisetM.isPlaceStoredAsGammaActive(p)) {
+					var ages = multisetM.accessMultiset_K(p);
+					var place = (holmes.petrinet.elements.PlaceXTPN) places.get(p);
+					boolean tooOld = ages.stream().anyMatch(age -> !P_StateManager.validAge(age, place));
+					rowVector.add((tooOld ? "! " : "") + ages.size());
+				} else
 					rowVector.add(multisetM.accessMultiset_K(p).get(0).intValue() + " (C)");
 			}
 			tableModelXTPN.addNew(rowVector);

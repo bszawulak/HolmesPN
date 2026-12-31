@@ -1571,7 +1571,7 @@ public class LangEngDafaultDB {
         defaultEnglish.put("LOGentry00340exception","Exception (1000140): NetSimulationDataCore.saveDataSets() failed:");
 
         //P_StateManager:
-        defaultEnglish.put("PSM_entry001","Default first (0) working state for current net.");
+        defaultEnglish.put("PSM_entry001","Default initial state.");
         defaultEnglish.put("LOGentry00341critErr","Critical error (2000019) P_StateManager.removePlace() failed. Critical error: invalid place index (%d) in states matrix.");
         defaultEnglish.put("LOGentry00342critErr","Critical error (2000020) P_StateManager.removePlace() failed. Critical error: invalid XTPN place index (%d) in XTPN states matrix.");
         defaultEnglish.put("LOGentry00343critErr","Critical error (2000021) P_StateManager.createNewMultiset_M_basedOnNet() failed. Critical error: wrong place object.");
@@ -3660,6 +3660,21 @@ public class LangEngDafaultDB {
         defaultEnglish.put("HXTwin_entry020","Tokens:");
         defaultEnglish.put("HXTwin_entry021","Error, multiset size and variable tokenNumber missmatch for place p_");
         defaultEnglish.put("HXTwin_entry022","Error, classical place tokens number in a multiset at .get(0) and variable tokenNumber missmatch for place p_");
+        defaultEnglish.put("SM2_refreshPlaces","Refresh the places table before swapping places.");
+        defaultEnglish.put("SM2_noAverage","No sample. Automatic BASIC simulation requires an idle PN with places, transitions and a marking matching the selected row.");
+        defaultEnglish.put("SM2_ageError","p%d has a token aged %s. Allowed ages are 0 to %s (γU), inclusive. Correct the age or the place limit.");
+        defaultEnglish.put("SM2_inconsistent","p%d has inconsistent token data. Check the count, ages and γ mode.");
+        defaultEnglish.put("SM2_countError","p%d requires a non-negative whole number of tokens within the integer range.");
+        defaultEnglish.put("SM2_cellError","Invalid token data or γ mode for p%d. Check the saved state.");
+        defaultEnglish.put("SM2_modes","This will also restore γ mode (on/off) for %d place(s). The γ limits will stay unchanged.");
+        defaultEnglish.put("SM2_tokenAge","Enter a token age from 0 to %s, inclusive. Use a decimal point or comma.");
+        defaultEnglish.put("SM2_tokenCount","Enter a whole number from %d to %d, inclusive.");
+        defaultEnglish.put("SM2_tokenInput","Invalid token value");
+        defaultEnglish.put("SM2_tokenAddOne","Add one token with the age entered in New.");
+        defaultEnglish.put("SM2_tokenAddMany","Use New as the number of tokens to add. Each new token starts at age 0.");
+        defaultEnglish.put("SM2_classicalAddOne","Add one token regardless of the number in New.");
+        defaultEnglish.put("SM2_classicalAddMany","Add the number of tokens entered in New.");
+        defaultEnglish.put("SM2_noTokenMemory","Not enough memory to add this many timed tokens. Try a smaller number.");
 
         //generalPurposeTags:
         defaultEnglish.put("add","Add");

@@ -2,6 +2,7 @@ package holmes.petrinet.subnets;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
+import holmes.darkgui.StateAccess;
 import holmes.graphpanel.GraphPanel;
 import holmes.petrinet.data.IdGenerator;
 import holmes.petrinet.data.PetriNet;
@@ -984,7 +985,8 @@ public class SubnetsControl {
 	public void clearAllMetaArcs(Node node, int subnet) {
 		ArrayList<MetaNode> metanodes = overlord.getWorkspace().getProject().getMetaNodes();
 		MetaNode meta = SubnetsTools.getMetaForSubnet(metanodes, subnet);
-		
+		if (meta == null) // Podczas zamykania arkusza metawęzeł może już nie istnieć.
+			return;
 		meta.removeAllInConnectionsWith(node);
 		meta.removeAllOutConnectionsWith(node);
 	}
@@ -1322,6 +1324,15 @@ public class SubnetsControl {
 	 * @param metaNode MetaNode - meta-węzeł reprezentujący podsieć do usunięcia
 	 */
 	public void deleteSubnet(MetaNode metaNode) {
+		// Sprawdź całą operację przed usunięciem pierwszego węzła, również dla zagnieżdżonych podsieci.
+		if (StateAccess.busy()) {
+			StateAccess.warnBusy(null);
+			return;
+		}
+		if (!overlord.getWorkspace().getProject().accessStatesManager().canChangePlaces()) {
+			overlord.log(lang.getText("HSMwin_entry031"), "error", true);
+			return;
+		}
 		WorkspaceSheet subnetSheet = overlord.getWorkspace().getSheetById(metaNode.getRepresentedSheetID());
 
 		for (ElementLocation location : getSubnetElementLocations(metaNode.getRepresentedSheetID())) {

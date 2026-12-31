@@ -1,6 +1,7 @@
 package holmes.windows.xtpn;
 
 import holmes.darkgui.GUIManager;
+import holmes.darkgui.StateAccess;
 import holmes.darkgui.LanguageManager;
 import holmes.darkgui.holmesInterface.HolmesRoundedButton;
 import holmes.graphpanel.GraphPanel;
@@ -22,24 +23,26 @@ public class HolmesNodeInfoXTPNactions {
     }
 
 
-    public void buttonGammaModeSwitch(ActionEvent e, PlaceXTPN place, HolmesRoundedButton tokensWindowButton, HolmesRoundedButton gammaVisibilityButton) {
+    public void buttonGammaModeSwitch(ActionEvent e, PlaceXTPN place, HolmesRoundedButton gammaVisibilityButton) {
         HolmesRoundedButton button = (HolmesRoundedButton) e.getSource();
         int tokensNum = place.getTokensNumber();
+        if (!StateAccess.allowGammaChange(place, place.isGammaModeActive(), tokensNum, button))
+            return;
         if (place.isGammaModeActive()) {
             //zapytać czy wyłączyć, konwersja kasowanie arrayListy
             String[] options = {lang.getText("HNIXTPNAwin_entry001op1"), lang.getText("HNIXTPNAwin_entry001op2")}; //Reduce to classical place, Stay as XTPN
             int answer = JOptionPane.showOptionDialog(null, lang.getText("HNIXTPNAwin_entry001a")+tokensNum
                             +lang.getText("HNIXTPNAwin_entry001b"),
                     lang.getText("HNIXTPNAwin_entry001t"),
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
 
-            if (answer == 0) { //redukcja do klasycznego miejsca
+            if (answer == 0 && StateAccess.allowGammaChange(place, true, tokensNum, button)) { //redukcja do klasycznego miejsca
                 button.setNewText(lang.getText("HNIXTPNAwin_entry002")); //Gamma: OFF
                 button.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
                 place.transformXTPNintoPNpace();
+                overlord.markNetChange();
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
                 button.setFocusPainted(false);
-                tokensWindowButton.setEnabled(false);
                 gammaVisibilityButton.setEnabled(false);
             }
         } else {
@@ -48,15 +51,15 @@ public class HolmesNodeInfoXTPNactions {
             int answer = JOptionPane.showOptionDialog(null, lang.getText("HNIXTPNAwin_entry003a")
                             +tokensNum+lang.getText("HNIXTPNAwin_entry003b"),
                     lang.getText("HNIXTPNAwin_entry003t"),
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
             //cancel
-            if (answer == 0) { //transformacja PN -> XTPN
+            if (answer == 0 && StateAccess.allowGammaChange(place, false, tokensNum, button)) { //transformacja PN -> XTPN
                 button.setNewText(lang.getText("HNIXTPNAwin_entry004")); //Gamma: ON
                 button.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
                 place.transformIntoXTPNplace();
+                overlord.markNetChange();
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
                 button.setFocusPainted(false);
-                tokensWindowButton.setEnabled(true);
                 gammaVisibilityButton.setEnabled(true);
             }
         }

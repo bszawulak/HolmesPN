@@ -388,7 +388,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
             buttonGammaMode.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
         }
         buttonGammaMode.addActionListener(e -> {
-            action.buttonGammaModeSwitch(e, thePlace, tokensWindowButton, gammaVisibilityButton);
+            action.buttonGammaModeSwitch(e, thePlace, gammaVisibilityButton);
             action.reselectElement(eLocation);
         });
         infoPanel.add(buttonGammaMode);
@@ -519,9 +519,6 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
         tokensWindowButton.setMargin(new Insets(0, 0, 0, 0));
         tokensWindowButton.setBounds(infPanelX+80, infPanelY, 100, 25);
-        if(!thePlace.isGammaModeActive()) {
-            tokensWindowButton.setEnabled(false);
-        }
         tokensWindowButton.addActionListener(actionEvent -> new HolmesXTPNtokens(thePlace, this, thePlace.accessMultiset(), thePlace.isGammaModeActive()));
         infoPanel.add(tokensWindowButton);
 

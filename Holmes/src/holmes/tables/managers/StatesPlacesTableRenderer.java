@@ -9,6 +9,7 @@ import javax.swing.JLabel;
 import javax.swing.JTable;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.TableCellRenderer;
+import holmes.petrinet.data.P_StateManager;
 
 /**
  * Klasa obiektu rysującego tablicę stanów sieci (klasyczna).
@@ -70,11 +71,10 @@ public class StatesPlacesTableRenderer implements TableCellRenderer {
     	if(selectedRow == row)
     		oLabel.setBackground(Color.lightGray);
 
-    	if(value instanceof Double) {
-            value = formatter.format(value);
-        }
-    	
-    	oLabel.setText(value.toString());
+		if (value instanceof Double n)
+			value = P_StateManager.validCount(n) ? formatter.format(n) : "! " + n;
+
+		oLabel.setText(value == null ? "?" : value.toString());
         return oLabel;
 
 	    //return renderer;

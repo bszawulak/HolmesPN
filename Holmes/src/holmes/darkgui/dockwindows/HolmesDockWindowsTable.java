@@ -569,8 +569,10 @@ public class HolmesDockWindowsTable extends JPanel {
                         JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
                 if (n == 0 && components.contains(saveButton) && !GUIManager.isXTPN_simMode()
                         && StateAccess.allow(project, false, saveButton)) {
-                    project.accessStatesManager().addCurrentStatePN();
-                    overlord.markNetChange();
+                    if (project.accessStatesManager().addCurrentStatePN())
+                        overlord.markNetChange();
+                    else
+                        StateAccess.showProblem(saveButton, project.accessStatesManager().captureProblem(false));
                 }
             });
             components.add(saveButton);
@@ -908,11 +910,12 @@ public class HolmesDockWindowsTable extends JPanel {
                         lang.getText("HDWT_entry028XTPNsim_1"), lang.getText("HDWT_entry028XTPNsim_1t"), JOptionPane.YES_NO_OPTION,
                         JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
                 if (n == 0 && components.contains(storeButton) && canUseXTPNControls()
-                        && StateAccess.allow(project, true, storeButton)
-                        && project.accessStatesManager().getMultiset_M(0) != null) {
+                        && StateAccess.allow(project, true, storeButton)) {
                     // Skrót Store dotyczy zawsze pierwszego zapisu. Reset korzysta z wybranego.
-                    project.accessStatesManager().replaceStoredMultiset_M_withCurrentNetState(0);
-                    overlord.markNetChange();
+                    if (project.accessStatesManager().replaceStoredMultiset_M_withCurrentNetState(0))
+                        overlord.markNetChange();
+                    else
+                        StateAccess.showProblem(storeButton, project.accessStatesManager().captureProblem(true));
                 }
             });
             components.add(storeButton);
@@ -2042,10 +2045,12 @@ public class HolmesDockWindowsTable extends JPanel {
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
         tokensWindowButton.setMargin(new Insets(0, 0, 0, 0));
         tokensWindowButton.setBounds(columnA_posX, columnB_Y += 40, 90, 40);
-        if (!place.isGammaModeActive()) {
-            tokensWindowButton.setEnabled(false);
-        }
-        tokensWindowButton.addActionListener(actionEvent -> new HolmesXTPNtokens((PlaceXTPN) element, null, place.accessMultiset(), place.isGammaModeActive()));
+        PetriNet tokenProject = overlord.getWorkspace().getProject();
+        tokensWindowButton.addActionListener(actionEvent -> {
+            if (element == place && tokenProject.getPlaces().contains(place)
+                    && StateAccess.allow(tokenProject, true, tokensWindowButton))
+                new HolmesXTPNtokens(place, null, place.accessMultiset(), place.isGammaModeActive());
+        });
         components.add(tokensWindowButton);
 
         // XTPN-place przycisk dodania tokenu XTPN
@@ -2054,23 +2059,22 @@ public class HolmesDockWindowsTable extends JPanel {
         add0tokenButton.setMargin(new Insets(0, 0, 0, 0));
         add0tokenButton.setBounds(columnB_posX, columnB_Y, 90, 40);
         if (place.isGammaModeActive()) {
-            add0tokenButton.setText(lang.getText("HDWT_entry073XTPNplaceTokens"));
+            add0tokenButton.setNewText(lang.getText("HDWT_entry073XTPNplaceTokens"));
             add0tokenButton.setBackground(Color.GREEN);
         } else {
-            add0tokenButton.setText(lang.getText("HDWT_entry074XTPNplaceTokens"));
+            add0tokenButton.setNewText(lang.getText("HDWT_entry074XTPNplaceTokens"));
             add0tokenButton.setBackground(null);
         }
         add0tokenButton.addActionListener(e -> {
-            if (doNotUpdate)
+            if (doNotUpdate || element != place || !tokenProject.getPlaces().contains(place)
+                    || !StateAccess.allow(tokenProject, true, add0tokenButton) || place.getTokensNumber() == Integer.MAX_VALUE)
                 return;
-            JButton button = (JButton) e.getSource();
-
             place.addTokens_XTPN(1, 0.0);
-
-            overlord.getWorkspace().getProject().repaintAllGraphPanels();
-            button.setFocusPainted(false);
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
+            overlord.markNetChange();
+            tokenProject.repaintAllGraphPanels();
+            add0tokenButton.setFocusPainted(false);
+            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(overlord.IDtoIndex(location.getSheetID()));
+            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(location);
         });
         components.add(add0tokenButton);
 
@@ -2081,34 +2085,27 @@ public class HolmesDockWindowsTable extends JPanel {
         remove0tokenButton.setMargin(new Insets(0, 0, 0, 0));
         remove0tokenButton.setBounds(columnB_posX + 90, columnB_Y, 90, 40);
         if (place.isGammaModeActive()) {
-            remove0tokenButton.setText(lang.getText("HDWT_entry076XTPNplaceTokens"));
+            remove0tokenButton.setNewText(lang.getText("HDWT_entry076XTPNplaceTokens"));
         } else {
-            remove0tokenButton.setText(lang.getText("HDWT_entry077XTPNplaceTokens"));
+            remove0tokenButton.setNewText(lang.getText("HDWT_entry077XTPNplaceTokens"));
         }
         remove0tokenButton.addActionListener(e -> {
-            if (doNotUpdate)
+            if (doNotUpdate || element != place || !tokenProject.getPlaces().contains(place)
+                    || !StateAccess.allow(tokenProject, true, remove0tokenButton) || place.getTokensNumber() <= 0)
                 return;
-            JButton button = (JButton) e.getSource();
-
             if (place.isGammaModeActive()) {
-                int size = place.accessMultiset().size();
-                if (size > 0) {
-                    double lastToken = place.accessMultiset().get(size - 1);
-                    if (lastToken == 0.0) {
-                        place.accessMultiset().remove(size - 1);
-                        place.addTokensNumber(-1);
-                    }
-                }
+                int index = place.accessMultiset().lastIndexOf(0.0);
+                if (index < 0)
+                    return;
+                place.removeTokenByID_XTPN(index);
             } else {
-                int tokens = place.getTokensNumber();
-                if (tokens > 0)
-                    place.addTokensNumber(-1);
+                place.addTokensNumber(-1);
             }
-
-            overlord.getWorkspace().getProject().repaintAllGraphPanels();
-            button.setFocusPainted(false);
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
+            overlord.markNetChange();
+            tokenProject.repaintAllGraphPanels();
+            remove0tokenButton.setFocusPainted(false);
+            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(overlord.IDtoIndex(location.getSheetID()));
+            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(location);
         });
         components.add(remove0tokenButton);
 

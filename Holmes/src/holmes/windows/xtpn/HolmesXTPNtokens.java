@@ -2,18 +2,18 @@ package holmes.windows.xtpn;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
+import holmes.darkgui.dockwindows.XTPNTimeFormatter;
 import holmes.darkgui.holmesInterface.HolmesRoundedButton;
 import holmes.darkgui.StateAccess;
+import holmes.petrinet.data.P_StateManager;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.elements.PlaceXTPN;
 import holmes.utilities.Tools;
 import holmes.windows.xtpn.managers.HolmesStatesEditorXTPN;
 
 import javax.swing.*;
+import javax.swing.text.DefaultFormatterFactory;
 import java.awt.*;
-import java.math.RoundingMode;
-import java.text.DecimalFormat;
-import java.text.NumberFormat;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -34,13 +34,15 @@ public class HolmesXTPNtokens extends JDialog {
     private final boolean isGammaPlace;
     private final ArrayList<Double> multisetK;
     private boolean refreshing;
-    private JComboBox<String> tokensComboBox;
+    private JComboBox<Integer> tokensComboBox;
     private JLabel tokensNoLabel; //liczba tokenów
     private JLabel idTokenLabel; //ID tokenu
     private JFormattedTextField tokenValueTextField; //pole z aktualną wartością tokeny
     private HolmesRoundedButton changeTokenValueButton; //zatwierdzenie zmiany wartości
     private HolmesRoundedButton removeTokenValueButton; //usunięcie wartości
     private JFormattedTextField addNewTextField; //nowa wartość możliwa do dodania jako token
+    private HolmesRoundedButton addNewTokenButton;
+    private HolmesRoundedButton addMultipleTokensButton;
     private HolmesRoundedButton clearAllButton; //czyszczenie multizbioru
 
     /** Zachowuje dotychczasową sygnaturę dla panelu i okna informacji o węźle. */
@@ -80,11 +82,26 @@ public class HolmesXTPNtokens extends JDialog {
     }
 
     private boolean canWrite(Component owner) {
-        if (!StateAccess.allow(project, true, owner) || !project.getPlaces().contains(place))
+        if (!StateAccess.allow(project, true, owner) || place == null || multisetK == null)
             return false;
-        if (stored)
-            return isGammaPlace || multisetK.size() == 1;
-        return place.isGammaModeActive() == isGammaPlace && place.accessMultiset() == multisetK;
+        var places = project.getPlaces();
+        int index = places.indexOf(place);
+        if (index < 0)
+            return false;
+        if (stored) {
+            // Wiersz mógł zostać zastąpiony podczas potwierdzenia. Porównuj obiekty list, nie ich zawartość.
+            if (multisetK == place.accessMultiset())
+                return false;
+            for (var state : project.accessStatesManager().accessStateMatrixXTPN()) {
+                if (state != null && state.accessMultiset_K(index) == multisetK)
+                    return state.hasDimensions(places.size()) && state.hasValidCell(index)
+                            && state.isPlaceStoredAsGammaActive(index) == isGammaPlace;
+            }
+            return false;
+        }
+        return place.isGammaModeActive() == isGammaPlace && place.accessMultiset() == multisetK
+                && (isGammaPlace ? place.getTokensNumber() == multisetK.size() && !multisetK.contains(null)
+                                 : place.getTokensNumber() >= 0 && multisetK.isEmpty());
     }
 
     /**
@@ -120,6 +137,20 @@ public class HolmesXTPNtokens extends JDialog {
         int comboPanelY = 0;
 
         tokensComboBox = new JComboBox<>();
+        tokensComboBox.setPrototypeDisplayValue(0);
+        XTPNTimeFormatter display = new XTPNTimeFormatter(Double.MAX_VALUE);
+        tokensComboBox.setRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                                     boolean selected, boolean focus) {
+                String label = "";
+                if (isGammaPlace && value instanceof Integer id && id >= 0 && id < multisetK.size()) {
+                    double age = multisetK.get(id);
+                    label = (P_StateManager.validAge(age, place) ? "" : "! ") + "(κ" + id + ")  "
+                            + display.valueToString(age);
+                }
+                return super.getListCellRendererComponent(list, label, index, selected, focus);
+            }
+        });
         tokensComboBox.setLocation(comboPanelX +10, comboPanelY+=20);
         tokensComboBox.setSize(180, 20);
         tokensComboBox.setMaximumRowCount(10);
@@ -142,13 +173,7 @@ public class HolmesXTPNtokens extends JDialog {
         comboPanel.add(idTokenLabel);
 
         // pole wartości tokenu
-        NumberFormat formatter = DecimalFormat.getInstance();
-        formatter.setMinimumFractionDigits(1);
-        formatter.setMaximumFractionDigits(place.getFractionForPlaceXTPN());
-        formatter.setRoundingMode(RoundingMode.HALF_UP);
-
-        tokenValueTextField = new JFormattedTextField(formatter);
-        tokenValueTextField.setValue(0.0);
+        tokenValueTextField = timeField(0.0);
         tokenValueTextField.setBounds(comboPanelX+50, comboPanelY, 100, 20);
         comboPanel.add(tokenValueTextField);
 
@@ -163,7 +188,7 @@ public class HolmesXTPNtokens extends JDialog {
             if (!canWrite(this) || !isGammaPlace || selected < 0 || selected >= multisetK.size())
                 return;
             try {
-                double val = number(tokenValueTextField);
+                double val = age(tokenValueTextField);
                 if (multisetK.get(selected) == val)
                     return;
                 if (stored) {
@@ -174,7 +199,7 @@ public class HolmesXTPNtokens extends JDialog {
                 }
                 changed(multisetK.indexOf(val));
             } catch (ParseException ex) {
-                invalidNumber("HXTwin_entry008", tokenValueTextField);
+                invalidAge(tokenValueTextField);
             }
         });
         comboPanel.add(changeTokenValueButton);
@@ -210,25 +235,25 @@ public class HolmesXTPNtokens extends JDialog {
         comboPanel.add(addNewLabel);
 
         // pole dodawania nowego tokenu
-        addNewTextField = new JFormattedTextField(formatter);
-        addNewTextField.setValue(0.0);
+        addNewTextField = timeField(isGammaPlace ? 0.0 : 1.0);
         addNewTextField.setBounds(comboPanelX+50, comboPanelY, 100, 20);
         comboPanel.add(addNewTextField);
 
         //potwierdzenie dodania nowego tokenu
         //przycisk dodania tokeny z nową wartością
-        HolmesRoundedButton addNewTokenButton = new HolmesRoundedButton(lang.getText("HXTwin_entry014") //Add new token
+        addNewTokenButton = new HolmesRoundedButton(lang.getText("HXTwin_entry014") //Add new token
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
         addNewTokenButton.setBounds(comboPanelX+150, comboPanelY-5, 100, 30);
         addNewTokenButton.setMargin(new Insets(0, 0, 0, 0));
         addNewTokenButton.setFocusPainted(false);
+        addNewTokenButton.setToolTipText(lang.getText(isGammaPlace ? "SM2_tokenAddOne" : "SM2_classicalAddOne"));
         addNewTokenButton.addActionListener(e -> {
             if (!canWrite(this))
                 return;
             try {
-                addTokens(1, isGammaPlace ? number(addNewTextField) : 0.0);
+                addTokens(1, isGammaPlace ? age(addNewTextField) : 0.0);
             } catch (ParseException ex) {
-                invalidNumber("HXTwin_entry015", addNewTextField);
+                invalidAge(addNewTextField);
             }
         });
         comboPanel.add(addNewTokenButton);
@@ -238,36 +263,39 @@ public class HolmesXTPNtokens extends JDialog {
         clearAllButton.setMargin(new Insets(0, 0, 0, 0));
         clearAllButton.setBounds(comboPanelX+10, comboPanelY+25, 120, 30);
         clearAllButton.addActionListener(e -> {
-            if (!canWrite(this) || !isGammaPlace || multisetK.isEmpty())
+            if (!canWrite(this) || count() == 0)
                 return;
             int answer = JOptionPane.showConfirmDialog(this, lang.getText("HXTwin_entry017"),
                     lang.getText("warning"), JOptionPane.YES_NO_OPTION);
             if (answer != JOptionPane.YES_OPTION || !canWrite(this))
                 return;
-            multisetK.clear();
+            if (isGammaPlace)
+                multisetK.clear();
+            else if (stored)
+                multisetK.set(0, 0.0);
             if (!stored)
                 place.setTokensNumber(0);
             changed(0);
         });
         comboPanel.add(clearAllButton);
 
-        HolmesRoundedButton addMultipleTokensButton = new HolmesRoundedButton(lang.getText("HXTwin_entry018") //Add #[New] tokens
+        addMultipleTokensButton = new HolmesRoundedButton(lang.getText("HXTwin_entry018") //Add #[New] tokens
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
         addMultipleTokensButton.setBounds(comboPanelX+130, comboPanelY+25, 120, 30);
         addMultipleTokensButton.setMargin(new Insets(0, 0, 0, 0));
         addMultipleTokensButton.setFocusPainted(false);
+        addMultipleTokensButton.setToolTipText(lang.getText(isGammaPlace ? "SM2_tokenAddMany" : "SM2_classicalAddMany"));
         addMultipleTokensButton.addActionListener(e -> {
             if (!canWrite(this))
                 return;
             try {
-                double amount = Math.max(1.0, number(addNewTextField));
-                if (amount > Integer.MAX_VALUE || amount != Math.rint(amount)) {
-                    invalidNumber("HXTwin_entry019", addNewTextField);
-                    return;
-                }
+                addNewTextField.commitEdit();
+                double amount = ((Number) addNewTextField.getValue()).doubleValue();
+                if (!P_StateManager.validCount(amount))
+                    throw new ParseException(addNewTextField.getText(), 0);
                 addTokens((int) amount, 0.0);
             } catch (ParseException ex) {
-                invalidNumber("HXTwin_entry019", addNewTextField);
+                invalidCount();
             }
         });
         comboPanel.add(addMultipleTokensButton);
@@ -276,27 +304,49 @@ public class HolmesXTPNtokens extends JDialog {
         return comboPanel;
     }
 
-    private double number(JFormattedTextField field) throws ParseException {
-        field.commitEdit();
-        if (!(field.getValue() instanceof Number value) || !Double.isFinite(value.doubleValue()))
-            throw new ParseException(field.getText(), 0);
-        return Math.max(0.0, value.doubleValue());
+    private JFormattedTextField timeField(double initial) {
+        JFormattedTextField field = new JFormattedTextField(initial);
+        field.setFormatterFactory(new DefaultFormatterFactory(new XTPNTimeFormatter(Double.MAX_VALUE)));
+        field.setFocusLostBehavior(JFormattedTextField.PERSIST);
+        return field;
     }
 
-    private void invalidNumber(String key, JFormattedTextField field) {
-        String message;
-        try {
-            message = String.format(lang.getText(key), field.getText());
-        } catch (IllegalArgumentException ex) {
-            message = lang.getText("problem") + " " + field.getText();
-        }
-        JOptionPane.showMessageDialog(this, message, lang.getText("HXTwin_entry008t"), JOptionPane.ERROR_MESSAGE);
+    private double age(JFormattedTextField field) throws ParseException {
+        field.commitEdit();
+        double value = ((Number) field.getValue()).doubleValue();
+        if (!P_StateManager.validAge(value, place))
+            throw new ParseException(field.getText(), 0);
+        return value;
+    }
+
+    private void invalidAge(JFormattedTextField field) {
+        invalidNumber(String.format(lang.getText("SM2_tokenAge"), place.getGammaMaxValue()), field);
+    }
+
+    private void invalidCount() {
+        invalidNumber(String.format(lang.getText("SM2_tokenCount"), 1, Integer.MAX_VALUE - count()), addNewTextField);
+    }
+
+    private void invalidNumber(String message, JFormattedTextField field) {
+        JOptionPane.showMessageDialog(this, message, lang.getText("SM2_tokenInput"), JOptionPane.ERROR_MESSAGE);
+        field.requestFocusInWindow();
+        field.selectAll();
     }
 
     private void addTokens(int amount, double age) {
-        if (amount > Integer.MAX_VALUE - count()) {
-            invalidNumber("HXTwin_entry019", addNewTextField);
+        if (amount < 1 || amount > Integer.MAX_VALUE - count()) {
+            invalidCount();
             return;
+        }
+        if (isGammaPlace) {
+            if (!P_StateManager.validAge(age, place)) {
+                invalidAge(addNewTextField);
+                return;
+            }
+            if (!StateAccess.roomForAges(count() + amount)) {
+                invalidNumber(lang.getText("SM2_noTokenMemory"), addNewTextField);
+                return;
+            }
         }
         if (!stored) {
             place.addTokens_XTPN(amount, age);
@@ -327,16 +377,24 @@ public class HolmesXTPNtokens extends JDialog {
         refresh(selected);
     }
 
+    /** Tylko indeksy. Napisy powstają na żądanie, bez dodawania każdego tokenu osobno do modelu Swing. */
+    private final class TokenList extends AbstractListModel<Integer> implements ComboBoxModel<Integer> {
+        private Integer selected;
+        @Override public int getSize() { return isGammaPlace ? multisetK.size() : 0; }
+        @Override public Integer getElementAt(int index) { return index; }
+        @Override public Integer getSelectedItem() { return selected; }
+        @Override public void setSelectedItem(Object item) {
+            selected = (Integer) item;
+            fireContentsChanged(this, -1, -1);
+        }
+    }
+
     private void refresh(int selected) {
         refreshing = true;
         try {
-            tokensComboBox.removeAllItems();
-            if (isGammaPlace) {
-                for (int p = 0; p < multisetK.size(); p++)
-                    tokensComboBox.addItem("(\u03BA" + p + ")  " + Tools.cutValueExt(multisetK.get(p), place.getFractionForPlaceXTPN()));
-                if (!multisetK.isEmpty())
-                    tokensComboBox.setSelectedIndex(Math.max(0, Math.min(selected, multisetK.size() - 1)));
-            }
+            tokensComboBox.setModel(new TokenList());
+            if (isGammaPlace && !multisetK.isEmpty())
+                tokensComboBox.setSelectedIndex(Math.max(0, Math.min(selected, multisetK.size() - 1)));
         } finally {
             refreshing = false;
         }
@@ -346,9 +404,10 @@ public class HolmesXTPNtokens extends JDialog {
         tokensComboBox.setEnabled(isGammaPlace);
         tokenValueTextField.setEnabled(isGammaPlace && tokens > 0);
         changeTokenValueButton.setEnabled(isGammaPlace && tokens > 0);
-        clearAllButton.setEnabled(isGammaPlace && tokens > 0);
+        clearAllButton.setEnabled(tokens > 0);
         removeTokenValueButton.setEnabled(tokens > 0);
-        addNewTextField.setEnabled(isGammaPlace);
+        addNewTokenButton.setEnabled(tokens < Integer.MAX_VALUE);
+        addMultipleTokensButton.setEnabled(tokens < Integer.MAX_VALUE);
     }
 
     private void showToken() {

@@ -1,6 +1,7 @@
 package holmes.darkgui.dockwindows;
 
 import holmes.darkgui.GUIManager;
+import holmes.darkgui.StateAccess;
 import holmes.darkgui.LanguageManager;
 import holmes.darkgui.holmesInterface.HolmesRoundedButton;
 import holmes.graphpanel.GraphPanel;
@@ -222,6 +223,8 @@ public class SharedActionsXTPN {
     public void buttonGammaSwitchMode(ActionEvent e, PlaceXTPN place, JFrame caller, HolmesRoundedButton gammaVisibilityButton, ElementLocation elementLocation) {
         HolmesRoundedButton button = (HolmesRoundedButton) e.getSource();
         int tokensNum = place.getTokensNumber();
+        if (!StateAccess.allowGammaChange(place, place.isGammaModeActive(), tokensNum, button))
+            return;
         if (place.isGammaModeActive()) {
             //zapytać czy wyłączyć, konwersja kasowanie arrayListy
             String[] options = {lang.getText("SAXTPN_entry004opt1"), lang.getText("SAXTPN_entry004opt2")};
@@ -229,13 +232,13 @@ public class SharedActionsXTPN {
             //                "all times of tokens ("+tokensNum+") and \nas a result place will have classical PN features."  +
             //                "\nTransform XTPN place into classical place?",
             //        "Transformation into classical place",
-            //        JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+            //        JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
             int answer = JOptionPane.showOptionDialog(null,
                     lang.getText("SAXTPN_entry004_1")+tokensNum+lang.getText("SAXTPN_entry004_2"),
                     lang.getText("SAXTPN_entry004t"),
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
             //cancel
-            if (answer == 0) { //redukcja do klasycznego miejsca
+            if (answer == 0 && StateAccess.allowGammaChange(place, true, tokensNum, button)) { //redukcja do klasycznego miejsca
                 button.setNewText("<html><center>Gamma<br>OFF</center></html>");
                 button.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
 
@@ -244,7 +247,7 @@ public class SharedActionsXTPN {
                 overlord.markNetChange();
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
                 button.setFocusPainted(false);
-                WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
+                WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(overlord.IDtoIndex(elementLocation.getSheetID()));
                 ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
 
                 gammaVisibilityButton.setEnabled(false);
@@ -255,9 +258,9 @@ public class SharedActionsXTPN {
             int answer = JOptionPane.showOptionDialog(null,
                     lang.getText("SAXTPN_entry005_1")+tokensNum+lang.getText("SAXTPN_entry005_2"),
                     lang.getText("SAXTPN_entry005t"),
-                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
             //cancel
-            if (answer == 0) { //transformacja PN -> XTPN
+            if (answer == 0 && StateAccess.allowGammaChange(place, false, tokensNum, button)) { //transformacja PN -> XTPN
                 button.setNewText("<html><center>Gamma<br>ON</center></html>");
                 button.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
 
@@ -266,7 +269,7 @@ public class SharedActionsXTPN {
                 overlord.markNetChange();
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
                 button.setFocusPainted(false);
-                WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
+                WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(overlord.IDtoIndex(elementLocation.getSheetID()));
                 ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
 
                 gammaVisibilityButton.setEnabled(true);

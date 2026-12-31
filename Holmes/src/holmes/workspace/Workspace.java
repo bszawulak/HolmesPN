@@ -122,6 +122,7 @@ public class Workspace implements SelectionActionListener {
 		boolean result = getProject().removeGraphPanel(sheetID);
 		if(!result) {
 			overlord.log(lang.getText("LOGentry00502critError")+" "+sheet.getId(), "error", true);
+			return;
 		}
 		
 		int id = sheets.indexOf(sheet);

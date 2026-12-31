@@ -20,6 +20,7 @@ import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.data.MultisetM;
+import holmes.petrinet.data.P_StateManager;
 import holmes.petrinet.elements.Place;
 import holmes.petrinet.elements.PlaceXTPN;
 import holmes.tables.RXTable;
@@ -88,21 +89,26 @@ public class HolmesStatesEditorXTPN extends JDialog {
             ArrayList<Double> multisetK = multisetM.accessMultiset_K(placeIndex);
             boolean isXTPNplace = multisetM.isPlaceStoredAsGammaActive(placeIndex);
             StringBuilder line = new StringBuilder();
-            if(multisetK.isEmpty()) { //jeśli nic nie ma w multizbiorze
-                if(isXTPNplace) {
-                    line.append(" <empty> "); //puste miejsce XTPN
-                } else { //liczba tokenów miejsca klasycznego:
-                    line.append(0).append(" <ClassicalPlace> ");
+            if (multisetK == null) {
+                line.append("! ?");
+            } else if (isXTPNplace) {
+                if (multisetK.isEmpty())
+                    line.append(" <empty> ");
+                PlaceXTPN place = (PlaceXTPN) places.get(placeIndex);
+                boolean invalid = false;
+                for (Double age : multisetK) {
+                    if (age == null || !P_StateManager.validAge(age, place))
+                        invalid = true;
+                    line.append(age).append(" | ");
                 }
+                if (invalid)
+                    line.insert(0, "! ");
             } else {
-                if(isXTPNplace) {
-                    for(Double d : multisetK) {
-                        line.append(d).append(" | ");
-                    }
-                } else {
-                    double tokensNumber = multisetK.get(0);
-                    line.append((int)tokensNumber).append(" <ClassicalPlace> ");
-                }
+                if (multisetK.size() == 1 && multisetK.get(0) != null && P_StateManager.validCount(multisetK.get(0)))
+                    line.append(multisetK.get(0).intValue());
+                else
+                    line.append("! ").append(multisetK);
+                line.append(" <ClassicalPlace> ");
             }
             tableModel.addNew(placeIndex, places.get(placeIndex).getName(), line.toString());
         }

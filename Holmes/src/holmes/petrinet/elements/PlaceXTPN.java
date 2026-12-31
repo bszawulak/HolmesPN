@@ -354,8 +354,8 @@ public class PlaceXTPN extends Place {
     public void removeTokenByID_XTPN(int index) {
         if(index > -1 && index < multisetK.size()) {
             multisetK.remove(index);
+            addTokensNumber(-1);
         }
-        addTokensNumber(-1);
     }
 
     /**

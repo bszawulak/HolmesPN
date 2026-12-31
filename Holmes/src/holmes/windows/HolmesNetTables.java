@@ -26,6 +26,7 @@ import javax.swing.JSpinner;
 import javax.swing.JTable;
 import javax.swing.SpinnerModel;
 import javax.swing.SpinnerNumberModel;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.JTableHeader;
 import javax.swing.table.TableColumn;
@@ -394,6 +395,7 @@ public class HolmesNetTables extends JFrame {
         table.setFillsViewportHeight(true); // tabela zajmująca tyle miejsca, ale jest w panelu - związane ze scrollbar
         table.setDefaultRenderer(Object.class, tableRenderer);
 
+        formatAverageColumn(5);
         action.addPlacesToModel(modelPlaces); // metoda generująca dane o miejscach
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         table.validate();
@@ -438,6 +440,7 @@ public class HolmesNetTables extends JFrame {
         table.setFillsViewportHeight(true); // tabela zajmująca tyle miejsca, ale jest w panelu - związane ze scrollbar
         table.setDefaultRenderer(Object.class, tableRenderer);
 
+        formatAverageColumn(4);
         action.addTransitionsToModel(modelTransition); // metoda generująca dane o tranzycjach
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         table.validate();
@@ -657,5 +660,18 @@ public class HolmesNetTables extends JFrame {
 				curCol = col;
 			}
 		}
+	}
+
+	/** Brak wyniku nie może wyglądać jak średnia równa zeru. */
+	private void formatAverageColumn(int index) {
+		var original = table.getDefaultRenderer(Float.class);
+		var unavailable = new DefaultTableCellRenderer();
+		unavailable.setHorizontalAlignment(JLabel.RIGHT);
+		unavailable.setToolTipText(lang.getText("SM2_noAverage"));
+		table.getColumnModel().getColumn(index).setCellRenderer((view, value, selected, focus, row, column) -> {
+			if (value instanceof Float f && !Float.isFinite(f))
+				return unavailable.getTableCellRendererComponent(view, "—", selected, focus, row, column);
+			return original.getTableCellRendererComponent(view, value, selected, focus, row, column);
+		});
 	}
 }

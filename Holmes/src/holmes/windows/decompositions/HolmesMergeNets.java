@@ -29,6 +29,7 @@ import javax.swing.table.TableModel;
 import javax.swing.table.TableRowSorter;
 
 import holmes.darkgui.GUIManager;
+import holmes.darkgui.StateAccess;
 import holmes.files.io.snoopy.SnoopyReader;
 import holmes.graphpanel.GraphPanel;
 import holmes.petrinet.data.IdGenerator;
@@ -356,6 +357,18 @@ public class HolmesMergeNets extends JFrame {
 					"Merge nets", JOptionPane.ERROR_MESSAGE);
 			return;
 		}
+		// Import z programu Snoopy dostarcza zwykłe miejsca i tranzycje.
+		if (StateAccess.busy()) {
+			StateAccess.warnBusy(ego);
+			return;
+		}
+		if (pn != overlord.getWorkspace().getProject() || nodes != pn.getNodes()
+				|| !places.equals(pn.getPlaces()) || !transitions.equals(pn.getTransitions())
+				|| !pn.canInsertNode(false) || !pn.accessStatesManager().canChangePlaces()) {
+			JOptionPane.showMessageDialog(ego, "Cannot merge. Check the target network type, places and states.",
+					"Merge nets", JOptionPane.WARNING_MESSAGE);
+			return;
+		}
 		Dimension dimSheet0 = getSheet0NetSize(); //maksymalne rozmiary oryginalnej sieci
 		Dimension dimImportedNet = getImportedNetSize(); //maksymalne rozmiary wczytanej sieci
 
@@ -457,18 +470,21 @@ public class HolmesMergeNets extends JFrame {
 		}
 		
 		//dodaj siec importowaną do głownej:
+		if (pn.getProjectType() == PetriNet.GlobalNetType.XTPN)
+			pn.setProjectType(PetriNet.GlobalNetType.PN);
 		for(Node n : newNodes) {
 			n.importOnlySetID(IdGenerator.getNextId());
 			for(ElementLocation el : n.getElementLocations()) {
 				Point oldPos = el.getPosition();
 				oldPos.setLocation(oldPos.x, oldPos.y + dimSheet0.height);
 			}
-			nodes.add(n);
-			if(n instanceof Place) {
-				pn.accessStatesManager().addPlace((Place)n);
-				pn.accessSSAmanager().addPlace();
-			} else if(n instanceof Transition) {
-				pn.accessFiringRatesManager().addTrans();
+			if (n instanceof Place place) {
+				if (!pn.appendPlace(place))
+					throw new IllegalStateException("Cannot append imported place " + place.getName());
+			} else {
+				nodes.add(n);
+				if (n instanceof Transition)
+					pn.accessFiringRatesManager().addTrans();
 			}
 		}
 		
@@ -494,6 +510,7 @@ public class HolmesMergeNets extends JFrame {
 			GUIManager.getDefaultGUIManager().log("Error: cannot resize sheets.", "error", true);	
 		}
 		
+		pn.selectProperSimulatorBox(false);
 		overlord.reset.reset2ndOrderData(true);
 		overlord.markNetChange();
 		
@@ -507,6 +524,14 @@ public class HolmesMergeNets extends JFrame {
 		newArcs.clear();
 		newTransitions.clear();
 		newPlaces.clear();
+		places = pn.getPlaces();
+		transitions = pn.getTransitions();
+		fillProjectTable();
+		projectTableModel.fireTableDataChanged();
+		importTableModel.clearModel();
+		importTableModel.fireTableDataChanged();
+		mergeTableModel.clearModel();
+		mergeTableModel.fireTableDataChanged();
 	}
 	
 	/**

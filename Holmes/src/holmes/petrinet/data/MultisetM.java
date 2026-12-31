@@ -7,8 +7,6 @@ import java.util.Collections;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
-import holmes.petrinet.elements.Place;
-import holmes.petrinet.elements.PlaceXTPN;
 
 /**
  * Klasa zarządzająca stanem sieci XTPN, tj. liczbą tokenów w miejscach. Zawiera multizbiory reprezentujące
@@ -34,6 +32,37 @@ public class MultisetM implements Serializable {
         stateDescription = lang.getText("MSM_entry001");
     }
 
+    /** Niezależna kopia danych i metadanych. */
+    public MultisetM copy() {
+        var result = new MultisetM();
+        result.stateType = stateType;
+        result.stateDescription = stateDescription;
+        result.placesGammasVector.addAll(placesGammasVector);
+        for (var k : multisetM_ArrayLists)
+            result.multisetM_ArrayLists.add(k == null ? null : new ArrayList<>(k));
+        return result;
+    }
+
+    public boolean hasDimensions(int size) {
+        return multisetM_ArrayLists.size() == size && placesGammasVector.size() == size;
+    }
+
+    /** Wiek powyżej obecnego γU ma pozostać dostępny do poprawienia w edytorze. */
+    public boolean hasValidCell(int index) {
+        var k = accessMultiset_K(index);
+        if (k == null || index >= placesGammasVector.size())
+            return false;
+        Integer mode = placesGammasVector.get(index);
+        if (Integer.valueOf(0).equals(mode))
+            return k.size() == 1 && k.get(0) != null && P_StateManager.validCount(k.get(0));
+        if (!Integer.valueOf(1).equals(mode))
+            return false;
+        for (Double value : k)
+            if (value == null || !Double.isFinite(value) || value < 0)
+                return false;
+        return true;
+    }
+
     public void clearMultiset() {
         multisetM_ArrayLists.clear();
         placesGammasVector.clear();
@@ -48,7 +77,7 @@ public class MultisetM implements Serializable {
      * @param isGammaMode (<b>int</b>) 1 jeśli GAMMA=ON, 0 jeśli GAMMA=OFF
      */
     public void addMultiset_K_toMultiset_M(ArrayList<Double> multisetK, int isGammaMode) {
-        multisetM_ArrayLists.add(multisetK);
+        multisetM_ArrayLists.add(new ArrayList<>(multisetK));
         placesGammasVector.add(isGammaMode);
     }
 
@@ -58,7 +87,7 @@ public class MultisetM implements Serializable {
      * @return boolean - true, jeśli operacja się udała
      */
     public boolean removePlaceFromMultiset_M(int index) {
-        if(index >= multisetM_ArrayLists.size())
+        if(index < 0 || index >= multisetM_ArrayLists.size() || !hasDimensions(multisetM_ArrayLists.size()))
             return false;
 
         multisetM_ArrayLists.remove(index);
@@ -80,7 +109,7 @@ public class MultisetM implements Serializable {
      * @return (<b>ArrayList<Double></b>) multizbiór K tokenów dla miejsca.
      */
     public ArrayList<Double> accessMultiset_K(int index) { //było: getTokens
-        if(index >= multisetM_ArrayLists.size())
+        if(index < 0 || index >= multisetM_ArrayLists.size())
             return null;
         else
             return multisetM_ArrayLists.get(index);
@@ -92,8 +121,8 @@ public class MultisetM implements Serializable {
      * @param multisetK (<b>ArrayList<Double></b>) nowy multizbiór K.
      */
     public void setNewMultiset_K(int index, ArrayList<Double> multisetK, int isGammaMode) { //było setTokens
-        if(index < multisetM_ArrayLists.size()) {
-            multisetM_ArrayLists.set(index, multisetK);
+        if(index >= 0 && index < multisetM_ArrayLists.size() && index < placesGammasVector.size()) {
+            multisetM_ArrayLists.set(index, new ArrayList<>(multisetK));
             placesGammasVector.set(index, isGammaMode);
         }
     }
@@ -105,27 +134,25 @@ public class MultisetM implements Serializable {
      * @param sort (<b>boolean</b>) true, jeśli mamy sortować, niepotrzebne, gdy dodajemy zera.
      */
     public void addTokensMultiset_K(int index, ArrayList<Double> newMultiSetK, boolean sort) {
-        if(index < multisetM_ArrayLists.size()) {
-            ArrayList<Double> oldMultiset = multisetM_ArrayLists.get(index);
-            oldMultiset.addAll(newMultiSetK);
-
-            if(sort) {
-                Collections.sort(oldMultiset);
-                Collections.reverse(oldMultiset);
-            }
-        }
+        if (!isPlaceStoredAsGammaActive(index) || !hasValidCell(index) || newMultiSetK == null)
+            return;
+        for (Double value : newMultiSetK)
+            if (value == null || !Double.isFinite(value) || value < 0)
+                return;
+        var k = multisetM_ArrayLists.get(index);
+        k.addAll(newMultiSetK);
+        if (sort)
+            k.sort(Collections.reverseOrder());
     }
 
     public boolean isPlaceStoredAsGammaActive(int placeIndex) {
-        return placesGammasVector.get(placeIndex) == 1;
+        return placeIndex >= 0 && placeIndex < placesGammasVector.size()
+                && Integer.valueOf(1).equals(placesGammasVector.get(placeIndex));
     }
 
     public void setPlaceGammaStatus(int placeIndex, boolean isGammaMode) {
-        if(isGammaMode) {
-            placesGammasVector.set(placeIndex, 1);
-        } else {
-            placesGammasVector.set(placeIndex, 0);
-        }
+        if (placeIndex >= 0 && placeIndex < placesGammasVector.size())
+            placesGammasVector.set(placeIndex, isGammaMode ? 1 : 0);
     }
 
     /**
@@ -134,37 +161,18 @@ public class MultisetM implements Serializable {
      * @param token (<b>double</b>) wartość tokenu do dodania.
      */
     public void addToken(int index, double token) {
-        if(index < multisetM_ArrayLists.size()) {
-            ArrayList<Double> oldMultiset = multisetM_ArrayLists.get(index);
-            oldMultiset.add(token);
-            if(token == 0) {
-                Collections.sort(oldMultiset);
-                Collections.reverse(oldMultiset);
-            }
+        if (isPlaceStoredAsGammaActive(index) && hasValidCell(index) && token >= 0 && Double.isFinite(token)) {
+            var k = multisetM_ArrayLists.get(index);
+            k.add(token);
+            k.sort(Collections.reverseOrder());
         }
     }
 
     /**
      * Uaktualnia cały multizbiór M aktualnym stanem sieci (multizbiorami K tokenów)
      */
-    public void overwriteMultiset_M_withNetState() {
-        ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
-        int placesNumber = places.size();
-        for(int p=0; p<placesNumber; p++) {
-            if( !(places.get(p) instanceof PlaceXTPN) ) {
-                overlord.log(lang.getText("LOGentry00337critErr"), "error", true);
-                return;
-            }
-
-            ArrayList<Double> multiset = ((PlaceXTPN)places.get(p)).accessMultiset();
-            ArrayList<Double> newMultiset = new ArrayList<>(multiset);
-
-            multisetM_ArrayLists.set(p, newMultiset);
-            if(((PlaceXTPN)places.get(p)).isGammaModeActive())
-                placesGammasVector.set(p, 1);
-            else
-                placesGammasVector.set(p, 1);
-        }
+    public boolean overwriteMultiset_M_withNetState() {
+        return overlord.getWorkspace().getProject().accessStatesManager().captureInto(this);
     }
 
     /**

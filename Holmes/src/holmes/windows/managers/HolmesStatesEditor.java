@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
+import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -23,11 +24,13 @@ import javax.swing.table.DefaultTableCellRenderer;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
+import holmes.petrinet.data.P_StateManager;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.data.StatePlacesVector;
 import holmes.petrinet.elements.Place;
 import holmes.tables.RXTable;
 import holmes.tables.managers.StatesPlacesEditorTableModel;
+import holmes.tables.managers.TokenCountEditor;
 import holmes.utilities.Tools;
 
 public class HolmesStatesEditor extends JDialog {
@@ -68,8 +71,14 @@ public class HolmesStatesEditor extends JDialog {
     	initalizeComponents();
 		HolmesStatesManager.commitOnClose(this, table);
     	fillTable();
-		if (parentWindow.canEdit(false))
+		if (canEdit())
 			setVisible(true);
+	}
+
+	private boolean canEdit() {
+		PetriNet project = overlord.getWorkspace().getProject();
+		return parentWindow.canEdit(false) && stateVector != null && stateVector.getSize() == places.size()
+				&& project.accessStatesManager().getStatePN(stateIndex) == stateVector && project.getPlaces().equals(places);
 	}
 	
 	/**
@@ -77,10 +86,11 @@ public class HolmesStatesEditor extends JDialog {
 	 */
 	private void fillTable() {
 		tableModel.clearModel();
+		if (!canEdit())
+			return;
 		int size = stateVector.getSize();
-    	for(int p=0; p<size; p++) {
-    		tableModel.addNew(p, places.get(p).getName(), stateVector.getTokens(p));
-    	}
+		for (int p = 0; p < size; p++)
+			tableModel.addNew(p, places.get(p).getName(), stateVector.accessVector().get(p));
 		tableModel.fireTableDataChanged();
 	}
 	
@@ -137,6 +147,7 @@ public class HolmesStatesEditor extends JDialog {
 
 		SpinnerModel tokensSpinnerModel = new SpinnerNumberModel(0, 0, Integer.MAX_VALUE, 1);
 		JSpinner tokensSpinner = new JSpinner(tokensSpinnerModel);
+		TokenCountEditor.configure(tokensSpinner);
 		tokensSpinner.setBounds(posX+620, posY+10, 60, 20);
 		filler.add(tokensSpinner);
         
@@ -147,12 +158,17 @@ public class HolmesStatesEditor extends JDialog {
 		changeAllButton.setToolTipText(lang.getText("HSEwin_entry004t"));
 		changeAllButton.setIcon(Tools.getResIcon16("/icons/stateManager/changeAll.png"));
 		changeAllButton.addActionListener(actionEvent -> {
-			if (places.isEmpty() || !parentWindow.canEdit(false))
+			if (places.isEmpty() || !canEdit())
+				return;
+			if (table.isEditing() && !table.getCellEditor().stopCellEditing())
 				return;
 			try {
 				tokensSpinner.commitEdit();
 			} catch (ParseException ex) {
-				tokensSpinner.requestFocusInWindow();
+				JOptionPane.showMessageDialog(this, ex.getMessage(), lang.getText("SM2_tokenInput"), JOptionPane.ERROR_MESSAGE);
+				JFormattedTextField text = ((JSpinner.DefaultEditor) tokensSpinner.getEditor()).getTextField();
+				text.requestFocusInWindow();
+				text.selectAll();
 				return;
 			}
 			globalTokensNumber = ((Number) tokensSpinner.getValue()).intValue();
@@ -174,11 +190,11 @@ public class HolmesStatesEditor extends JDialog {
 						lang.getText("HSEwin_entry006")+" "+globalTokensNumber+"?",
 						lang.getText("HSEwin_entry006t"), JOptionPane.YES_NO_OPTION,
 						JOptionPane.WARNING_MESSAGE, null, options, options[1]);
-		if (n == JOptionPane.YES_OPTION && parentWindow.canEdit(false)) {
+		if (n == JOptionPane.YES_OPTION && canEdit()) {
 			boolean changed = false;
 			int size = stateVector.getSize();
 			for(int p=0; p<size; p++) {
-				changed |= stateVector.getTokens(p) != globalTokensNumber;
+				changed |= stateVector.accessVector().get(p) == null || stateVector.getTokens(p) != globalTokensNumber;
 				stateVector.setTokens(p, globalTokensNumber);
 				tableModel.setQuietlyValueAt(globalTokensNumber, p, 2);
 				parentWindow.changeTableCell(stateIndex, p+2, globalTokensNumber, ( p == size - 1 ) );
@@ -219,6 +235,7 @@ public class HolmesStatesEditor extends JDialog {
 		DefaultTableCellRenderer tableRenderer = new DefaultTableCellRenderer();
 		table.setDefaultRenderer(Object.class, tableRenderer);
 		table.setDefaultRenderer(Double.class, tableRenderer);
+		table.setDefaultEditor(Double.class, new TokenCountEditor());
 
 		table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
     	
@@ -241,12 +258,12 @@ public class HolmesStatesEditor extends JDialog {
 	public void changeRealValue(int index, int placeID, double newValue) {
 		if (index != stateIndex || placeID < 0 || placeID >= stateVector.getSize())
 			return;
-		if (!parentWindow.canEdit(false) || !Double.isFinite(newValue) || newValue < 0 || newValue > Integer.MAX_VALUE) {
-			tableModel.setQuietlyValueAt(stateVector.getTokens(placeID), placeID, 2);
+		if (!canEdit() || !P_StateManager.validCount(newValue))
 			return;
-		}
-		if (stateVector.getTokens(placeID) != newValue) {
+		if (stateVector.accessVector().get(placeID) == null || stateVector.getTokens(placeID) != newValue) {
 			stateVector.setTokens(placeID, newValue);
+			tableModel.setQuietlyValueAt(newValue, placeID, 2);
+			tableModel.fireTableCellUpdated(placeID, 2);
 			parentWindow.changeTableCell(index, placeID+2, newValue, true);
 			overlord.markNetChange();
 		}

@@ -13,6 +13,7 @@ import javax.swing.*;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.GUIController;
 import holmes.darkgui.LanguageManager;
+import holmes.darkgui.StateAccess;
 import holmes.graphpanel.popupmenu.*;
 import holmes.petrinet.data.IdGenerator;
 import holmes.petrinet.data.PetriNet;
@@ -549,122 +550,89 @@ public class GraphPanel extends JComponent {
 		}
 	}
 
-	/**
-	 * Dodawanie miejsca. Metoda związana z mousePressed(MouseEvent).
-	 * @param p (Point) punkt dodawania miejsca.
-	 */
-	private void addNewPlace(Point p) {
-		if (isLegalLocation(p)) {
-			Place place = new Place(IdGenerator.getNextId(), this.sheetId, NetworkTransformations.alignToGrid(p));
-			this.getSelectionManager().selectOneElementLocation(place.getLastLocation());
-			getNodes().add(place);
-			overlord.getWorkspace().getProject().accessStatesManager().addPlace(place);
-			overlord.getWorkspace().getProject().accessSSAmanager().addPlace();
+	/** Rodzinę ustala pierwsze rzeczywiście dodane miejsce lub tranzycja, a nie wybór narzędzia. */
+	private void putNode(Point point, DrawModes mode) {
+		if (petriNet != overlord.getWorkspace().getProject() || getNodes() != petriNet.getNodes()
+				|| !isLegalLocation(point))
+			return;
+		if (StateAccess.busy()) {
+			StateAccess.warnBusy(this);
+			return;
 		}
-	}
-	
-	/**
-	 * Dodawanie miejsca dla sieci kolorowanej. Metoda związana z mousePressed(MouseEvent).
-	 * @param p (Point) punkt dodawania miejsca.
-	 */
-	private void addNewCPlace(Point p) {
-		if (isLegalLocation(p)) {
-			PlaceColored place = new PlaceColored(IdGenerator.getNextId(), this.sheetId, NetworkTransformations.alignToGrid(p));
-			place.isColored = true;
-			this.getSelectionManager().selectOneElementLocation(place.getLastLocation());
-			getNodes().add(place);
-			overlord.getWorkspace().getProject().accessStatesManager().addPlace(place);
-			overlord.getWorkspace().getProject().accessSSAmanager().addPlace();
+		boolean xtpn = mode == DrawModes.XPLACE || mode == DrawModes.XTRANSITION;
+		if (!petriNet.canInsertNode(xtpn)) {
+			String key = switch (mode) {
+				case PLACE -> "GP_entry002";
+				case TRANSITION -> "GP_entry003";
+				case STOCHASTICTRANS -> "GP_entry004";
+				case TIMETRANSITION -> "GP_entry005";
+				case XTRANSITION -> "GP_entry006";
+				case XPLACE -> "GP_entry007";
+				case CPLACE -> "GP_entry008";
+				case CTRANSITION -> "GP_entry009";
+				default -> throw new IllegalArgumentException(mode.toString());
+			};
+			JOptionPane.showMessageDialog(this, lang.getText(key), lang.getText(xtpn ? key + "t" : "problem"),
+					xtpn ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
+			return;
 		}
+
+		Node node = createNode(NetworkTransformations.alignToGrid(point), mode);
+		if (node instanceof Place place) {
+			if (!petriNet.appendPlace(place)) {
+				JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry031"),
+						lang.getText("error"), JOptionPane.ERROR_MESSAGE);
+				return;
+			}
+		} else {
+			if ((petriNet.getProjectType() == PetriNet.GlobalNetType.XTPN) != xtpn)
+				petriNet.setProjectType(xtpn ? PetriNet.GlobalNetType.XTPN : PetriNet.GlobalNetType.PN);
+			getNodes().add(node);
+			petriNet.accessFiringRatesManager().addTrans();
+		}
+		petriNet.selectProperSimulatorBox(xtpn);
+		getSelectionManager().selectOneElementLocation(node.getLastLocation());
+		overlord.reset.reset2ndOrderData(true);
+		overlord.markNetChange();
 	}
 
-	/**
-	 * Metoda związana z mousePressed(MouseEvent).
-	 * @param p (Point) punkt dodawania tranzycji.
-	 */
-	private void addNewTransition(Point p) {
-		if (isLegalLocation(p)) {
-			Transition trans = new Transition(IdGenerator.getNextId(), this.sheetId, NetworkTransformations.alignToGrid(p));
-			this.getSelectionManager().selectOneElementLocation(trans.getLastLocation());
-			getNodes().add(trans);
-			overlord.getWorkspace().getProject().accessFiringRatesManager().addTrans();
-		}
+	private Node createNode(Point position, DrawModes mode) {
+		int id = IdGenerator.getNextId();
+		return switch (mode) {
+			case PLACE -> new Place(id, sheetId, position);
+			case CPLACE -> {
+				PlaceColored place = new PlaceColored(id, sheetId, position);
+				place.isColored = true;
+				yield place;
+			}
+			case XPLACE -> new PlaceXTPN(id, sheetId, position);
+			case TRANSITION -> new Transition(id, sheetId, position);
+			case STOCHASTICTRANS -> {
+				Transition trans = new Transition(id, sheetId, position);
+				trans.spnExtension.setSPNtype(TransitionSPNExtension.StochaticsType.ST);
+				trans.setTransType(TransitionType.SPN);
+				yield trans;
+			}
+			case CTRANSITION -> {
+				TransitionColored trans = new TransitionColored(id, sheetId, position);
+				trans.setTransType(TransitionType.CPN);
+				yield trans;
+			}
+			case TIMETRANSITION -> {
+				Transition trans = new Transition(id, sheetId, position);
+				trans.setTransType(TransitionType.TPN);
+				trans.timeExtension.setTPNstatus(true);
+				yield trans;
+			}
+			case XTRANSITION -> {
+				TransitionXTPN trans = new TransitionXTPN(id, sheetId, position);
+				trans.setTransType(TransitionType.XTPN);
+				yield trans;
+			}
+			default -> throw new IllegalArgumentException(mode.toString());
+		};
 	}
 
-	/**
-	 * Metoda związana z mousePressed(MouseEvent).
-	 * @param p (Point) punkt dodawania tranzycji stochastycznej.
-	 */
-	private void addNewStochasticTransition(Point p) {
-		if (isLegalLocation(p)) {
-			Transition trans = new Transition(IdGenerator.getNextId(), this.sheetId, NetworkTransformations.alignToGrid(p));
-			trans.spnExtension.setSPNtype(TransitionSPNExtension.StochaticsType.ST);
-			trans.setTransType(TransitionType.SPN);
-			this.getSelectionManager().selectOneElementLocation(trans.getLastLocation());
-			getNodes().add(trans);
-			overlord.getWorkspace().getProject().accessFiringRatesManager().addTrans();
-		}
-	}
-	
-	/**
-	 * Metoda związana z mousePressed(MouseEvent).
-	 * @param p (Point) punkt dodawania kolorowej tranzycji
-	 */
-	private void addNewCTransition(Point p) {
-		if (isLegalLocation(p)) {
-			TransitionColored trans = new TransitionColored(IdGenerator.getNextId(), this.sheetId, NetworkTransformations.alignToGrid(p));
-			trans.setTransType(TransitionType.CPN);
-			this.getSelectionManager().selectOneElementLocation(trans.getLastLocation());
-			getNodes().add(trans);
-			overlord.getWorkspace().getProject().accessFiringRatesManager().addTrans();
-		}
-	}
-	
-	/**
-	 * Metoda związana z mousePressed(MouseEvent).
-	 * @param p (Point) punkt dodawania tranzycji czasowej.
-	 */
-	private void addNewTimeTransition(Point p) {
-		if (isLegalLocation(p)) {
-			Transition trans = new Transition(IdGenerator.getNextId(),this.sheetId, NetworkTransformations.alignToGrid(p));
-			trans.setTransType(TransitionType.TPN);
-			trans.timeExtension.setTPNstatus(true);
-			this.getSelectionManager().selectOneElementLocation(trans.getLastLocation());
-			getNodes().add(trans);
-			overlord.getWorkspace().getProject().accessFiringRatesManager().addTrans();
-		}
-	}
-
-	/**
-	 * Dodawanie tranzycji XTPN. Metoda związana z mousePressed(MouseEvent).
-	 * @param p (Point) punkt dodawania tranzycji xTPN.
-	 */
-	private void addNewXTPNTransition(Point p) {
-		if (isLegalLocation(p)) {
-			TransitionXTPN trans = new TransitionXTPN(IdGenerator.getNextId(),this.sheetId, NetworkTransformations.alignToGrid(p));
-			trans.setTransType(TransitionType.XTPN);
-			//trans.setXTPNstatus(true);
-			this.getSelectionManager().selectOneElementLocation(trans.getLastLocation());
-			getNodes().add(trans);
-			overlord.getWorkspace().getProject().accessFiringRatesManager().addTrans(); // TODO: ?????
-		}
-	}
-
-	/**
-	 * Dodawanie miejsca XTPN. Metoda związana z mousePressed(MouseEvent).
-	 * @param p (Point) punkt dodawania miejsca
-	 */
-	private void addNewNXTPNPlace(Point p) {
-		if (isLegalLocation(p)) {
-			PlaceXTPN place = new PlaceXTPN(IdGenerator.getNextId(), this.sheetId, NetworkTransformations.alignToGrid(p));
-			//place.setXTPNplaceStatus(true);
-			this.getSelectionManager().selectOneElementLocation(place.getLastLocation());
-			getNodes().add(place);
-			overlord.getWorkspace().getProject().accessStatesManager().addPlace(place);
-			overlord.getWorkspace().getProject().accessSSAmanager().addPlace();
-		}
-	}
-	
 	/**
 	 * Metoda związana z mousePressed(MouseEvent).
 	 * @param p (Point) punkt dodawania tranzycji funkcyjnej/
@@ -1231,116 +1199,17 @@ public class GraphPanel extends JComponent {
 				if(e.isAltDown()) //wycentruj ekran
 					centerOnPoint(mousePt);
 
-				PetriNet project = overlord.getWorkspace().getProject();
-
 				switch (getDrawMode()) {
 					case POINTER -> {
 						getSelectionManager().selectSheet();
 						setSelectingRect(new Rectangle(mousePt.x, mousePt.y, 0, 0));
 						clearDrawnArc();
 					}
-					case PLACE -> {
-						if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
-							JOptionPane.showMessageDialog(null, lang.getText("GP_entry002"),
-									lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-						} else {
-							_putPlace();
-						}
-					}
-					case TRANSITION -> {
-						if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
-							JOptionPane.showMessageDialog(null, lang.getText("GP_entry003"),
-									lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-						} else {
-							_putTransition();
-						}
-					}
-					case STOCHASTICTRANS -> {
-						if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
-							JOptionPane.showMessageDialog(null, lang.getText("GP_entry004"),
-									lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-						} else {
-							_putStochasticTransition();
-						}
-					}
+					case PLACE, CPLACE, XPLACE, TRANSITION, TIMETRANSITION, STOCHASTICTRANS,
+							CTRANSITION, XTRANSITION -> putNode(mousePt, getDrawMode());
 					case ARC, XARC, XINHIBITOR -> {
 						clearDrawnArc();
 						//overlord.getWorkspace().getProject().restoreMarkingZero();
-					}
-					case TIMETRANSITION -> {
-						if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
-							JOptionPane.showMessageDialog(null, lang.getText("GP_entry005"),
-									lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-						} else {
-							_putTimeTransition();
-						}
-					}
-					case XTRANSITION -> {
-						if(project.getNodes().isEmpty()) {
-							_putXTPNtransition(project);
-						} else if (project.hasNonXTPNnodes()){
-							JOptionPane.showMessageDialog(null, lang.getText("GP_entry006"),
-									lang.getText("GP_entry006t"), JOptionPane.INFORMATION_MESSAGE);
-							//TODO
-							/*
-							String[] options = {"Place and transform project", "Cancel placement"};
-							int answer = JOptionPane.showOptionDialog(null,
-									"Holmes detected non-XTPN places or transitions. XTPN transition can only be" +
-											"\nused with other XTPN elements. Transform all non-XTPN nodes into XTPN?" +
-											"\nThis operation cannot be undone, cancel and save project if necessary." +
-											"\nTransformed places (into XTPN) will still have gamma mode turned off.",
-									"Non-XTPN nodes present",
-									JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
-							if (answer == 0) {
-								project.transformAllIntoXTPNnodes();
-								_putXTPNtransition(project);
-							}
-
-							 */
-						} else { //to samo co w pierwszy ifie
-							_putXTPNtransition(project);
-						}
-					}
-					case XPLACE -> {
-						if(project.getNodes().isEmpty()) {
-							_putXTPNplace(project);
-						} else if (project.hasNonXTPNnodes()){
-							JOptionPane.showMessageDialog(null, lang.getText("GP_entry007"),
-									lang.getText("GP_entry007t"), JOptionPane.INFORMATION_MESSAGE);
-							//TODO
-							/*
-							String[] options = {"Place and transform project", "Cancel placement"};
-							int answer = JOptionPane.showOptionDialog(null,
-									"Holmes detected non-XTPN places or transitions. XTPN place can only be" +
-											"\nused with other XTPN elements. Transform all non-XTPN nodes into XTPN?" +
-											"\nThis operation cannot be undone, cancel and save project if necessary." +
-											"\nTransformed places (into XTPN) will still have gamma mode turned off.",
-									"Non-XTPN nodes present",
-									JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[0]);
-							if (answer == 0) {
-								project.transformAllIntoXTPNnodes();
-								_putXTPNplace(project);
-							}
-							 */
-						} else { //to samo co w pierwszy ifie
-							_putXTPNplace(project);
-						}
-					}
-					case CPLACE -> {
-						if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
-							JOptionPane.showMessageDialog(null, lang.getText("GP_entry008"),
-									lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-						} else {
-							_putColorPlace();
-						}
-					}
-					case CTRANSITION -> {
-						if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
-							JOptionPane.showMessageDialog(null, lang.getText("GP_entry009"),
-									lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-						} else {
-							_putColorTransition();
-						}
 					}
 					case SUBNET_P -> addNewSubnetP(mousePt);
 					case SUBNET_T -> addNewSubnetT(mousePt);
@@ -1466,65 +1335,6 @@ public class GraphPanel extends JComponent {
 				x += 60;
 			}
 			return null;
-		}
-
-		private void _putPlace() {
-			overlord.getWorkspace().getProject().selectProperSimulatorBox(false);
-			//overlord.getWorkspace().getProject().restoreMarkingZero();
-			addNewPlace(mousePt);
-			overlord.reset.reset2ndOrderData(true);
-			overlord.markNetChange();
-		}
-		private void _putTransition() {
-			overlord.getWorkspace().getProject().selectProperSimulatorBox(false);
-			//overlord.getWorkspace().getProject().restoreMarkingZero();
-			addNewTransition(mousePt);
-			overlord.reset.reset2ndOrderData(true);
-			overlord.markNetChange();
-		}
-		private void _putStochasticTransition() {
-			overlord.getWorkspace().getProject().selectProperSimulatorBox(false);
-			//overlord.getWorkspace().getProject().restoreMarkingZero();
-			addNewStochasticTransition(mousePt);
-			overlord.reset.reset2ndOrderData(true);
-			overlord.markNetChange();
-		}
-		private void _putTimeTransition() {
-			overlord.getWorkspace().getProject().selectProperSimulatorBox(false);
-			//overlord.getWorkspace().getProject().restoreMarkingZero();
-			addNewTimeTransition(mousePt);
-			overlord.reset.reset2ndOrderData(true);
-			overlord.markNetChange();
-		}
-		private void _putColorPlace() {
-			overlord.getWorkspace().getProject().selectProperSimulatorBox(false);
-			//overlord.getWorkspace().getProject().restoreMarkingZero();
-			addNewCPlace(mousePt);
-			overlord.reset.reset2ndOrderData(true);
-			overlord.markNetChange();
-		}
-		private void _putColorTransition() {
-			overlord.getWorkspace().getProject().selectProperSimulatorBox(false);
-			//overlord.getWorkspace().getProject().restoreMarkingZero();
-			addNewCTransition(mousePt);
-			overlord.reset.reset2ndOrderData(true);
-			overlord.markNetChange();
-		}
-		private void _putXTPNtransition(PetriNet project) {
-			project.setProjectType(PetriNet.GlobalNetType.XTPN); // ustawia status projektu
-			overlord.getWorkspace().getProject().selectProperSimulatorBox(true);
-			//overlord.getWorkspace().getProject().restoreMarkingZeroXTPN();
-			addNewXTPNTransition(mousePt);
-			overlord.reset.reset2ndOrderData(true);
-			overlord.markNetChange();
-		}
-		private void _putXTPNplace(PetriNet project) {
-			project.setProjectType(PetriNet.GlobalNetType.XTPN);
-			overlord.getWorkspace().getProject().selectProperSimulatorBox(true);
-			//overlord.getWorkspace().getProject().restoreMarkingZeroXTPN();
-			addNewNXTPNPlace(mousePt);
-			overlord.reset.reset2ndOrderData(true);
-			overlord.markNetChange();
 		}
 
 		/**

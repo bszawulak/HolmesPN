@@ -3,6 +3,7 @@ package holmes.graphpanel;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 
@@ -10,6 +11,7 @@ import javax.swing.*;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
+import holmes.darkgui.StateAccess;
 import holmes.darkgui.settings.SettingsManager;
 import holmes.files.io.IOprotocols;
 import holmes.graphpanel.SelectionActionListener.SelectionActionEvent;
@@ -31,8 +33,6 @@ public class SelectionManager {
 	private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
 	private static final LanguageManager lang = GUIManager.getLanguageManager();
 	private GraphPanel graphPanel;
-	private ArrayList<Node> graphPanelNodes;
-	private ArrayList<Arc> graphPanelArcs;
 	private ArrayList<ElementLocation> selectedElementLocations = new ArrayList<>();
 	private ArrayList<Arc> selectedArcs = new ArrayList<>();
 	private SelectionActionListener actionListener;
@@ -43,8 +43,6 @@ public class SelectionManager {
 	 */
 	public SelectionManager(GraphPanel parentGraphPanel) {
 		this.setGraphPanel(parentGraphPanel);
-		this.graphPanelNodes = parentGraphPanel.getNodes();
-		this.graphPanelArcs = parentGraphPanel.getArcs();
 	}
 
 	/**
@@ -68,17 +66,8 @@ public class SelectionManager {
 	 * @return ArrayList[Node] - lista wierzchołków sieci w arkuszu
 	 */
 	private ArrayList<Node> getGraphPanelNodes() {
-		return graphPanelNodes;
-	}
-
-
-	/**
-	 * Metoda ustawiająca nową tablicę wierzchołków arkusza sieci.
-	 * @param graphPanelNodes ArrayList[Node] - nowa tablica węzłów
-	 */
-	@SuppressWarnings("unused")
-	private void setGraphPanelNodes(ArrayList<Node> graphPanelNodes) {
-		this.graphPanelNodes = graphPanelNodes;
+		// Po zmianie projektu panel może już pracować na innej liście węzłów.
+		return graphPanel.getNodes();
 	}
 
 	/**
@@ -86,17 +75,7 @@ public class SelectionManager {
 	 * @return ArrayList[Arc] - lista łuków
 	 */
 	public ArrayList<Arc> getGraphPanelArcs() {
-		return graphPanelArcs;
-	}
-
-
-	/**
-	 * Metoda ustawiająca nową listę łuków panelu graficznego.
-	 * @param graphPanelArcs ArrayList[Arc] - lista łuków
-	 */
-	@SuppressWarnings("unused")
-	private void setGraphPanelArcs(ArrayList<Arc> graphPanelArcs) {
-		this.graphPanelArcs = graphPanelArcs;
+		return graphPanel.getArcs();
 	}
 
 	/**
@@ -272,6 +251,33 @@ public class SelectionManager {
 		return this.selectedElementLocations.contains(el);
 	}
 
+	/** Sprawdź całą operację przed przeniesieniem łuków lub usunięciem pierwszego elementu. */
+	private boolean canDeleteLocations(List<ElementLocation> locations) {
+		PetriNet pn = getGraphPanel().getPetriNet();
+		if (pn != overlord.getWorkspace().getProject() || getGraphPanelNodes() != pn.getNodes())
+			return false;
+		if (StateAccess.busy()) {
+			StateAccess.warnBusy(getGraphPanel());
+			return false;
+		}
+		var removing = new HashSet<>(locations);
+		if (removing.size() != locations.size())
+			return false;
+		boolean removesPlaces = false;
+		for (ElementLocation el : locations) {
+			Node node = el.getParentNode();
+			if (!getGraphPanelNodes().contains(node) || !node.getElementLocations().contains(el))
+				return false;
+			if ((node instanceof Place || node instanceof MetaNode) && removing.containsAll(node.getElementLocations()))
+				removesPlaces = true;
+		}
+		if (removesPlaces && !pn.accessStatesManager().canChangePlaces()) {
+			overlord.log(lang.getText("HSMwin_entry031"), "error", true);
+			return false;
+		}
+		return true;
+	}
+
 	/** Gumka usuwa tylko kliknięty EL. Menu kontekstowe usuwa całe zaznaczenie. */
 	public void deleteFromEditor(ElementLocation eraserTarget) {
 		GraphPanel panel = getGraphPanel();
@@ -330,6 +336,8 @@ public class SelectionManager {
 			panel.warnPortalEdit("The network or selection changed. Nothing was deleted.");
 			return;
 		}
+		if (!canDeleteLocations(locations))
+			return;
 		if (transfer)
 			plan.moveArcs(straighten);
 
@@ -345,9 +353,9 @@ public class SelectionManager {
 		if (group) {
 			for (ElementLocation el : locations)
 				el.setSelected(false);
-			deleteAllSelectedElements();
+			deleteSelectedAfterCheck();
 		} else {
-			deleteElementLocation(eraserTarget);
+			deleteLocationAfterCheck(eraserTarget);
 		}
 		overlord.markNetChange();
 		if (nodes != getGraphPanelNodes().size() || arcs != getGraphPanelArcs().size())
@@ -362,6 +370,11 @@ public class SelectionManager {
 	 * @param el ElementLocation - lokalizacja wierzchołka który ma został usunięty
 	 */
 	public void deleteElementLocation(ElementLocation el) {
+		if (canDeleteLocations(List.of(el)))
+			deleteLocationAfterCheck(el);
+	}
+
+	private void deleteLocationAfterCheck(ElementLocation el) {
 		PetriNet pn = overlord.getWorkspace().getProject();
 		ArrayList<Place> places = pn.getPlaces();
 		ArrayList<Transition> transitions = pn.getTransitions();
@@ -384,8 +397,7 @@ public class SelectionManager {
 			if (!n.removeElementLocation(el)) {
 				if(n instanceof Place) {
 					int index = places.indexOf((Place)n);
-					pn.accessStatesManager().removePlace(index); //zwykłe + XTPN
-					pn.accessSSAmanager().removePlace(index);
+					pn.removePlaceColumn(index);
 					if(FunctionsTools.revalidateFunctions((Place)n, index))
 						functionWarning = true;
 				}
@@ -454,6 +466,11 @@ public class SelectionManager {
 	 * jednak nie są one tutaj wywoływane.
 	 */
 	public void deleteAllSelectedElements() {
+		if (canDeleteLocations(getSelectedElementLocations()))
+			deleteSelectedAfterCheck();
+	}
+
+	private void deleteSelectedAfterCheck() {
 		PetriNet pn = overlord.getWorkspace().getProject();
 		ArrayList<Place> originalPlaces = pn.getPlaces();
 		ArrayList<Place> places = new ArrayList<>(originalPlaces);
@@ -473,8 +490,7 @@ public class SelectionManager {
 			if (!n.removeElementLocation(el)) {
 				if(n instanceof Place) {
 					int index = places.indexOf((Place)n);
-					pn.accessStatesManager().removePlace(index);
-					pn.accessSSAmanager().removePlace(index);
+					pn.removePlaceColumn(index);
 					// Wektory kurczą się po każdym usunięciu, a nazwy pN we wzorach mają pierwotne indeksy.
 					places.remove(index);
 					if (FunctionsTools.revalidateFunctions((Place)n, originalPlaces.indexOf(n)))

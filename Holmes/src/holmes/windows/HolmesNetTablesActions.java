@@ -10,6 +10,7 @@ import holmes.analyse.InvariantsTools;
 import holmes.analyse.TimeComputations;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
+import holmes.darkgui.StateAccess;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.elements.Arc;
 import holmes.petrinet.elements.ElementLocation;
@@ -31,6 +32,7 @@ public class HolmesNetTablesActions {
 	private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
 	private static final LanguageManager lang = GUIManager.getLanguageManager();
 	private HolmesNetTables antWindow; 
+	private ArrayList<Place> tablePlaces;
 	public ArrayList<InvariantContainer> dataMatrix;
 	
 	/**
@@ -76,25 +78,37 @@ public class HolmesNetTablesActions {
 	}
 	
 	/**
+	 * Automatyczna symulacja BASIC zaczyna od Reset. Przy przeglądaniu i zamianie miejsc
+	 * nie wolno w ten sposób nadpisać rysunku ani uruchomić zwykłego silnika dla xTPN.
+	 */
+	private ArrayList<Double> tableAverages(boolean forPlaces) {
+		PetriNet project = overlord.getWorkspace().getProject();
+		var states = project.accessStatesManager();
+		if (StateAccess.busy() || !project.acceptsSimulatorFamily(false)
+				|| !states.compareWithNet(states.selectedStatePN).matches())
+			return new ArrayList<>();
+		StateSimulator ss = new StateSimulator();
+		SimulatorGlobals ownSettings = new SimulatorGlobals();
+		ownSettings.setNetType(SimulatorGlobals.SimNetType.BASIC, false);
+		ownSettings.setMaxMode(false);
+		ownSettings.setSingleMode(false);
+		if (!ss.initiateSim(false, ownSettings) || ss.simulateNetSimple(10000, forPlaces, false) <= 0)
+			return new ArrayList<>();
+		return forPlaces ? ss.getPlacesAvgData() : ss.getTransitionsAvgData();
+	}
+
+	/**
 	 * Metoda wypełniająca tabelę miejsc danymi.
 	 * @param modelPlaces PlacesTableModel - obiekt danych
 	 */
 	public void addPlacesToModel(PlacesTableModel modelPlaces) {
 		ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
+		tablePlaces = places;
 		if(places.isEmpty()) {
 			return;
 		}
 		
-		ArrayList<Double> resVector;
-		StateSimulator ss = new StateSimulator();
-		
-		SimulatorGlobals ownSettings = new SimulatorGlobals();
-		ownSettings.setNetType(SimulatorGlobals.SimNetType.BASIC, false);
-		ownSettings.setMaxMode(false);
-		ownSettings.setSingleMode(false);
-		ss.initiateSim(false, ownSettings);
-		ss.simulateNetSimple(10000, true, false);
-		resVector = ss.getPlacesAvgData();
+		var resVector = tableAverages(true);
 		
 		int iterIndex = -1;
 		for(Place p : places) {
@@ -116,8 +130,8 @@ public class HolmesNetTablesActions {
 				outTrans += el.getOutArcs().size();
 			}
 			
-			double avgTokens = 0;
-			if(resVector != null && !resVector.isEmpty())
+			double avgTokens = Double.NaN;
+			if (iterIndex < resVector.size())
 				avgTokens = resVector.get(iterIndex);
 			
 			modelPlaces.addNew(index, name, tokens, inTrans, outTrans, (float)avgTokens);
@@ -134,14 +148,7 @@ public class HolmesNetTablesActions {
 			return;
 		}
 		
-		StateSimulator ss = new StateSimulator();
-		SimulatorGlobals ownSettings = new SimulatorGlobals();
-		ownSettings.setNetType(SimulatorGlobals.SimNetType.BASIC, false);
-		ownSettings.setMaxMode(false);
-		ownSettings.setSingleMode(false);
-		ss.initiateSim(false, ownSettings);
-		ss.simulateNetSimple(10000, false, false);
-		ArrayList<Double> resVector = ss.getTransitionsAvgData();
+		var resVector = tableAverages(false);
 		
 		int iterIndex = -1;
 		for(Transition t : transitions) {
@@ -161,8 +168,8 @@ public class HolmesNetTablesActions {
 				postP += el.getOutArcs().size();
 			}
 			
-			double avgFired = 0;
-			if(!resVector.isEmpty())
+			double avgFired = Double.NaN;
+			if (iterIndex < resVector.size())
 				avgFired = resVector.get(iterIndex);
 			avgFired *= 100;
 			int inInv = 0;
@@ -329,21 +336,28 @@ public class HolmesNetTablesActions {
 				return false;
 			}
 
-			overlord.reset.reset2ndOrderData(true);
-			
 			if(name.equals("PlacesTable")) {
-				ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
-				int pos1 = selRows[0];
-				int pos2 = selRows[1];
-				Place p1 = places.get(pos1);
-				Place p2 = places.get(pos2);
-				
-				pos1 = overlord.getWorkspace().getProject().getNodes().indexOf(p1); 
-				pos2 = overlord.getWorkspace().getProject().getNodes().indexOf(p2);
-				Collections.swap(overlord.getWorkspace().getProject().getNodes(), pos1, pos2);
-
-				overlord.log("Swapping places "+p1.getName()+" and "+p2.getName()+" successfull.", "text", true);
+				PetriNet project = overlord.getWorkspace().getProject();
+				if (!StateAccess.allow(project, project.getProjectType() == PetriNet.GlobalNetType.XTPN, table))
+					return false;
+				ArrayList<Place> places = project.getPlaces();
+				if (!places.equals(tablePlaces) || table.getModel().getRowCount() != places.size()) {
+					JOptionPane.showMessageDialog(table, lang.getText("SM2_refreshPlaces"),
+							lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
+					return false;
+				}
+				int pos1 = table.convertRowIndexToModel(selRows[0]);
+				int pos2 = table.convertRowIndexToModel(selRows[1]);
+				if (!project.swapPlaces(pos1, pos2)) {
+					overlord.log(lang.getText("HSMwin_entry031"), "error", true);
+					return false;
+				}
+				overlord.markNetChange();
+				overlord.reset.reset2ndOrderData(true);
+				overlord.log("Swapped places " + places.get(pos1).getName() + " and "
+						+ places.get(pos2).getName() + ".", "text", true);
 			} else if(name.equals("TransitionTable")) { //TODO coś tu jest nie tak!!!!!
+				overlord.reset.reset2ndOrderData(true);
 				ArrayList<Transition> transitions = overlord.getWorkspace().getProject().getTransitions();
 				int pos1 = selRows[0];
 				int pos2 = selRows[1];
@@ -354,6 +368,8 @@ public class HolmesNetTablesActions {
 				pos2 = overlord.getWorkspace().getProject().getNodes().indexOf(t2);
 				Collections.swap(overlord.getWorkspace().getProject().getNodes(), pos1, pos2);
 				overlord.log("Swapping transitions "+t1.getName()+" and "+t2.getName()+" successfull.", "text", true);
+			} else {
+				return false;
 			}
 		} catch (Exception e) {
 			return false;

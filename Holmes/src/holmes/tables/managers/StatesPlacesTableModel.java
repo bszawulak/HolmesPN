@@ -7,8 +7,6 @@ import java.util.EventObject;
 
 import javax.swing.table.AbstractTableModel;
 
-import holmes.darkgui.GUIManager;
-import holmes.darkgui.LanguageManager;
 import holmes.windows.managers.HolmesStatesManager;
 
 /**
@@ -17,8 +15,6 @@ import holmes.windows.managers.HolmesStatesManager;
 public class StatesPlacesTableModel extends AbstractTableModel {
 	@Serial
 	private static final long serialVersionUID = 7776195572631920285L;
-	private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
-	private static final LanguageManager lang = GUIManager.getLanguageManager();
 	private String[] columnNames;
 	private ArrayList<ArrayList<String>> dataMatrix;
 	private int dataSize;
@@ -43,7 +39,7 @@ public class StatesPlacesTableModel extends AbstractTableModel {
 		columnNames[0] = "Selected";
 		columnNames[1] = "mID";
 		for(int i=0; i<placesNumber; i++) {
-			columnNames[i+2] = "t"+i;
+			columnNames[i+2] = "p"+i;
 		}
 		
 		dataMatrix = new ArrayList<ArrayList<String>>();
@@ -104,10 +100,7 @@ public class StatesPlacesTableModel extends AbstractTableModel {
 	 * @return Class - typ danych w kolumnie
 	 */
     public Class<?> getColumnClass(int columnIndex) {
-        if (dataMatrix.isEmpty()) {
-            return Object.class;
-        }
-        return getValueAt(0, columnIndex).getClass();
+        return columnIndex < 2 ? String.class : Double.class;
     }
     
     /**
@@ -146,17 +139,16 @@ public class StatesPlacesTableModel extends AbstractTableModel {
      */
 	@Override
 	public Object getValueAt(int rowIndex, int columnIndex) {
-		Object returnValue;
-		if(columnIndex < 2) {
-			return dataMatrix.get(rowIndex).get(columnIndex);
-		} else {
-			try {
-				returnValue = dataMatrix.get(rowIndex).get(columnIndex);
-				String strVal = returnValue.toString();
-				return Double.parseDouble(strVal);
-			} catch (Exception e) {
-				return -1;
-			}
+		ArrayList<String> row = dataMatrix.get(rowIndex);
+		if (columnIndex >= row.size())
+			return null;
+		String text = row.get(columnIndex);
+		if (columnIndex < 2 || text == null)
+			return text;
+		try {
+			return Double.valueOf(text);
+		} catch (NumberFormatException ex) {
+			return null;
 		}
 	}
 	
@@ -167,30 +159,14 @@ public class StatesPlacesTableModel extends AbstractTableModel {
 	 * @param col int - nr kolumny
 	 */
 	public void setValueAt(Object value, int row, int col) {
-		double newValue;
-		try {
-			newValue = Double.parseDouble(value.toString());
-			if(newValue < 0)
-				newValue = 0;
-			ArrayList<String> rowVector = dataMatrix.get(row);
-			rowVector.set(col, ""+(int)newValue);
-
-			boss.changeState(row, col, newValue);
-		} catch (Exception ex) {
-			overlord.log(lang.getText("LOGentry00425exception")+"\n"+ex.getMessage(), "error", true);
-		}
+		Integer count = TokenCountEditor.asCount(value);
+		if (count != null && row >= 0 && row < dataSize && col >= 2 && col < getColumnCount())
+			boss.changeState(row, col, count);
 	}
 	
 	public void setQuietlyValueAt(Object value, int row, int col) {
-		double newValue;
-		try {
-			newValue = Double.parseDouble(value.toString());
-			if(newValue < 0)
-				newValue = 0;
-			ArrayList<String> rowVector = dataMatrix.get(row);
-			rowVector.set(col, ""+(int)newValue);
-		} catch (Exception ex) {
-			overlord.log(lang.getText("LOGentry00426exception")+"\n"+ex.getMessage(), "error", true);
-		}
+		Integer count = TokenCountEditor.asCount(value);
+		if (count != null && row >= 0 && row < dataSize && col >= 2 && col < dataMatrix.get(row).size())
+			dataMatrix.get(row).set(col, count.toString());
 	}
 }
