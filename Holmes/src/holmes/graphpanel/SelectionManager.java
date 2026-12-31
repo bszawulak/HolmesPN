@@ -946,12 +946,8 @@ public class SelectionManager {
 					return;
 				}
 
-				place.addTokensNumber(1);
-				if(overlord.getWorkspace().getProject().accessStatesManager().selectedStatePN == 0) {
-					int tokens = place.getTokensNumber();
-					ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
-					overlord.getWorkspace().getProject().accessStatesManager().getStatePN(0).setTokens(places.indexOf(place), tokens);
-				}
+				changeTokensPN(getSelectedElementLocations(), 1);
+				return;
 
 			} else if (el.getParentNode().getType() == PetriNetElementType.TRANSITION && !safetyNodesList.contains(el.getParentNode())) {
 				safetyNodesList.add(el.getParentNode());
@@ -989,28 +985,55 @@ public class SelectionManager {
 	 * w miejscu, po wykryciu podwójnego kliknięcia.
 	 */
 	public void decreaseTokensNumber() {
-		ArrayList<Node> safetyNodesList = new ArrayList<>();
-		for (ElementLocation el : getSelectedElementLocations()) {
-			if (el.getParentNode().getType() == PetriNetElementType.PLACE && !safetyNodesList.contains(el.getParentNode())) {
-				if( el.getParentNode() instanceof PlaceXTPN) {
-					//JOptionPane.showMessageDialog(null, "Cannot fast-decrease tokens in XTPN place.",
-					//		"Operation unavailable", JOptionPane.WARNING_MESSAGE);
-				} else {
-					safetyNodesList.add(el.getParentNode());
-					int tokens = ((Place) el.getParentNode()).getTokensNumber();
-					if(tokens >= 1) {
-						((Place) el.getParentNode()).addTokensNumber(-1);
+		changeTokensPN(getSelectedElementLocations(), -1);
+	}
 
-						if(overlord.getWorkspace().getProject().accessStatesManager().selectedStatePN == 0) {
-							int value = ((Place) el.getParentNode()).getTokensNumber();
-							ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
-							overlord.getWorkspace().getProject().accessStatesManager().getStatePN(0).setTokens(places.indexOf(((Place) el.getParentNode())), value);
-						}
-					}
-				}
-			}
+	void addTokenAt(Point target) {
+		ElementLocation hit = getPossiblySelectedElementLocation(target, 0);
+		if (hit != null)
+			changeTokensPN(List.of(hit), 1);
+	}
+
+	/** Dwuklik działa na grupie, Ctrl+klik na jednym miejscu. Portale liczymy tylko raz. */
+	private void changeTokensPN(List<ElementLocation> locations, int delta) {
+		var targets = new HashSet<Place>();
+		for (ElementLocation el : locations) {
+			if (el.getParentNode() instanceof Place p && !(p instanceof PlaceXTPN)
+					&& p.getElementLocations().contains(el))
+				targets.add(p);
 		}
-		//invokeActionListener();
+		PetriNet pn = getGraphPanel().getPetriNet();
+		if (targets.isEmpty() || getGraphPanelNodes() != pn.getNodes()
+				|| !StateAccess.allow(pn, false, getGraphPanel()))
+			return;
+
+		var places = pn.getPlaces();
+		var states = pn.accessStatesManager();
+		var row = states.getCurrentStatePN();
+		if (row == null || row.getSize() != places.size())
+			return;
+
+		boolean changed = false;
+		for (int i = 0; i < places.size(); i++) {
+			Place place = places.get(i);
+			if (!targets.contains(place))
+				continue;
+			long count = (long) place.getTokensNumber() + delta;
+			if (count < 0 || count > Integer.MAX_VALUE)
+				continue;
+			place.setTokensNumber((int) count);
+			if (states.selectedStatePN == 0)
+				row.setTokens(i, count);
+			changed = true;
+		}
+		if (changed) {
+			overlord.markNetChange();
+			pn.repaintAllGraphPanels();
+			// Przy zaznaczeniu grupy panel pokazuje nadal poprzednio wybrane miejsce.
+			var properties = overlord.getPropertiesBox();
+			if (properties != null && properties.getCurrentDockWindow() != null)
+				properties.getCurrentDockWindow().refreshPlaceTokens();
+		}
 	}
 
 	// ================================================================================

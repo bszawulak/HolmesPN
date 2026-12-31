@@ -106,6 +106,19 @@ public final class StateAccess {
                     || states.selectedStateXTPN != id || states.gammaModeDifferences(id) != changes)
                 return;
         }
+        boolean changed = xtpn && !states.compareWithNet(id).matches();
         project.restoreMarkingZero();
+        if (xtpn) {
+            if (changed)
+                GUIManager.getDefaultGUIManager().markNetChange();
+            refreshXTPNPlace(project);
+        }
+    }
+
+    public static void refreshXTPNPlace(PetriNet project) {
+        var gui = GUIManager.getDefaultGUIManager();
+        var box = gui.getPropertiesBox();
+        if (gui.getWorkspace().getProject() == project && box != null && box.getCurrentDockWindow() != null)
+            box.getCurrentDockWindow().refreshXTPNPlace(project);
     }
 }

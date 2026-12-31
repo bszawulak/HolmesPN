@@ -701,6 +701,7 @@ public class HolmesStatesManager extends JDialog {
 				if(status) {
 					tableModelXTPN.setSelected(selected);
 					pn.repaintAllGraphPanels();
+					StateAccess.refreshXTPNPlace(pn);
 					tableModelXTPN.fireTableRowsUpdated(0, tableModelXTPN.getRowCount() - 1);
 					overlord.markNetChange();
 				} else {

@@ -4,13 +4,13 @@ import holmes.analyse.XTPN.*;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.darkgui.dockwindows.SharedActionsXTPN;
+import holmes.darkgui.dockwindows.XTPNTimeFormatter;
 import holmes.darkgui.holmesInterface.HolmesRoundedButton;
 import holmes.petrinet.elements.*;
 import holmes.petrinet.simulators.GraphicalSimulator;
 import holmes.petrinet.simulators.SimulatorGlobals;
 import holmes.petrinet.simulators.xtpn.StateSimulatorXTPN;
 import holmes.utilities.Tools;
-import holmes.workspace.WorkspaceSheet;
 import org.jfree.chart.ChartFactory;
 import org.jfree.chart.ChartPanel;
 import org.jfree.chart.JFreeChart;
@@ -28,9 +28,6 @@ import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.math.RoundingMode;
-import java.text.DecimalFormat;
-import java.text.NumberFormat;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Locale;
@@ -247,6 +244,50 @@ public class HolmesNodeInfoXTPN extends JFrame {
         this.setVisible(true);
     }
 
+    private JFormattedTextField createTransitionField(double initial, java.util.function.DoublePredicate edit) {
+        JFormattedTextField field = new JFormattedTextField(initial);
+        field.setFormatterFactory(new javax.swing.text.DefaultFormatterFactory(new XTPNTimeFormatter(Double.MAX_VALUE)));
+        field.addPropertyChangeListener("value", e -> {
+            if (doNotUpdate || !(e.getNewValue() instanceof Number value))
+                return;
+            doNotUpdate = true;
+            boolean accepted;
+            try {
+                accepted = edit.test(value.doubleValue());
+            } finally {
+                doNotUpdate = false;
+                setFieldStatus(false);
+            }
+            if (accepted)
+                action.reselectElement(eLocation);
+        });
+        return field;
+    }
+
+    /** Właściwości i panel arkusza edytują pełną wartość, niezależną od Fraction na rysunku. */
+    private JFormattedTextField createGammaField(double initial, boolean lower) {
+        JFormattedTextField field = new JFormattedTextField(initial);
+        field.setFormatterFactory(new javax.swing.text.DefaultFormatterFactory(new XTPNTimeFormatter(Integer.MAX_VALUE)));
+        field.addPropertyChangeListener("value", e -> {
+            if (doNotUpdate || !(e.getNewValue() instanceof Number value))
+                return;
+            doNotUpdate = true;
+            try {
+                boolean accepted = lower
+                        ? SharedActionsXTPN.access().setGammaMinTime(value.doubleValue(), thePlace, eLocation, field)
+                        : SharedActionsXTPN.access().setGammaMaxTime(value.doubleValue(), thePlace, eLocation, field);
+                gammaMinTextField.setValue(thePlace.getGammaMinValue());
+                gammaMaxTextField.setValue(thePlace.getGammaMaxValue());
+                printTokenNumber();
+                if (accepted)
+                    action.reselectElement(eLocation);
+            } finally {
+                doNotUpdate = false;
+            }
+        });
+        return field;
+    }
+
     /**
      * Metoda odpowiedzialna za elementy interfejsu właściwości dla miejsca sieci.
      */
@@ -389,6 +430,8 @@ public class HolmesNodeInfoXTPN extends JFrame {
         }
         buttonGammaMode.addActionListener(e -> {
             action.buttonGammaModeSwitch(e, thePlace, gammaVisibilityButton);
+            setFieldStatus(true);
+            printTokenNumber();
             action.reselectElement(eLocation);
         });
         infoPanel.add(buttonGammaMode);
@@ -432,67 +475,8 @@ public class HolmesNodeInfoXTPN extends JFrame {
         minMaxLabel.setBounds(infPanelX, infPanelY, 80, 20);
         infoPanel.add(minMaxLabel);
 
-        // format danych gamma do 6 miejsc po przecinku
-        NumberFormat formatter = DecimalFormat.getInstance();
-        formatter.setMinimumFractionDigits(1);
-        formatter.setMaximumFractionDigits(thePlace.getFractionForPlaceXTPN());
-        formatter.setRoundingMode(RoundingMode.HALF_UP);
-        Double example = 3.14;
-
-        gammaMinTextField = new JFormattedTextField(formatter);
-        gammaMinTextField.setValue(example);
-        gammaMinTextField.setValue(thePlace.getGammaMinValue());
-        gammaMinTextField.addPropertyChangeListener("value", e -> {
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00598exception")+"\n"+ex.getMessage(), "error", true);
-            }
-            if (doNotUpdate)
-                return;
-
-            double min = Double.parseDouble(""+field.getValue());
-
-            if( !(SharedActionsXTPN.access().setGammaMinTime(min, thePlace, eLocation) ) ) {
-                doNotUpdate = true;
-                field.setValue(thePlace.getGammaMinValue());
-                doNotUpdate = false;
-                overlord.markNetChange();
-            }
-            doNotUpdate = true;
-            gammaMaxTextField.setValue(thePlace.getGammaMaxValue());
-            doNotUpdate = false;
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(eLocation);
-        });
-
-        gammaMaxTextField = new JFormattedTextField(formatter);
-        gammaMaxTextField.setValue(example);
-        gammaMaxTextField.setValue(thePlace.getGammaMaxValue());
-        gammaMaxTextField.addPropertyChangeListener("value", e -> {
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00599exception")+"\n"+ex.getMessage(), "error", true);
-            }
-            if (doNotUpdate)
-                return;
-
-            double max = Double.parseDouble(""+field.getValue());
-            if( !(SharedActionsXTPN.access().setGammaMaxTime(max, thePlace, eLocation) ) ) {
-                doNotUpdate = true;
-                field.setValue(thePlace.getGammaMaxValue());
-                doNotUpdate = false;
-                overlord.markNetChange();
-            }
-            doNotUpdate = true;
-            gammaMinTextField.setValue(thePlace.getGammaMinValue());
-            doNotUpdate = false;
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(eLocation);
-        });
+        gammaMinTextField = createGammaField(thePlace.getGammaMinValue(), true);
+        gammaMaxTextField = createGammaField(thePlace.getGammaMaxValue(), false);
 
         if(!thePlace.isGammaModeActive()) {
             gammaMinTextField.setEnabled(false);
@@ -1948,7 +1932,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         buttonBetaMode.setName("alphaButton1");
         buttonBetaMode.setBounds(infPanelX+80, infPanelY, 100, 25);
         buttonBetaMode.setFocusPainted(false);
-        if(theTransition.isAlphaModeActive()) {
+        if(theTransition.isBetaModeActive()) {
             buttonBetaMode.setNewText(lang.getText("HNXTPN_entry045on")); //Beta: ON
             buttonBetaMode.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         } else {
@@ -2093,69 +2077,10 @@ public class HolmesNodeInfoXTPN extends JFrame {
         minMaxLabel.setBounds(infPanelX, infPanelY, 80, 20);
         infoPanel.add(minMaxLabel);
 
-        // format danych alfa i beta: do 6 miejsc po przecinku
-        NumberFormat formatter = DecimalFormat.getInstance();
-        formatter.setMinimumFractionDigits(2);
-        formatter.setMaximumFractionDigits(6);
-        formatter.setRoundingMode(RoundingMode.HALF_UP);
-        Double example = 3.14;
-
-        // XTPN-transition alfaMin value
-        alphaMinTextField = new JFormattedTextField(formatter);
-        alphaMinTextField.setValue(example);
-        alphaMinTextField.setValue(theTransition.getAlphaMinValue());
-        alphaMinTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00600exception")+"\n"+ex.getMessage(), "error", true);
-            }
-
-            double min = Double.parseDouble(""+field.getValue());
-            SharedActionsXTPN.access().setAlfaMinTime(min, theTransition, eLocation);
-
-            doNotUpdate = true;
-            alphaMaxTextField.setValue(theTransition.getAlphaMaxValue());
-            field.setValue(theTransition.getAlphaMinValue());
-            doNotUpdate = false;
-            overlord.markNetChange();
-            setFieldStatus(false);
-
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(eLocation);
-
-        });
-
-        // alfaMax value
-        alphaMaxTextField = new JFormattedTextField(formatter);
-        alphaMaxTextField.setValue(example);
-        alphaMaxTextField.setValue(theTransition.getAlphaMaxValue());
-        alphaMaxTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00601exception")+"\n"+ex.getMessage(), "error", true);
-            }
-
-            double max = Double.parseDouble(""+field.getValue());
-            SharedActionsXTPN.access().setAlfaMaxTime(max, theTransition, eLocation);
-
-            doNotUpdate = true;
-            alphaMinTextField.setValue(theTransition.getAlphaMinValue());
-            field.setValue(theTransition.getAlphaMaxValue());
-            doNotUpdate = false;
-            overlord.markNetChange();
-            setFieldStatus(false);
-
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(eLocation);
-        });
+        alphaMinTextField = createTransitionField(theTransition.getAlphaMinValue(),
+                value -> SharedActionsXTPN.access().setAlfaMinTime(value, theTransition, eLocation));
+        alphaMaxTextField = createTransitionField(theTransition.getAlphaMaxValue(),
+                value -> SharedActionsXTPN.access().setAlfaMaxTime(value, theTransition, eLocation));
 
         if(!theTransition.isAlphaModeActive()) {
             alphaMinTextField.setEnabled(false);
@@ -2179,60 +2104,10 @@ public class HolmesNodeInfoXTPN extends JFrame {
         betaLabel.setBounds(infPanelX, infPanelY, 80, 20);
         infoPanel.add(betaLabel);
 
-        // XTPN-transition betaMin value
-        betaMinTextField = new JFormattedTextField(formatter);
-        betaMinTextField.setValue(example);
-        betaMinTextField.setValue(theTransition.getBetaMinValue());
-        betaMinTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00602exception")+"\n"+ex.getMessage(), "error", true);
-            }
-
-            double min = Double.parseDouble(""+field.getValue());
-            SharedActionsXTPN.access().setBetaMinTime(min, theTransition, eLocation);
-
-            doNotUpdate = true;
-            field.setValue(theTransition.getBetaMinValue());
-            betaMaxTextField.setValue(theTransition.getBetaMaxValue());
-            doNotUpdate = false;
-            overlord.markNetChange();
-            setFieldStatus(false);
-
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(eLocation);
-        });
-
-        // XTPN-transition betaMax value
-        betaMaxTextField = new JFormattedTextField(formatter);
-        betaMaxTextField.setValue(example);
-        betaMaxTextField.setValue(theTransition.getBetaMaxValue());
-        betaMaxTextField.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate)
-                return;
-            JFormattedTextField field = (JFormattedTextField) e.getSource();
-            try {
-                field.commitEdit();
-            } catch (ParseException ex) {
-                overlord.log(lang.getText("LOGentry00603exception")+"\n"+ex.getMessage(), "error", true);
-            }
-            double max = Double.parseDouble(""+field.getValue());
-            SharedActionsXTPN.access().setBetaMaxTime(max, theTransition, eLocation);
-
-            doNotUpdate = true;
-            betaMinTextField.setValue(theTransition.getBetaMinValue());
-            field.setValue(theTransition.getBetaMaxValue());
-            doNotUpdate = false;
-            overlord.markNetChange();
-            setFieldStatus(false);
-
-            WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
-            ws.getGraphPanel().getSelectionManager().selectOneElementLocation(eLocation);
-        });
+        betaMinTextField = createTransitionField(theTransition.getBetaMinValue(),
+                value -> SharedActionsXTPN.access().setBetaMinTime(value, theTransition, eLocation));
+        betaMaxTextField = createTransitionField(theTransition.getBetaMaxValue(),
+                value -> SharedActionsXTPN.access().setBetaMaxTime(value, theTransition, eLocation));
 
         if(!theTransition.isBetaModeActive()) {
             betaMinTextField.setEnabled(false);

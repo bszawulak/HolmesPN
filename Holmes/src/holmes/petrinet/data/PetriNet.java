@@ -1008,28 +1008,26 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 		}
 	}
 
+	/** Edycja danych bieżącej sieci kończy możliwość wznowienia poprzedniego przebiegu. */
+	public void invalidateXTPNContinuation() {
+		if (isSimulationActive() || hasNonXTPNnodes())
+			return;
+		if (simulatorXTPN != null) {
+			if (simulatorXTPN.getsimulatorStatusXTPN() == GraphicalSimulatorXTPN.SimulatorModeXTPN.STOPPED)
+				simulatorXTPN.resetSimulator();
+		} else {
+			for (Transition t : getTransitions()) {
+				t.setLaunching(false);
+				((TransitionXTPN)t).resetTimeVariables_xTPN();
+			}
+		}
+	}
+
 	/** Zresetuj zegary dopiero po pomyślnym przywróceniu wybranego p-stanu. */
 	public void restoreMarkingZeroXTPN() {
 		try {
 			if (!accessStatesManager().replaceNetStateWithSelectedMultiset_M(accessStatesManager().selectedStateXTPN))
 				return;
-			for(Transition trans : getTransitions()) {
-				if( !(trans instanceof TransitionXTPN)) {
-					overlord.log(lang.getText("LOGentry00350critErr"), "error", true);
-					return;
-				}
-
-				trans.setLaunching(false);
-				((TransitionXTPN)trans).resetTimeVariables_xTPN();
-			}
-
-			//SimulatorGlobals.SimNetType nt = overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimNetType();
-			getSimulatorXTPN().resetSimulator();
-
-			overlord.io.updateTimeStep(true, getSimulatorXTPN().getStepsCounterXTPN(), getSimulatorXTPN().getTimeCounterXTPN(), 0); //-1 po resecie symulatorów
-			overlord.simSettings.currentStep = getSimulatorXTPN().getStepsCounterXTPN(); //-1, jak wyżej
-			overlord.simSettings.currentTime = getSimulatorXTPN().getTimeCounterXTPN();
-
 			repaintAllGraphPanels();
 			getSimulator().getSimLogger().logSimReset();
 		} catch (Exception e) {

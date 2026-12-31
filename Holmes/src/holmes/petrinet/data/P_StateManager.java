@@ -395,7 +395,7 @@ public class P_StateManager {
 	}
 
 	public boolean replaceNetStateWithSelectedMultiset_M(int stateID) {
-		if (!validationProblem(stateID, true).isEmpty())
+		if (pn.isSimulationActive() || !validationProblem(stateID, true).isEmpty())
 			return false;
 		var places = pn.getPlaces();
 		// Sortuj wyłącznie kopię. Żadna lista w wierszu nie trafia do żywej sieci.
@@ -414,6 +414,7 @@ public class P_StateManager {
 			place.freeReservedTokens();
 		}
 		selectedStateXTPN = stateID;
+		pn.invalidateXTPNContinuation();
 		return true;
 	}
 

@@ -370,6 +370,7 @@ public class HolmesXTPNtokens extends JDialog {
     private void changed(int selected) {
         overlord.markNetChange();
         if (!stored) {
+            project.invalidateXTPNContinuation();
             project.repaintAllGraphPanels();
             if (getOwner() instanceof HolmesNodeInfoXTPN info)
                 info.printTokenNumber();

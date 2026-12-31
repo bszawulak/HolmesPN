@@ -813,7 +813,7 @@ public class HolmesDockWindowsTable extends JPanel {
             stepLabelText.setBounds(internalX, internalY, 90, 20);
             components.add(stepLabelText);
 
-            stepLabelXTPN = new JLabel("0");
+            stepLabelXTPN = new JLabel(Long.toString(simulatorXTPN.getStepsCounterXTPN()));
             stepLabelXTPN.setBounds(internalX + 60, internalY, 90, 20);
             components.add(stepLabelXTPN);
 
@@ -823,7 +823,7 @@ public class HolmesDockWindowsTable extends JPanel {
             timeLabelText.setBounds(internalX, internalY, 90, 20);
             components.add(timeLabelText);
 
-            timeLabelXTPN = new JLabel("0.0");
+            timeLabelXTPN = new JLabel(Tools.cutValueExt(simulatorXTPN.getTimeCounterXTPN(), 2));
             timeLabelXTPN.setBounds(internalX + 60, internalY, 90, 20);
             components.add(timeLabelXTPN);
 
@@ -841,7 +841,7 @@ public class HolmesDockWindowsTable extends JPanel {
             loopSimulation.setBounds(internalX, internalY, 40, 35);
             loopSimulation.setToolTipText(lang.getText("HDWT_entry024XTPNsim"));
             loopSimulation.addActionListener(actionEvent -> {
-                if (!canUseXTPNControls())
+                if (!components.contains(loopSimulation) || !canUseXTPNControls())
                     return;
                 if (overlord.getWorkspace().getProject().isSimulationActive()) {
                     JOptionPane.showMessageDialog(null, lang.getText("HDWT_entry024XTPNsim_1"), lang.getText("HDWT_entry024XTPNsim_1t"),
@@ -862,6 +862,8 @@ public class HolmesDockWindowsTable extends JPanel {
             pauseSimulation.setToolTipText(lang.getText("HDWT_entry025XTPNsim"));
             pauseSimulation.setEnabled(false);
             pauseSimulation.addActionListener(actionEvent -> {
+                if (!components.contains(pauseSimulation) || !canUseXTPNControls())
+                    return;
                 overlord.getWorkspace().setGraphMode(DrawModes.POINTER);
                 simulatorXTPN.pause();
                 mode = SIMULATOR;
@@ -875,10 +877,27 @@ public class HolmesDockWindowsTable extends JPanel {
             stopSimulation.setToolTipText(lang.getText("HDWT_entry026XTPNsim"));
             stopSimulation.setEnabled(false);
             stopSimulation.addActionListener(actionEvent -> {
+                if (!components.contains(stopSimulation) || !canUseXTPNControls())
+                    return;
                 simulatorXTPN.stop();
                 mode = SIMULATOR;
             });
             components.add(stopSimulation);
+
+            HolmesRoundedButton singleStep = new HolmesRoundedButton(lang.getText("SM3_step"),
+                    "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
+            singleStep.setName("XTPNstep");
+            singleStep.getAccessibleContext().setAccessibleName(lang.getText("SM3_step"));
+            singleStep.setMargin(new Insets(0, 0, 0, 0));
+            singleStep.setBounds(internalX + 120, internalY, 48, 35);
+            singleStep.setToolTipText(lang.getText("SM3_stepTip"));
+            singleStep.addActionListener(event -> {
+                if (!components.contains(singleStep) || !canUseXTPNControls())
+                    return;
+                overlord.getWorkspace().setGraphMode(DrawModes.POINTER);
+                simulatorXTPN.startSimulation(GraphicalSimulatorXTPN.SimulatorModeXTPN.SINGLE_STEP);
+            });
+            components.add(singleStep);
 
             internalY += 40;
 
@@ -1376,11 +1395,7 @@ public class HolmesDockWindowsTable extends JPanel {
             SpinnerModel tokenSpinnerModel = new SpinnerNumberModel(tok, 0, Integer.MAX_VALUE, 1);
             JSpinner tokenSpinner = new JSpinner(tokenSpinnerModel);
             tokenSpinner.setBounds(columnB_posX, columnB_Y += 20, 95, 20);
-            tokenSpinner.addChangeListener(e -> {
-                int tokenz = (int) ((JSpinner) e.getSource()).getValue();
-                setTokens(tokenz);
-                overlord.markNetChange();
-            });
+            bindTokenCount(place, tokenSpinner);
             if (problem)
                 tokenSpinner.setEnabled(false);
             components.add(tokenSpinner);
@@ -1585,11 +1600,7 @@ public class HolmesDockWindowsTable extends JPanel {
             SpinnerModel tokenSpinnerModel = new SpinnerNumberModel(tok0, 0, Integer.MAX_VALUE, 1);
             JSpinner tokenSpinner = new JSpinner(tokenSpinnerModel);
             tokenSpinner.setBounds(columnB_posX - 30, columnB_Y += 75, 75, 20);
-            tokenSpinner.addChangeListener(e -> {
-                int tokenz = (int) ((JSpinner) e.getSource()).getValue();
-                setTokens(tokenz);
-                overlord.markNetChange();
-            });
+            bindTokenCount(place, tokenSpinner);
             if (problem)
                 tokenSpinner.setEnabled(false);
             components.add(tokenSpinner);
@@ -1782,19 +1793,15 @@ public class HolmesDockWindowsTable extends JPanel {
         java.util.function.Function<DoublePredicate, DoubleConsumer> edit = write -> value -> {
             if (doNotUpdate)
                 return;
-            double oldLower = readLower.getAsDouble();
-            double oldUpper = readUpper.getAsDouble();
             boolean wasActive = active.getAsBoolean();
-            boolean accepted;
             try {
-                accepted = wasActive && write.test(value);
+                if (wasActive)
+                    write.test(value);
             } finally {
                 lower.setSilently(readLower.getAsDouble());
                 upper.setSilently(readUpper.getAsDouble());
             }
             boolean modeChanged = wasActive != active.getAsBoolean();
-            if (accepted && (oldLower != readLower.getAsDouble() || oldUpper != readUpper.getAsDouble() || modeChanged))
-                overlord.markNetChange();
             if (modeChanged && elementLocation == location) {
                 int sheet = overlord.IDtoIndex(location.getSheetID());
                 overlord.getWorkspace().getSheets().get(sheet).getGraphPanel()
@@ -1988,11 +1995,21 @@ public class HolmesDockWindowsTable extends JPanel {
         minMaxLabel.setBounds(columnA_posX, columnA_Y += 40, colACompLength + 20, 20);
         components.add(minMaxLabel);
 
+        JLabel tokensXTPNLabel2 = new JLabel(lang.getText("HDWT_entry066XTPNplaceG") + place.getTokensNumber(), JLabel.LEFT);
+        Runnable updateCount = () -> tokensXTPNLabel2.setText(lang.getText("HDWT_entry066XTPNplaceG") + place.getTokensNumber());
         XTPNTimeSpinner gammaMinTextField = new XTPNTimeSpinner(place.getGammaMinValue(), Integer.MAX_VALUE);
         XTPNTimeSpinner gammaMaxTextField = new XTPNTimeSpinner(place.getGammaMaxValue(), Integer.MAX_VALUE);
         bindTimeRange(gammaMinTextField, gammaMaxTextField, place::getGammaMinValue, place::getGammaMaxValue,
-                value -> SharedActionsXTPN.access().setGammaMinTime(value, place, location),
-                value -> SharedActionsXTPN.access().setGammaMaxTime(value, place, location),
+                value -> {
+                    boolean accepted = SharedActionsXTPN.access().setGammaMinTime(value, place, location, gammaMinTextField);
+                    updateCount.run();
+                    return accepted;
+                },
+                value -> {
+                    boolean accepted = SharedActionsXTPN.access().setGammaMaxTime(value, place, location, gammaMaxTextField);
+                    updateCount.run();
+                    return accepted;
+                },
                 place::isGammaModeActive, location);
 
         gammaMinTextField.setBounds(columnB_posX, columnB_Y += 41, 90, 20);
@@ -2008,7 +2025,6 @@ public class HolmesDockWindowsTable extends JPanel {
         //tokensXTPNLabel.setBounds(columnA_posX, columnA_Y += 20, 120, 20);
         //components.add(tokensXTPNLabel);
 
-        JLabel tokensXTPNLabel2 = new JLabel(lang.getText("HDWT_entry066XTPNplaceG") + place.getTokensNumber(), JLabel.LEFT);
         tokensXTPNLabel2.setBounds(columnA_posX, columnA_Y += 20, 140, 20);
         components.add(tokensXTPNLabel2);
 
@@ -2048,14 +2064,17 @@ public class HolmesDockWindowsTable extends JPanel {
         PetriNet tokenProject = overlord.getWorkspace().getProject();
         tokensWindowButton.addActionListener(actionEvent -> {
             if (element == place && tokenProject.getPlaces().contains(place)
-                    && StateAccess.allow(tokenProject, true, tokensWindowButton))
+                    && StateAccess.allow(tokenProject, true, tokensWindowButton)) {
                 new HolmesXTPNtokens(place, null, place.accessMultiset(), place.isGammaModeActive());
+                updateCount.run();
+            }
         });
         components.add(tokensWindowButton);
 
         // XTPN-place przycisk dodania tokenu XTPN
         HolmesRoundedButton add0tokenButton = new HolmesRoundedButton(lang.getText("HDWT_entry072XTPNplaceTokens")
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
+        add0tokenButton.setName("XTPNadd0");
         add0tokenButton.setMargin(new Insets(0, 0, 0, 0));
         add0tokenButton.setBounds(columnB_posX, columnB_Y, 90, 40);
         if (place.isGammaModeActive()) {
@@ -2070,6 +2089,7 @@ public class HolmesDockWindowsTable extends JPanel {
                     || !StateAccess.allow(tokenProject, true, add0tokenButton) || place.getTokensNumber() == Integer.MAX_VALUE)
                 return;
             place.addTokens_XTPN(1, 0.0);
+            tokenProject.invalidateXTPNContinuation();
             overlord.markNetChange();
             tokenProject.repaintAllGraphPanels();
             add0tokenButton.setFocusPainted(false);
@@ -2082,6 +2102,7 @@ public class HolmesDockWindowsTable extends JPanel {
         //JButton remove0tokenButton = new JButton("<html>Remove<br>0-token</html>");
         HolmesRoundedButton remove0tokenButton = new HolmesRoundedButton(lang.getText("HDWT_entry075XTPNplaceTokens")
                 , "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
+        remove0tokenButton.setName("XTPNremove0");
         remove0tokenButton.setMargin(new Insets(0, 0, 0, 0));
         remove0tokenButton.setBounds(columnB_posX + 90, columnB_Y, 90, 40);
         if (place.isGammaModeActive()) {
@@ -2101,6 +2122,7 @@ public class HolmesDockWindowsTable extends JPanel {
             } else {
                 place.addTokensNumber(-1);
             }
+            tokenProject.invalidateXTPNContinuation();
             overlord.markNetChange();
             tokenProject.repaintAllGraphPanels();
             remove0tokenButton.setFocusPainted(false);
@@ -4463,10 +4485,15 @@ public class HolmesDockWindowsTable extends JPanel {
         makCheckBox.setBounds(columnA_posX - 5, columnA_Y += 25, 150, 20);
         makCheckBox.setSelected(transition.isMassActionKineticsActiveXTPN());
         makCheckBox.addActionListener(actionEvent -> {
-            if (doNotUpdate)
+            var project = overlord.getWorkspace().getProject();
+            if (doNotUpdate || !project.getTransitions().contains(transition)
+                    || !StateAccess.allow(project, true, makCheckBox)) {
+                makCheckBox.setSelected(transition.isMassActionKineticsActiveXTPN());
                 return;
-
+            }
             transition.setMassActionKineticsXTPNstatus(makCheckBox.isSelected());
+            project.invalidateXTPNContinuation();
+            overlord.markNetChange();
         });
         components.add(makCheckBox);
 
@@ -4475,9 +4502,15 @@ public class HolmesDockWindowsTable extends JPanel {
         immediateCheckBox.setBounds(columnA_posX + 150, columnA_Y, 100, 20);
         immediateCheckBox.setSelected(transition.isImmediateXTPN());
         immediateCheckBox.addActionListener(actionEvent -> {
-            if (doNotUpdate)
+            var project = overlord.getWorkspace().getProject();
+            if (doNotUpdate || !project.getTransitions().contains(transition)
+                    || !StateAccess.allow(project, true, immediateCheckBox)) {
+                immediateCheckBox.setSelected(transition.isImmediateXTPN());
                 return;
+            }
             transition.setImmediateStatusXTPN(immediateCheckBox.isSelected());
+            project.invalidateXTPNContinuation();
+            overlord.markNetChange();
         });
         components.add(immediateCheckBox);
 
@@ -8829,22 +8862,51 @@ public class HolmesDockWindowsTable extends JPanel {
         }
     }
 
-    /**
-     * Metoda zmienia liczbę tokenów dla miejsca sieci, poza listenerem, który
-     * jest klasą anonimową (i nie widzi pola element).
-     * @param tokens int - nowa liczba tokenów
-     */
-    private void setTokens(int tokens) {
-        Place place = (Place) element;
-        if (mode == PLACE) {
-            place.setTokensNumber(tokens);
+    private JSpinner tokensPN;
 
-            if (overlord.getWorkspace().getProject().accessStatesManager().selectedStatePN == 0) {
-                ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
-                overlord.getWorkspace().getProject().accessStatesManager().getStatePN(0).setTokens(places.indexOf(place), tokens);
+    public void refreshPlaceTokens() {
+        if (mode == PLACE && element instanceof Place place && tokensPN != null)
+            tokensPN.setValue(place.getTokensNumber());
+    }
+
+    private void bindTokenCount(Place place, JSpinner spinner) {
+        tokensPN = spinner;
+        PetriNet project = overlord.getWorkspace().getProject();
+        spinner.addChangeListener(e -> {
+            int count = (Integer) spinner.getValue();
+            if (count == place.getTokensNumber())
+                return;
+            var places = project.getPlaces();
+            int index = places.indexOf(place);
+            var states = project.accessStatesManager();
+            var row = states.getCurrentStatePN();
+            if (doNotUpdate || element != place || index < 0 || count < 0 || row == null
+                    || row.getSize() != places.size() || !StateAccess.allow(project, false, spinner)) {
+                spinner.setValue(place.getTokensNumber());
+                return;
             }
-            repaintGraphPanel();
-        }
+            place.setTokensNumber(count);
+            if (states.selectedStatePN == 0)
+                row.setTokens(index, count);
+            overlord.markNetChange();
+            project.repaintAllGraphPanels();
+        });
+    }
+
+    /** Po podmianie M wyświetl aktualne tokeny i tryb γ, bez zmiany zaznaczenia. */
+    public void refreshXTPNPlace(PetriNet project) {
+        if (mode != XTPN_PLACE || !(element instanceof PlaceXTPN p) || elementLocation == null
+                || !elementLocation.isSelected() || !project.getPlaces().contains(p)
+                || !p.getElementLocations().contains(elementLocation))
+            return;
+        int sheet = overlord.IDtoIndex(elementLocation.getSheetID());
+        var sheets = overlord.getWorkspace().getSheets();
+        if (sheet < 0 || sheet >= sheets.size())
+            return;
+        var selection = sheets.get(sheet).getGraphPanel().getSelectionManager();
+        var selected = selection.getSelectedElementLocations();
+        if (selected.size() == 1 && selected.contains(elementLocation) && selection.getSelectedArcs().isEmpty())
+            selection.selectOneElementLocation(elementLocation);
     }
 
     /**
@@ -9053,7 +9115,8 @@ public class HolmesDockWindowsTable extends JPanel {
     private void setEnabledSimulationInitiateButtonsXTPN(boolean enabled) {
         for (JComponent comp : components) {
             if (comp instanceof HolmesRoundedButton && comp.getName() != null) {
-                if (comp.getName().equals("XTPNstart") || comp.getName().equals("resetM0button")
+                if (comp.getName().equals("XTPNstart") || comp.getName().equals("XTPNstep")
+                        || comp.getName().equals("resetM0button")
                         || comp.getName().equals("storeM0button")) {
                     comp.setEnabled(enabled);
                 }

@@ -3,12 +3,13 @@ package holmes.petrinet.simulators.xtpn;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.util.ArrayList;
-import java.util.Iterator;
+import java.util.List;
 
 import javax.swing.JOptionPane;
 import javax.swing.Timer;
 
 import holmes.darkgui.GUIManager;
+import holmes.darkgui.StateAccess;
 import holmes.darkgui.LanguageManager;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.elements.*;
@@ -78,88 +79,171 @@ public class GraphicalSimulatorXTPN {
      */
     public void setSimulationActive(boolean simulationActive) {
         this.simulationActive = simulationActive;
-        overlord.getWorkspace().getProject().setSimulationActive(simulationActive);
+        petriNet.setSimulationActive(simulationActive);
     }
 
-    /**
-     * Reset do ustawień domyślnych symulatora XTPN.
-     */
-    public void resetSimulator() {
-        setSimulatorStatus(SimulatorModeXTPN.STOPPED);
-        setSimulationActive(false);
-        previousSimStatusXTPN = SimulatorModeXTPN.STOPPED;
+    // Porównanie tylko na granicy Stop → Start. Samo otwarcie managera, zapis do
+    // tabeli, zmiana położenia węzła itp. nie unieważniają trwającej produkcji.
+    private record PlaceState(PlaceXTPN place, boolean gamma, double min, double max, int count,
+                              List<Double> ages) {}
+    private record ReturnState(PlaceXTPN place, int count, List<Double> ages) {}
+    private record FunctionState(Arc arc, String formula, boolean enabled) {}
+    private record TransitionState(TransitionXTPN transition, boolean alpha, boolean beta,
+                                   double aL, double aU, double bL, double bU, boolean immediate,
+                                   boolean massAction, boolean knockedOut, boolean functional,
+                                   List<FunctionState> functions, boolean active, boolean producing,
+                                   double tauA, double tauB, double u, double w, List<ReturnState> returns) {}
+    private record ArcState(Arc arc, Node from, Node to, TypeOfArc type, int weight) {}
+    private record Options(boolean keepAge, boolean keepToken, boolean massAction, int generator, double accuracy) {}
+    private record StoppedRun(Options options, List<PlaceState> places, List<TransitionState> transitions,
+                              List<ArcState> arcs) {}
+    private StoppedRun stoppedRun;
+    private Options runOptions;
 
-        stepCounter = 0;
-        simTotalTime = 0.0;
-        nextXTPNsteps.clear();
-        engineXTPN.setEngine(SimulatorGlobals.SimNetType.XTPN, convertTransitionsToXTPN(petriNet.getTransitions()), convertPlacesToXTPN(petriNet.getPlaces()) );
-        //engineXTPN.setGraphicalSimulation(true);
+    private Options options() {
+        var settings = overlord.getSettingsManager();
+        return new Options("1".equals(settings.getValue("simXTPNreadArcTokens")),
+                "1".equals(settings.getValue("simXTPNreadArcDoNotTakeTokens")),
+                "1".equals(settings.getValue("simXTPNmassAction")),
+                sg.getGeneratorType(), sg.getCalculationsAccuracy());
     }
 
-    /**
-     * Metoda rozpoczyna symulację w odpowiednim trybie. W zależności od wybranego trybu,
-     * w oddzielnym wątku symulacji inicjalizowana zostaje odpowiednia klasa dziedzicząca
-     * po StepPerformer.
-     * @param simulatorMode (<b>SimulatorModeXTPN</b>) wybrany tryb symulacji XTPN.
-     */
-    public void startSimulation(SimulatorModeXTPN simulatorMode) {
-        if (!petriNet.acceptsSimulatorFamily(true)) {
-            overlord.log("XTPN simulator cannot start. The current network requires a compatible simulator.", "warning", true);
+    private StoppedRun snapshot(Options options) {
+        var places = new ArrayList<PlaceState>();
+        for (Place place : petriNet.getPlaces()) {
+            var p = (PlaceXTPN) place;
+            places.add(new PlaceState(p, p.isGammaModeActive(), p.getGammaMinValue(), p.getGammaMaxValue(),
+                    p.getTokensNumber(), p.copyMultiset()));
+        }
+        var transitions = new ArrayList<TransitionState>();
+        for (Transition transition : petriNet.getTransitions()) {
+            var t = (TransitionXTPN) transition;
+            var returns = new ArrayList<ReturnState>();
+            for (var r : t.readArcReturnVector)
+                returns.add(new ReturnState(r.placeBack, r.tokensBack, new ArrayList<>(r.multisetBack)));
+            var functions = new ArrayList<FunctionState>();
+            if (t.fpnExtension.isFunctional())
+                for (var f : t.fpnExtension.accessFunctionsList())
+                    functions.add(new FunctionState(f.arc, f.simpleExpression, f.enabled));
+            transitions.add(new TransitionState(t, t.isAlphaModeActive(), t.isBetaModeActive(),
+                    t.getAlphaMinValue(), t.getAlphaMaxValue(), t.getBetaMinValue(), t.getBetaMaxValue(),
+                    t.isImmediateXTPN(), t.isMassActionKineticsActiveXTPN(), t.isKnockedOut(),
+                    t.fpnExtension.isFunctional(), functions, t.isActivated_xTPN(), t.isProducing_xTPN(),
+                    t.getTauAlphaValue(), t.getTauBetaValue(), t.getTimerAlfaValue(), t.getTimerBetaValue(), returns));
+        }
+        var arcs = new ArrayList<ArcState>();
+        for (Arc a : petriNet.getArcs())
+            arcs.add(new ArcState(a, a.getStartNode(), a.getEndNode(), a.getArcType(), a.getWeight()));
+        return new StoppedRun(options, places, transitions, arcs);
+    }
+
+    private void clearPhases() {
+        consumingTokensTransitionsXTPN.clear();
+        consumingTokensTransitionsClassical.clear();
+        producingTokensTransitionsAll.clear();
+        transitionsAfterSubtracting = null;
+        nextXTPNsteps = new ArrayList<>();
+        infoNode = null;
+    }
+
+    private void clearAnimation(boolean reset) {
+        for (Transition t : petriNet.getTransitions()) {
+            if (t instanceof TransitionXTPN xt) {
+                xt.setLaunching(false);
+                if (reset)
+                    xt.resetTimeVariables_xTPN();
+            }
+        }
+        for (Arc arc : petriNet.getArcs()) {
+            if (arc.getStartNode() == null || arc.getEndNode() == null)
+                continue;
+            arc.setTransportingTokens(false);
+            arc.setSimulationForwardDirection(true);
+            if (reset) {
+                arc.arcXTPNbox.setXTPNactStatus(false);
+                arc.arcXTPNbox.setXTPNprodStatus(false);
+            }
+        }
+    }
+
+    private void showCounters(double delta) {
+        if (overlord.getWorkspace() == null || overlord.getWorkspace().getProject() != petriNet
+                || overlord.simSettings == null)
             return;
-        }
-        sg = overlord.simSettings;
+        overlord.simSettings.currentStep = stepCounter;
+        overlord.simSettings.currentTime = simTotalTime;
+        var box = overlord.getSimulatorBox();
+        if (overlord.io != null && box != null && box.getCurrentDockWindow() != null
+                && box.getCurrentDockWindow().stepLabelXTPN != null)
+            overlord.io.updateTimeStep(true, stepCounter, simTotalTime, delta);
+    }
 
-        boolean readArcPreserveTime = overlord.getSettingsManager().getValue("simXTPNreadArcTokens").equals("1");
-        sg.setXTPNreadArcPreserveTokensLifetime(readArcPreserveTime);
-        boolean readArcDontTakeTokens = overlord.getSettingsManager().getValue("simXTPNreadArcDoNotTakeTokens").equals("1");
-        sg.setXTPNreadArcDontTakeTokens(readArcDontTakeTokens);
-
-        ArrayList<Place> places = petriNet.getPlaces();
-        //nsl.logStart(netSimType, writeHistory, simulatorMode, isMaxMode()); //TODO
-
-        HolmesNotepad notepad = new HolmesNotepad(640, 480);
-        boolean status = FunctionsTools.validateFunctionNet(notepad, places);
-        if(status)
-            notepad.setVisible(true);
-        else
-            notepad.dispose();
-
+    /** Kasuje przebieg, nie podmienia M i nie wyznacza kroku (zwłaszcza na granicy γU). */
+    public void resetSimulator() {
+        if (timer != null)
+            timer.stop();
+        timer = null;
+        stoppedRun = null;
+        runOptions = null;
+        previousSimStatusXTPN = SimulatorModeXTPN.STOPPED;
+        setSimulatorStatus(SimulatorModeXTPN.STOPPED);
+        if (simulationActive)
+            setSimulationActive(false);
         stepCounter = 0;
         simTotalTime = 0.0;
-        engineXTPN.setEngine(SimulatorGlobals.SimNetType.XTPN, convertTransitionsToXTPN(petriNet.getTransitions()), convertPlacesToXTPN(places) );
-        engineXTPN.setGraphicalSimulation(true);
-        //nsl.logBackupCreated(); //TODO
+        clearPhases();
+        engineXTPN.resetStep();
+        if (petriNet.hasNonXTPNnodes())
+            return;
+        for (Place p : petriNet.getPlaces())
+            p.freeReservedTokens();
+        clearAnimation(true);
+        if (petriNet.checkIfXTPNpresent() || petriNet.getProjectType() == PetriNet.GlobalNetType.XTPN)
+            showCounters(0);
+    }
 
-        ArrayList<Arc> arcs = petriNet.getArcs();
-        for(Arc arc : arcs) {
-            arc.arcXTPNbox.setXTPNactStatus(false);
-            arc.arcXTPNbox.setXTPNprodStatus(false);
+    /** Start z rysunku albo wznowienie niezmienionego, zatrzymanego przebiegu. */
+    public void startSimulation(SimulatorModeXTPN simulatorMode) {
+        if ((simulatorMode != SimulatorModeXTPN.XTPNLOOP && simulatorMode != SimulatorModeXTPN.SINGLE_STEP)
+                || simulatorStatusXTPN != SimulatorModeXTPN.STOPPED
+                || !StateAccess.allow(petriNet, true, null))
+            return;
+
+        sg = overlord.simSettings;
+        var options = options();
+        var places = petriNet.getPlaces();
+        if (petriNet.getTransitions().stream().anyMatch(t -> t.fpnExtension.isFunctional())) {
+            HolmesNotepad notepad = new HolmesNotepad(640, 480);
+            if (FunctionsTools.validateFunctionNet(notepad, places))
+                notepad.setVisible(true);
+            else
+                notepad.dispose();
         }
-
-        previousSimStatusXTPN = getsimulatorStatusXTPN();
+        boolean resume = stoppedRun != null && stoppedRun.equals(snapshot(options));
+        if (!resume) {
+            String problem = petriNet.accessStatesManager().captureProblem(true);
+            if (!problem.isEmpty()) {
+                StateAccess.showProblem(null, problem);
+                return;
+            }
+            resetSimulator();
+            engineXTPN.setEngine(SimulatorGlobals.SimNetType.XTPN,
+                    convertTransitionsToXTPN(petriNet.getTransitions()), convertPlacesToXTPN(places));
+            engineXTPN.setGraphicalSimulation(true);
+        } else {
+            // Inne narzędzia korzystają ze wspólnych ustawień. Zachowaj generator,
+            // liczniki, tau i zwroty READARC z poprzedniego kroku.
+            sg.setXTPNreadArcPreserveTokensLifetime(options.keepAge());
+            sg.setXTPNreadArcDontTakeTokens(options.keepToken());
+            showCounters(0);
+        }
+        runOptions = options;
+        stoppedRun = null;
         setSimulatorStatus(simulatorMode);
         setSimulationActive(true);
-        ActionListener taskPerformer = new SimulationPerformer();
-
-        //ustawiania stanu przycisków symulacji:
         overlord.getSimulatorBox().getCurrentDockWindow().allowOnlySimulationDisruptButtonsXTPN();
-
-        switch (getsimulatorStatusXTPN()) {
-            case XTPNLOOP:
-                taskPerformer = new StepLoopPerformerXTPN(true); //główny tryb
-                break;
-            case SINGLE_STEP:
-                taskPerformer = new StepLoopPerformerXTPN(false); //główny tryb
-                break;
-            case PAUSED:
-                break;
-            case STOPPED:
-                break;
-            default:
-                break;
-        }
-        setTimer(new Timer(getDelay(), taskPerformer));
-        getTimer().start();
+        setTimer(new Timer(getDelay(), new StepLoopPerformerXTPN(simulatorMode == SimulatorModeXTPN.XTPNLOOP)));
+        timer.start();
     }
 
     /**
@@ -175,7 +259,16 @@ public class GraphicalSimulatorXTPN {
      * wszystkie odpalane w tym momencie tranzycje).
      */
     public void stop() {
-        ((SimulationPerformer) getTimer().getActionListeners()[0]).scheduleStop();
+        if (timer == null || simulatorStatusXTPN == SimulatorModeXTPN.STOPPED)
+            return;
+        var performer = (SimulationPerformer) timer.getActionListeners()[0];
+        if (performer.newStateChangeStarts) {
+            stopSimulation();
+            return;
+        }
+        performer.scheduleStop();
+        if (simulatorStatusXTPN == SimulatorModeXTPN.PAUSED)
+            unpauseSimulation();
     }
 
     /**
@@ -185,7 +278,9 @@ public class GraphicalSimulatorXTPN {
      * którym została przerwana.
      */
     public void pause() {
-        if ((getsimulatorStatusXTPN() != SimulatorModeXTPN.PAUSED) && (getsimulatorStatusXTPN() != SimulatorModeXTPN.STOPPED)) {
+        if (timer != null && ((SimulationPerformer) timer.getActionListeners()[0]).scheduledStop)
+            return;
+        if (simulatorStatusXTPN != SimulatorModeXTPN.PAUSED && simulatorStatusXTPN != SimulatorModeXTPN.STOPPED) {
             pauseSimulation();
         } else if (getsimulatorStatusXTPN() == SimulatorModeXTPN.PAUSED) {
             unpauseSimulation();
@@ -200,24 +295,16 @@ public class GraphicalSimulatorXTPN {
      * za zatrzymanie symulacji.
      */
     private void stopSimulation() {
-        overlord.getSimulatorBox().getCurrentDockWindow().allowOnlySimulationInitiateButtonsXTPN();
         timer.stop();
-        previousSimStatusXTPN = simulatorStatusXTPN;
+        timer = null;
+        clearPhases();
+        clearAnimation(false);
+        stoppedRun = snapshot(runOptions);
         setSimulatorStatus(SimulatorModeXTPN.STOPPED);
-
-        stepCounter = 0;
-        simTotalTime = 0.0;
-
-        overlord.io.updateTimeStep(true,stepCounter, simTotalTime, 0);
-        overlord.simSettings.currentStep = stepCounter;
-        overlord.simSettings.currentTime = simTotalTime;
-        //nsl.logSimStopped(timeCounter);
-
-        ArrayList<Arc> arcs = petriNet.getArcs();
-        for(Arc arc : arcs) {
-            arc.arcXTPNbox.setXTPNactStatus(false);
-            arc.arcXTPNbox.setXTPNprodStatus(false);
-        }
+        setSimulationActive(false);
+        overlord.getSimulatorBox().getCurrentDockWindow().allowOnlySimulationInitiateButtonsXTPN();
+        StateAccess.refreshXTPNPlace(petriNet);
+        petriNet.repaintAllGraphPanels();
     }
 
     /**
@@ -422,14 +509,14 @@ public class GraphicalSimulatorXTPN {
          * @param event (<b>ActionEvent</b>) zdarzenie, które spowodowało wykonanie metody. Nie ma przypadków. Są tylko znaki.
          */
         public void actionPerformed(ActionEvent event) {
-            //testDzialaniaSymulacji();
+            if (timer == null || event.getSource() != timer || simulatorStatusXTPN == SimulatorModeXTPN.PAUSED)
+                return;
             int DEFAULT_COUNTER = overlord.simSettings.getTransitionGraphicDelay(); //def: 25
 
             //TUTAJ USTALENIE JAK WYGLĄDA AKTUALNY STAN, I O ILE CZASU IDZIEMY DO PRZODU Z SYMULACJĄ
             if(newStateChangeStarts) { //nowy krok symulacji
                 if (scheduledStop) { // jeśli symulacja ma się zatrzymać, np. bo przycisk
                     executeScheduledStop(); // egzorcyzmuj symulator
-                    setSimulationActive(false);
                     return;
                 }
                 nextXTPNsteps = engineXTPN.nextStep();
@@ -437,9 +524,8 @@ public class GraphicalSimulatorXTPN {
                 //azali, czy jestże coś do rozp... uruchomienia:
                 infoNode = nextXTPNsteps.get(6).get(0); //7-ta lista, pierwszy obiekt (8 wrota...)
                 if(infoNode.changeType == 0) {
-                    setSimulationActive(false);
+                    engineXTPN.resetStep();
                     stopSimulation();
-                    petriNet.repaintAllGraphPanels(); // exp mogło usunąć ostatni token
                     JOptionPane.showMessageDialog(null, lang.getText("GSXTPN_entry002"),
                             lang.getText("GSXTPN_entry002t"), JOptionPane.INFORMATION_MESSAGE);
                     return;
@@ -452,9 +538,7 @@ public class GraphicalSimulatorXTPN {
                 //aktualizacja czasu i kroku symulacji, wyświetlanie w oknie symulatora:
                 stepCounter++;
                 simTotalTime += infoNode.timeToChange;
-                overlord.io.updateTimeStep(true, stepCounter, simTotalTime, infoNode.timeToChange);
-                overlord.simSettings.currentStep = stepCounter;
-                overlord.simSettings.currentTime = simTotalTime;
+                showCounters(infoNode.timeToChange);
 
                 //tutaj przygotowujemy wektory tranzycji które zabiorą tokeny (dwa, na razie klasyczne w drugiej
                 //kolejności po XTPN), oraz wspólny wektor tranzycji, które później wyprodukują tokeny.
@@ -518,17 +602,9 @@ public class GraphicalSimulatorXTPN {
          */
         private void endThisSimulationStep() {
             newStateChangeStarts = true;
-            if (!loop) {
-                scheduleStop();
-            }
-            clearDataMatrix();
-        }
-
-        private void clearDataMatrix() {
-            consumingTokensTransitionsXTPN.clear();
-            consumingTokensTransitionsClassical.clear();
-            producingTokensTransitionsAll.clear();
-            nextXTPNsteps.clear();
+            clearPhases();
+            if (!loop || scheduledStop)
+                stopSimulation();
         }
 
         /**

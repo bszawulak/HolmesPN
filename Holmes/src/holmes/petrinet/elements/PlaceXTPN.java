@@ -11,6 +11,9 @@ import java.util.Collections;
 import java.util.Iterator;
 
 public class PlaceXTPN extends Place {
+    // Zachowaj zgodność z podsieciami zapisanymi przed dodaniem createForEditor.
+    @java.io.Serial
+    private static final long serialVersionUID = 8166421544766082267L;
     private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
     private static final LanguageManager lang = GUIManager.getLanguageManager();
     private double gammaMin_xTPN = 0.0;
@@ -34,6 +37,15 @@ public class PlaceXTPN extends Place {
         super(nodeId, sheetId, placePosition);
         this.multisetK = new ArrayList<>();
         placeType = PlaceType.XTPN;
+    }
+
+    /** Ustawienia wyłącznie dla nowego xPlace. Odczyt starszych projektów zachowuje dawne wartości domyślne. */
+    public static PlaceXTPN createForEditor(int nodeId, int sheetId, Point placePosition) {
+        PlaceXTPN place = new PlaceXTPN(nodeId, sheetId, placePosition);
+        place.setGammaMaxValue(100, false);
+        place.setFractionForPlaceXTPN(0);
+        place.getTextsLocations(GUIManager.locationMoveType.GAMMA).get(0).forceSetPosition(new Point(18, 0));
+        return place;
     }
 
     /**
@@ -182,10 +194,9 @@ public class PlaceXTPN extends Place {
             for (int i = 0; i < howMany; i++) {
                 multisetK.add(initialTime);
             }
-            if(initialTime > 0) {
-                Collections.sort(multisetK);
-                Collections.reverse(multisetK);
-            }
+            // Wiek 0 dopisany na końcu zachowuje porządek od najstarszego tokenu.
+            if (initialTime > 0)
+                multisetK.sort(Collections.reverseOrder());
         }
         addTokensNumber(howMany);
     }
@@ -342,9 +353,8 @@ public class PlaceXTPN extends Place {
     public void updateToken_XTPN(int ID, Double value) {
         if(ID > -1 && ID < multisetK.size()) {
             multisetK.set(ID, value);
+            multisetK.sort(Collections.reverseOrder());
         }
-        Collections.sort(multisetK);
-        Collections.reverse(multisetK);
     }
 
     /**

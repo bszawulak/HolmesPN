@@ -752,6 +752,8 @@ public class ProjectReader {
 						((PlaceXTPN)place).addTokens_XTPN(1, 0);
 					}
 				}
+				// Tak jak w zapisanych p-stanach, K[0] ma być najstarszym tokenem już przed pierwszym krokiem.
+				((PlaceXTPN)place).accessMultiset().sort(Collections.reverseOrder());
 				return;
 			}
 			

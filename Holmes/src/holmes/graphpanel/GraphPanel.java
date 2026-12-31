@@ -605,7 +605,7 @@ public class GraphPanel extends JComponent {
 				place.isColored = true;
 				yield place;
 			}
-			case XPLACE -> new PlaceXTPN(id, sheetId, position);
+			case XPLACE -> PlaceXTPN.createForEditor(id, sheetId, position);
 			case TRANSITION -> new Transition(id, sheetId, position);
 			case STOCHASTICTRANS -> {
 				Transition trans = new Transition(id, sheetId, position);
@@ -1126,6 +1126,17 @@ public class GraphPanel extends JComponent {
 		 * @param e (<b>MouseEvent</b>) obiekt przekazywany w efekcie podwójnego kliknięcia.
 		 */
 		public void mouseClicked(MouseEvent e) {
+			// Ctrl w mousePressed przełącza zaznaczenie. Celem edycji PN jest nadal
+			// kliknięte miejsce, nawet kiedy właśnie zostało odznaczone.
+			if (e.getButton() == MouseEvent.BUTTON1 && e.isControlDown()
+					&& petriNet.getProjectType() != PetriNet.GlobalNetType.XTPN) {
+				if (getDrawMode() == DrawModes.POINTER) {
+					Point target = new Point();
+					target.setLocation(e.getX() * 100.0 / zoom, e.getY() * 100.0 / zoom);
+					getSelectionManager().addTokenAt(target);
+				}
+				return;
+			}
 			if (e.getClickCount() == 2) {
 				if (e.getButton() == MouseEvent.BUTTON1 && !e.isShiftDown())
 					getSelectionManager().doubleClickReactionHandler();

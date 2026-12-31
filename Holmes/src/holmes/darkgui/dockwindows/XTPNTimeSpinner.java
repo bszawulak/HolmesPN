@@ -40,6 +40,20 @@ final class XTPNTimeSpinner extends JSpinner {
         text.addActionListener(event -> text.setValue(getValue()));
         text.addFocusListener(new FocusAdapter() {
             @Override
+            public void focusGained(FocusEvent event) {
+                FocusEvent.Cause cause = event.getCause();
+                if (!event.isTemporary() && (cause == FocusEvent.Cause.TRAVERSAL
+                        || cause == FocusEvent.Cause.TRAVERSAL_FORWARD
+                        || cause == FocusEvent.Cause.TRAVERSAL_BACKWARD)) {
+                    // JFormattedTextField formatuje wartość jeszcze po obsłudze focusGained.
+                    SwingUtilities.invokeLater(() -> {
+                        if (text.isFocusOwner())
+                            selectInteger(text);
+                    });
+                }
+            }
+
+            @Override
             public void focusLost(FocusEvent event) {
                 // Dialog podczas przytrzymania strzałki zatrzymuje timer Swinga.
                 // Zwolnienie myszy po powrocie nie może wywołać drugiej zmiany.
@@ -56,12 +70,15 @@ final class XTPNTimeSpinner extends JSpinner {
         text.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent event) {
-                if (SwingUtilities.isLeftMouseButton(event) && event.getClickCount() == 1
-                        && text.isEnabled() && text.getText().matches("[0-9]+")) {
-                    text.selectAll();
-                }
+                if (SwingUtilities.isLeftMouseButton(event) && event.getClickCount() == 1)
+                    selectInteger(text);
             }
         });
+    }
+
+    private static void selectInteger(JFormattedTextField text) {
+        if (text.isEnabled() && text.isEditable() && text.getText().matches("[0-9]+"))
+            text.selectAll();
     }
 
     JFormattedTextField field() {

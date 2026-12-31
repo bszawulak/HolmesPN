@@ -40,6 +40,7 @@ public class HolmesNodeInfoXTPNactions {
                 button.setNewText(lang.getText("HNIXTPNAwin_entry002")); //Gamma: OFF
                 button.repaintBackground("amber_bH1_neutr.png", "jade_bH2_hover.png", "jade_bH3_press.png");
                 place.transformXTPNintoPNpace();
+                overlord.getWorkspace().getProject().invalidateXTPNContinuation();
                 overlord.markNetChange();
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
                 button.setFocusPainted(false);
@@ -57,6 +58,7 @@ public class HolmesNodeInfoXTPNactions {
                 button.setNewText(lang.getText("HNIXTPNAwin_entry004")); //Gamma: ON
                 button.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
                 place.transformIntoXTPNplace();
+                overlord.getWorkspace().getProject().invalidateXTPNContinuation();
                 overlord.markNetChange();
                 overlord.getWorkspace().getProject().repaintAllGraphPanels();
                 button.setFocusPainted(false);
@@ -94,7 +96,7 @@ public class HolmesNodeInfoXTPNactions {
     }
 
     public void reselectElement(ElementLocation elementLocation) {
-        WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(0);
+        WorkspaceSheet ws = overlord.getWorkspace().getSheets().get(overlord.IDtoIndex(elementLocation.getSheetID()));
         ws.getGraphPanel().getSelectionManager().selectOneElementLocation(elementLocation);
     }
 }
