@@ -149,7 +149,15 @@ public class SPNengine implements IEngine {
 			Transition transition = transitions.get(t);
 			//transition.setS
 			transition.spnExtension.setFiringRate(SPNvector.getFiringRate(t));
-			transition.spnExtension.setSPNbox(SPNvector.getSPNtransitionContainer(t));
+			var source = SPNvector.getSPNtransitionContainer(t);
+			// Licznik czasu DET należy do przebiegu, nie do zapisanego wektora parametrów.
+			var params = new holmes.petrinet.data.SPNtransitionData(source.ST_function, source.sType);
+			params.IM_priority = source.IM_priority;
+			params.DET_delay = source.DET_delay;
+			params.SCH_start = source.SCH_start;
+			params.SCH_rep = source.SCH_rep;
+			params.SCH_end = source.SCH_end;
+			transition.spnExtension.setSPNbox(params);
 			transition.spnExtension.setSPNtype(SPNvector.getStochasticType(t));
 			
 			if(transition.spnExtension.getSPNtype() == TransitionSPNExtension.StochaticsType.IM)

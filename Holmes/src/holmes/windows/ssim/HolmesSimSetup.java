@@ -211,12 +211,11 @@ public class HolmesSimSetup extends JFrame {
 				overlord.simSettings.setSimulatorType(0);
 			} else if(selected == 1) {
 				overlord.simSettings.setSimulatorType(1);
-			} else if(selected == 2) {
-				overlord.simSettings.setSimulatorType(2);
 			} else {
 				JOptionPane.showMessageDialog(ego, lang.getText("HSSetwin_entry009"),
 						lang.getText("unimplementedTitle"), JOptionPane.INFORMATION_MESSAGE);
-			}
+                simulatorType.setSelectedIndex(overlord.simSettings.getSimulatorType() == 1 ? 1 : 0);
+            }
 			doNotUpdate = false;
 		});
 		panel.add(simulatorType);

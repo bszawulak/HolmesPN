@@ -78,8 +78,14 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
      */
     public void setEngine(SimulatorGlobals.SimNetType simulationType, ArrayList<TransitionXTPN> transitions
             , ArrayList<PlaceXTPN> places) {
+        setEngine(simulationType, transitions, places, overlord.simSettings);
+    }
+
+    // State i QuickSim przekazują własne opcje. Nie zmieniamy konfiguracji zatrzymanego Graphical.
+    void setEngine(SimulatorGlobals.SimNetType simulationType, ArrayList<TransitionXTPN> transitions,
+                   ArrayList<PlaceXTPN> places, SimulatorGlobals settings) {
         this.netSimTypeXTPN = simulationType;
-        this.sg = overlord.simSettings;
+        this.sg = settings;
         this.transitions = transitions;
         this.places = places;
         resetStep();
@@ -91,7 +97,7 @@ public class SimulatorEngineXTPN implements IEngineXTPN {
         boolean readArcDontTakeTokens = overlord.getSettingsManager().getValue("simXTPNreadArcDoNotTakeTokens").equals("1");
         sg.setXTPNreadArcDontTakeTokens(readArcDontTakeTokens);
 
-        if(overlord.simSettings.getGeneratorType() == 1) {
+        if(sg.getGeneratorType() == 1) {
             this.generator = new HighQualityRandom(System.currentTimeMillis());
         } else {
             this.generator = new StandardRandom(System.currentTimeMillis());

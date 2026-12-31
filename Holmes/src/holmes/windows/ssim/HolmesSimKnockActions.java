@@ -40,7 +40,27 @@ public class HolmesSimKnockActions {
 		this.pn = overlord.getWorkspace().getProject();
 	}
 	
-	//*****************************************************************************************************************
+	private boolean canStart() {
+		return holmes.darkgui.StateAccess.allow(pn, false, boss.mainSimWindow.getFrame());
+	}
+
+	public void abortExperiment(boolean series) {
+		if (series) pn.accessSimKnockoutData().removeSeries(pingPongSimSeries);
+		boss.refSimInProgress = false;
+		boss.dataSimInProgress = false;
+		boss.mainSimWindow.setWorkInProgress(false);
+		boss.setSimWindowComponentsStatus(true);
+		boss.updateFreshKnockoutTab();
+	}
+
+	private void startWorker(boolean series) {
+		try {
+			new Thread(boss.ssimKnock, "Holmes-Knockout").start();
+		} catch (RuntimeException | Error failure) {
+			abortExperiment(series);
+			throw failure;
+		}
+	}
 	//*****************************************************************************************************************
 	//*****************************************************************************************************************
 	
@@ -48,11 +68,7 @@ public class HolmesSimKnockActions {
 	 * Metoda wywoływana przyciskiem aktywującym zbieranie danych referencyjnych.
 	 */
 	public void acquireDataForRefSet() {
-		if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != SimulatorMode.STOPPED) {
-			JOptionPane.showMessageDialog(null,
-					lang.getText("HSKAwin_entry001"), lang.getText("HSKAwin_entry001t"), JOptionPane.ERROR_MESSAGE);
-			return;
-		}
+		if (!canStart()) return;
 		
 		ArrayList<Transition> transitions = pn.getTransitions();
 		if(transitions == null || transitions.isEmpty()) {
@@ -72,14 +88,11 @@ public class HolmesSimKnockActions {
 		boss.mainSimWindow.setWorkInProgress(true);
 		NetSimulationData currentDataPackage = new NetSimulationData();
 		
-		for(Transition trans : transitions)
-			trans.setKnockout(false); //REFERENCE
 		
 		boss.ssimKnock.setThreadDetails(2, boss.mainSimWindow, boss.refProgressBarKnockout, 
 				currentDataPackage);
-		Thread myThread = new Thread(boss.ssimKnock);
 		boss.refSimInProgress = true;
-		myThread.start();
+		startWorker(false);
 	}
 	
 	/**
@@ -150,11 +163,7 @@ public class HolmesSimKnockActions {
 	 * @param manualSelection boolean - true, jeśli symulacja dotyczy tylko ręcznie wyłączonych tranzycji 
 	 */
 	public void acquireDataForKnockoutSet(JTextArea dataSelectedTransTextArea, boolean manualSelection) {
-		if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != SimulatorMode.STOPPED) {
-			JOptionPane.showMessageDialog(null,
-					lang.getText("HSKAwin_entry001"), lang.getText("HSKAwin_entry001t"), JOptionPane.ERROR_MESSAGE);
-			return;
-		}
+		if (!canStart()) return;
 		
 		ArrayList<Transition> transitions = pn.getTransitions();
 		if(transitions == null || transitions.isEmpty()) {
@@ -169,16 +178,20 @@ public class HolmesSimKnockActions {
 			return;
 		}
 
+		NetSimulationData currentDataPackage = new NetSimulationData();
+		try {
+			updateNetOfflineStatus(dataSelectedTransTextArea, transitions, manualSelection, currentDataPackage);
+		} catch (RuntimeException error) {
+			overlord.log(error.toString(), "error", true);
+			JOptionPane.showMessageDialog(boss.mainSimWindow.getFrame(), lang.getText("HSKAwin_entry003"));
+			return;
+		}
 		boss.setSimWindowComponentsStatus(false);
 		boss.mainSimWindow.setWorkInProgress(true);
 		
-		NetSimulationData currentDataPackage = new NetSimulationData();
-		updateNetOfflineStatus(dataSelectedTransTextArea, transitions, manualSelection, currentDataPackage);
-		
 		boss.ssimKnock.setThreadDetails(3, boss.mainSimWindow, boss.dataProgressBarKnockout, currentDataPackage);
-		Thread myThread = new Thread(boss.ssimKnock);
 		boss.dataSimInProgress = true;
-		myThread.start();
+		startWorker(false);
 	}
 	
 	/**
@@ -246,11 +259,7 @@ public class HolmesSimKnockActions {
 	 * Metoda przygotowuje symulator do obliczenia knockout dla każdej tranzycji oddzielnie.
 	 */
 	public void acquireAll() {
-		if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != SimulatorMode.STOPPED) {
-			JOptionPane.showMessageDialog(null,
-					lang.getText("HSKAwin_entry001"), lang.getText("HSKAwin_entry001t"), JOptionPane.ERROR_MESSAGE);
-			return;
-		}
+		if (!canStart()) return;
 		
 		ArrayList<Transition> transitions = pn.getTransitions();
 		if(transitions == null || transitions.isEmpty()) {
@@ -268,9 +277,6 @@ public class HolmesSimKnockActions {
 		boss.setSimWindowComponentsStatus(false);
 		boss.mainSimWindow.setWorkInProgress(true);
 		
-		for(Transition trans : transitions) {
-			trans.setKnockout(false);
-		}
 		
 		pingPongSimTransLimit = transitions.size();
 		pingPongSimCurrentTrans = -1;
@@ -294,16 +300,14 @@ public class HolmesSimKnockActions {
 			boss.dataProgressBarKnockout.setBorder(
 					BorderFactory.createTitledBorder(lang.getText("HSKAwin_entry010")+" "+(pingPongSimCurrentTrans+1)+"/"+pingPongSimTransLimit)); //pierwsza tranzycja
 			
-			pn.getTransitions().get(pingPongSimCurrentTrans).setKnockout(true);
+			boss.ssimKnock.setSeriesKnockout(pingPongSimCurrentTrans);
 		    
 			NetSimulationData currentDataPackage = new NetSimulationData();
 			boss.ssimKnock.setThreadDetails(4, boss.mainSimWindow, boss.dataProgressBarKnockout, 
 					currentDataPackage);
-			Thread myThread = new Thread(boss.ssimKnock);
 			boss.dataSimInProgress = true;
-			myThread.start();
+			startWorker(true);
 		} else {
-			transitions.get(pingPongSimCurrentTrans).setKnockout(false); //odznacz offline status poprzednio symulowanej tranzycji
 
 			//dodaj nowe dane do bazy
 			DateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm:ss");
@@ -329,7 +333,7 @@ public class HolmesSimKnockActions {
 				boss.updateFreshKnockoutTab();
 				return; //wszystko policzono
 			}
-			transitions.get(pingPongSimCurrentTrans).setKnockout(true); //następna do analizy
+			boss.ssimKnock.setSeriesKnockout(pingPongSimCurrentTrans);
 			
 			boss.dataProgressBarKnockout.setBorder(
 					BorderFactory.createTitledBorder(lang.getText("HSKAwin_entry010")+" "+(pingPongSimCurrentTrans+1)+"/"+pingPongSimTransLimit));
@@ -337,8 +341,7 @@ public class HolmesSimKnockActions {
 			NetSimulationData currentDataPackage = new NetSimulationData();
 			boss.ssimKnock.setThreadDetails(4, boss.mainSimWindow, boss.dataProgressBarKnockout, 
 					currentDataPackage);
-			Thread myThread = new Thread(boss.ssimKnock);
-			myThread.start();
+			startWorker(true);
 		}
 	}
 	
@@ -432,9 +435,6 @@ public class HolmesSimKnockActions {
 				dataTxt = dataTxt.replace(tmp, "");
 			}
 			
-			for(Transition trans : transitions) {
-				trans.setKnockout(disableList.contains(trans));
-			}
 		}
 	}
 

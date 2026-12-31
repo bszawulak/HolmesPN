@@ -2,19 +2,20 @@ package holmes.petrinet.simulators;
 
 import java.awt.Color;
 import java.util.ArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.swing.AbstractButton;
+import javax.swing.SwingUtilities;
+import holmes.darkgui.StateAccess;
 
 import javax.swing.JOptionPane;
 import javax.swing.JProgressBar;
 
-import holmes.darkgui.GUIController;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.darkgui.dockwindows.HolmesDockWindowsTable;
 import holmes.darkgui.holmesInterface.HolmesRoundedButton;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.elements.*;
-import holmes.petrinet.simulators.GraphicalSimulator.SimulatorMode;
 import holmes.petrinet.simulators.xtpn.StateSimDataContainer;
 import holmes.petrinet.simulators.xtpn.StateSimulatorXTPN;
 import holmes.utilities.Tools;
@@ -32,84 +33,144 @@ public class QuickSimTools {
 	private boolean scanPlaces = true;
 	private boolean markArcs = true;
 
-	// Różne panele mogą mieć własną instancję QuickSimTools. PN nie ustawia flagi w PetriNet.
-	private static final AtomicInteger running = new AtomicInteger();
+	private static final AtomicBoolean running = new AtomicBoolean();
+	private AbstractButton startButton, stopButton;
+	private JProgressBar progress;
+	private volatile boolean cancelled;
+	private Runnable publication;
+	private boolean maxMode;
+	private String input;
+	private PetriNet project;
+	private long started;
+	private static long nextRun;
 
-	public static boolean isRunning() {
-		return running.get() != 0;
+	public QuickSimTools(HolmesDockWindowsTable panel) { }
+
+	public static boolean isRunning() { return running.get(); }
+
+	public void bind(AbstractButton start, AbstractButton stop) {
+		startButton = start;
+		stopButton = stop;
+		stopButton.setEnabled(false);
+		stopButton.addActionListener(event -> requestStop());
 	}
 
-	private static void startWorker(Runnable task) {
-		Thread worker = new Thread(() -> {
-			try {
-				task.run();
-			} finally {
-				running.decrementAndGet();
-			}
-		});
-		running.incrementAndGet();
+	public void requestStop() {
+		if (progress == null) return;
+		cancelled = true;
+		if (stopButton != null) stopButton.setEnabled(false);
+		progress.setString(lang.getText("SM4_stopping"));
+		if (stateSimulatorPN != null) stateSimulatorPN.setCancelStatus(true);
+		if (stateSimulatorXTPN != null) stateSimulatorXTPN.setCancelStatus(true);
+	}
+
+	private void warn(String key, JProgressBar bar) {
+		JOptionPane.showMessageDialog(bar, lang.getText(key), lang.getText("problem"), JOptionPane.INFORMATION_MESSAGE);
+	}
+
+	private boolean allowed(boolean xtpn, JProgressBar bar) {
+		PetriNet net = overlord.getWorkspace().getProject();
+		if (!net.acceptsSimulatorFamily(xtpn)) {
+			warn(xtpn ? "HSMwin_entry004" : "SM4_useFast", bar);
+			return false;
+		}
+		if (!StateAccess.allow(net, xtpn, bar)) return false;
+		project = net;
+		return true;
+	}
+
+	/** Rezerwacja aż do zakończenia publikacji na EDT. Stop jedynie zgłasza żądanie. */
+	private void launch(Runnable task, JProgressBar bar) {
+		if (!running.compareAndSet(false, true)) return;
+		publication = null;
+		progress = bar;
+		cancelled = false;
+		started = ++nextRun;
+		bar.setMaximum(100);
+		bar.setValue(0);
+		bar.setString(null);
+		bar.setToolTipText(input);
+		if (startButton != null) startButton.setEnabled(false);
+		if (stopButton != null) stopButton.setEnabled(true);
+		project.setSimulationActive(true);
 		try {
-			worker.start();
-		} catch (RuntimeException | Error failure) {
-			running.decrementAndGet();
-			throw failure;
+			new Thread(() -> {
+				Throwable problem = null;
+				try {
+					task.run();
+				} catch (RuntimeException | Error failure) {
+					problem = failure;
+				} finally {
+					Throwable result = problem;
+					SwingUtilities.invokeLater(() -> finish(result));
+				}
+			}, "Holmes-QuickSim-" + started).start();
+		} catch (RuntimeException | Error error) {
+			finish(error);
 		}
 	}
 
-	private HolmesRoundedButton startSimButton = null;
-	
-	/**
-	 * Konstruktor obiektu klasy QuickSimTools.
-	 * @param holmesDockWindowsTable HolmesDockWindowsTable - panel zarządzający sekcji 6 okna głównego
-	 */
-	public QuickSimTools(HolmesDockWindowsTable holmesDockWindowsTable) {
-
-	}
-
-	/**
-	 * Zbiera dane symulatorem i wyświetla na sieci.
-	 * @param scanTransitions (<b>boolean</b>) true, jeżeli analizujemy tranzycje.
-	 * @param scanPlaces (<b>boolean</b>) true, jeżeli analizujemy miejsca.
-	 * @param markArcs (<b>boolean</b>)  true, jeżeli zaznaczamy łuki.
-	 * @param repetitions (<b>boolean</b>) czy mają być powtórzenia.
-	 * @param quickProgressBar (<b>JProgressBar</b>) pasek postępu z okna wywołującego.
-	 */
-	public void acquireData(boolean scanTransitions, boolean scanPlaces, boolean markArcs, boolean repetitions, JProgressBar quickProgressBar) {
-		if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != SimulatorMode.STOPPED) {
-			JOptionPane.showMessageDialog(null, lang.getText("QST_entry001"), 
-					lang.getText("QST_entry001t"), JOptionPane.ERROR_MESSAGE);
-		} else {
-			this.scanTransitions = scanTransitions;
-			this.scanPlaces = scanPlaces;
-			this.markArcs = markArcs;
-
-			if(repetitions) {
-				statsData(quickProgressBar);
+	private void finish(Throwable failure) {
+		try {
+			if (failure != null) {
+				overlord.log(failure.toString(), "error", true);
+				progress.setString(lang.getText("error"));
+			} else if (cancelled || overlord.getWorkspace().getProject() != project) {
+				progress.setString(lang.getText("SM4_stopped"));
+			} else if (publication == null) {
+				progress.setString(lang.getText("SM4_noSteps"));
 			} else {
-				vectorData(quickProgressBar);
+				progress.setValue(100);
+				publication.run();
 			}
+		} catch (RuntimeException error) {
+			progress.setString(lang.getText("error"));
+			overlord.log(error.toString(), "error", true);
+		} finally {
+			project.setSimulationActive(false);
+			progress = null;
+			publication = null;
+			stateSimulatorPN = null;
+			stateSimulatorXTPN = null;
+			running.set(false);
+			if (startButton != null) startButton.setEnabled(true);
+			if (stopButton != null) stopButton.setEnabled(false);
 		}
 	}
 
-	/**
-	 * Pobieranie danych dla szybkiej symulacji XTPN.
-	 * @param bySteps (<b>boolean</b>) czy symulacja po liczbie kroków, czy po czasie.
-	 * @param steps (<b>int</b>) liczba kroków.
-	 * @param time (<b>double</b>) maksymalny czas.
-	 * @param repeate (<b>boolean</b>) czy mają być powtórzenia
-	 * @param repetitions (<b>int</b>) liczba powtórzeń.
-	 * @param knockout (<b>boolean</b>) czy symulacja knockout.
-	 * @param quickProgressBar (<b>JProgressBar</b>) pasek postępu z okna wywołującego.
-	 * @param button (<b>HolmesRoundedButton</b>) przycisk który wywołał metodę.
-	 */
-	public void acquireDataXTPN(boolean bySteps, int steps, double time, boolean repeate, int repetitions
-			, boolean knockout, JProgressBar quickProgressBar, HolmesRoundedButton button) {
-		if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != SimulatorMode.STOPPED) {
-			JOptionPane.showMessageDialog(null, lang.getText("QST_entry002"),
-					lang.getText("QST_entry002t"), JOptionPane.ERROR_MESSAGE);
+	public void acquireData(boolean scanTransitions, boolean scanPlaces, boolean markArcs, boolean repetitions, JProgressBar bar) {
+		if (!allowed(false, bar)) return;
+		this.scanTransitions = scanTransitions;
+		this.scanPlaces = scanPlaces;
+		this.markArcs = markArcs;
+		var options = overlord.simSettings;
+		if (options.getSimSteps() <= 0 || (repetitions && options.getRepetitions() <= 0)) {
+			warn("SM4_limit", bar);
 			return;
 		}
-		startSimButton = button;
+		stateSimulatorPN = new StateSimulator();
+		if (!stateSimulatorPN.initiateSim(true, null)) {
+			warn("HSKAwin_entry003", bar);
+			return;
+		}
+		maxMode = options.isMaxMode();
+		input = "X = " + (stateSimulatorPN.sourceRow() + 1) + "   ·   " + options.getSimSteps()
+				+ " × " + (repetitions ? options.getRepetitions() : 1);
+		stateSimulatorPN.setThreadDetails(repetitions ? 5 : 6, bar, this);
+		overlord.simSettings.quickSimToken = false;
+		project.repaintAllGraphPanels();
+		launch(stateSimulatorPN, bar);
+	}
+
+
+	public void acquireDataXTPN(boolean bySteps, int steps, double time, boolean repeate, int repetitions
+			, boolean knockout, JProgressBar quickProgressBar, HolmesRoundedButton button) {
+		if (!allowed(true, quickProgressBar)) return;
+		if ((bySteps ? steps <= 0 : !Double.isFinite(time) || time <= 0) || (repeate && repetitions <= 0)) {
+			warn("SM4_limit", quickProgressBar);
+			return;
+		}
+		startButton = button;
 		boolean isKnockout = false;
 		if(knockout) {
 			if(repeate) {
@@ -132,55 +193,21 @@ public class QuickSimTools {
 			}
 		}
 
-		if(GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN) {
-			stateSimulatorXTPN = new StateSimulatorXTPN();
-			if (!stateSimulatorXTPN.initiateSim(overlord.simSettings)) {
-				JOptionPane.showMessageDialog(button, lang.getText("HSKAwin_entry003"),
-						lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-				return;
-			}
-
-			overlord.simSettings.setNetType(SimulatorGlobals.SimNetType.XTPN, true);
-			overlord.simSettings.setSimSteps_XTPN( steps );
-			overlord.simSettings.setSimTime_XTPN( time );
-			overlord.simSettings.setTimeSimulationStatus_XTPN( !bySteps );
-			overlord.simSettings.setSimRepetitions_XTPN(repetitions);
-
-			startSimButton.setEnabled(false);
-			overlord.getWorkspace().getProject().setSimulationActive(true);
-			if(repeate) {
-				if(knockout) {
-					stateSimulatorXTPN.setThreadDetails(3, this, overlord.simSettings, quickProgressBar, button);
-				} else {
-					stateSimulatorXTPN.setThreadDetails(2, this, overlord.simSettings, quickProgressBar, button);
-				}
-			} else {
-				stateSimulatorXTPN.setThreadDetails(1, this, overlord.simSettings, quickProgressBar, button);
-			}
-			startWorker(stateSimulatorXTPN);
-		}
-	}
-
-	private void statsData(JProgressBar quickProgressBar) {
-		stateSimulatorPN = new StateSimulator();
-		if (!stateSimulatorPN.initiateSim(true, null)) {
-			JOptionPane.showMessageDialog(quickProgressBar, lang.getText("HSKAwin_entry003"),
-					lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
+		var options = overlord.simSettings.copy();
+		options.setNetType(SimulatorGlobals.SimNetType.XTPN, true);
+		options.setSimSteps_XTPN(steps);
+		options.setSimTime_XTPN(time);
+		options.setTimeSimulationStatus_XTPN(!bySteps);
+		options.setSimRepetitions_XTPN(repeate ? repetitions : 1);
+		stateSimulatorXTPN = new StateSimulatorXTPN();
+		if (!stateSimulatorXTPN.initiateSim(options)) {
+			warn("HSKAwin_entry003", quickProgressBar);
 			return;
 		}
-		stateSimulatorPN.setThreadDetails(5, quickProgressBar, this);
-		startWorker(stateSimulatorPN);
-	}
-
-	private void vectorData(JProgressBar quickProgressBar) {
-		stateSimulatorPN = new StateSimulator();
-		if (!stateSimulatorPN.initiateSim(true, null)) {
-			JOptionPane.showMessageDialog(quickProgressBar, lang.getText("HSKAwin_entry003"),
-					lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-			return;
-		}
-		stateSimulatorPN.setThreadDetails(6, quickProgressBar, this);
-		startWorker(stateSimulatorPN);
+		input = lang.getText("SM4_drawing") + "   ·   " + (bySteps ? Integer.toString(steps) : "τ " + time)
+				+ " × " + options.getSimRepetitions_XTPN();
+		stateSimulatorXTPN.setThreadDetails(knockout ? 3 : repeate ? 2 : 1, this, options, quickProgressBar, button);
+		launch(stateSimulatorXTPN, quickProgressBar);
 	}
 
 	/**
@@ -192,6 +219,15 @@ public class QuickSimTools {
 	 */
 	public void finishedStatsData(ArrayList<ArrayList<Double>> quickSimAllStats, ArrayList<Transition> transitions,
 			ArrayList<Place> places) {
+		if (quickSimAllStats == null) return;
+		publication = () -> drawStats(quickSimAllStats, transitions, places);
+	}
+
+	private void drawStats(ArrayList<ArrayList<Double>> quickSimAllStats, ArrayList<Transition> transitions, ArrayList<Place> places) {
+		if (!project.getTransitions().equals(transitions) || !project.getPlaces().equals(places)) {
+			progress.setString(lang.getText("SM4_changed"));
+			return;
+		}
 		ArrayList<Double> avgFire = quickSimAllStats.get(0);
 		ArrayList<Double> avgTokens = quickSimAllStats.get(2);
 		
@@ -204,19 +240,17 @@ public class QuickSimTools {
 			if(avgFire.get(t) > max)
 				max = avgFire.get(t);
 		}
-		if(overlord.simSettings.isMaxMode())
+		if(maxMode)
 			max = 1;
 
 		for(int t=0; t<transSize; t++) {
 			Transition trans = transitions.get(t);
 			double firing = avgFire.get(t);
-			String tmp = Tools.cutValueExt(firing, 6);
-			firing = Double.parseDouble(tmp);
 			trans.qSimBoxT.qSimFired = firing;
 
 			trans.drawGraphBoxT.setAddText(Tools.cutValueExt(firing, 8));
 			
-			double reliance = firing/max;
+			double reliance = max > 0 ? firing / max : 0;
 
 			trans.qSimBoxT.qSimFillValue = (int)((double)30 * reliance);
 			
@@ -243,7 +277,8 @@ public class QuickSimTools {
 					trans.qSimArcSign = false;
 				}
 			} else {
-				trans.qSimBoxT.qSimDrawed = false;
+				for (ElementLocation el : trans.getElementLocations()) el.qSimDrawed = false;
+                trans.qSimBoxT.qSimDrawed = false;
 				trans.qSimBoxT.qSimDrawStats = false;
 				trans.qSimArcSign = false;
 			}
@@ -260,7 +295,8 @@ public class QuickSimTools {
 			
 			place.qSimBoxP.qSimTokens = avgT;
 			if(avgT == 0) {
-				place.qSimBoxP.qSimFillColor = Color.BLACK;
+				place.qSimBoxP.qSimFillValue = 0;
+                place.qSimBoxP.qSimFillColor = Color.BLACK;
 				place.qSimBoxP.qSimOvalColor = Color.RED;
 			} else if(avgT < 1){
 				place.qSimBoxP.qSimFillColor = Color.RED;
@@ -286,7 +322,8 @@ public class QuickSimTools {
 				}
 				place.qSimArcSign = ( avgT == 0 );
 			} else {
-				place.qSimBoxP.qSimDrawed = false;
+				for (ElementLocation el : place.getElementLocations()) el.qSimDrawed = false;
+                place.qSimBoxP.qSimDrawed = false;
 				place.qSimBoxP.qSimDrawStats = false;
 				place.qSimArcSign = false;
 			}
@@ -318,8 +355,19 @@ public class QuickSimTools {
 	 */
 	public void finishedStatsDataXTPN(StateSimDataContainer result
 			, ArrayList<TransitionXTPN> transitions, ArrayList<PlaceXTPN> places) {
+		if (result != null)
+			publication = () -> showXTPN(result, transitions, places);
+	}
 
+	private static double percent(double value, double total) {
+		return total > 0 ? 100.0 * value / total : 0.0;
+	}
+
+	private void showXTPN(StateSimDataContainer result, ArrayList<TransitionXTPN> transitions, ArrayList<PlaceXTPN> places) {
 		HolmesNotepad note = new HolmesNotepad(800, 600);
+		note.addTextLineNL(input, "bold");
+		if (result.simTime == 0 || result.simSteps == 0)
+			note.addTextLineNL(lang.getText("SM4_noDuration"), "text");
 		note.addTextLineNL(lang.getText("QST_entry005"), "text");
 		note.addTextLineNL(lang.getText("QST_entry006")+"  " + Tools.cutValue(result.simSteps), "text");
 		note.addTextLineNL(lang.getText("QST_entry007")+"   " + Tools.cutValue(result.simTime), "text");
@@ -366,41 +414,41 @@ public class QuickSimTools {
 
 			String strB = "err.";
 			try {
-				strB = String.format(lang.getText("QST_entry013"), (int)tmpSteps, Tools.cutValue((tmpSteps*100)/simSteps)
-						, Tools.cutValue(tmpTime), Tools.cutValue((tmpTime * 100)/simTime));
+				strB = String.format(lang.getText("QST_entry013"), (int)tmpSteps, Tools.cutValue(percent(tmpSteps, simSteps))
+						, Tools.cutValue(tmpTime), Tools.cutValue(percent(tmpTime, simTime)));
 			} catch (Exception e) {
 				overlord.log(lang.getText("LOGentryLNGexc")+" "+"QST_entry013", "error", true);
 			}
-			//String text = "   "+"Inactive (#):"+"  "+(int)tmpSteps + " ("+Tools.cutValue((tmpSteps*100)/simSteps) +
-			//		"%) | \u03C4: "+ Tools.cutValue(tmpTime) + " ("+Tools.cutValue((tmpTime * 100)/simTime)+"%)" ;
+			//String text = "   "+"Inactive (#):"+"  "+(int)tmpSteps + " ("+Tools.cutValue(percent(tmpSteps, simSteps)) +
+			//		"%) | \u03C4: "+ Tools.cutValue(tmpTime) + " ("+Tools.cutValue(percent(tmpTime, simTime))+"%)" ;
 			note.addTextLineNL(strB, "text");
 
 			tmpSteps = result.transitionsStatistics.get(transIndex).get(1); //trans.simActiveState
 			tmpTime = result.transitionsStatistics.get(transIndex).get(5); //trans.simActiveTime
 			strB = "err.";
 			try {
-				strB = String.format(lang.getText("QST_entry014"), (int)tmpSteps, Tools.cutValue((tmpSteps*100)/simSteps)
-						, Tools.cutValue(tmpTime), Tools.cutValue((tmpTime * 100)/simTime));
+				strB = String.format(lang.getText("QST_entry014"), (int)tmpSteps, Tools.cutValue(percent(tmpSteps, simSteps))
+						, Tools.cutValue(tmpTime), Tools.cutValue(percent(tmpTime, simTime)));
 			} catch (Exception e) {
 				overlord.log(lang.getText("LOGentryLNGexc")+" "+"QST_entry014", "error", true);
 			}
 			
-			//String text = "   Active (#):    "+(int)tmpSteps + " ("+Tools.cutValue((tmpSteps*100)/simSteps) +
-			//		"%) | \u03C4: "+ Tools.cutValue(tmpTime) + " ("+Tools.cutValue((tmpTime * 100)/simTime)+"%)" ;
+			//String text = "   Active (#):    "+(int)tmpSteps + " ("+Tools.cutValue(percent(tmpSteps, simSteps)) +
+			//		"%) | \u03C4: "+ Tools.cutValue(tmpTime) + " ("+Tools.cutValue(percent(tmpTime, simTime))+"%)" ;
 			note.addTextLineNL(strB, "text");
 
 			tmpSteps = result.transitionsStatistics.get(transIndex).get(2); //trans.simProductionState
 			tmpTime = result.transitionsStatistics.get(transIndex).get(6); //trans.simProductionTime
 			strB = "err.";
 			try {
-				strB = String.format(lang.getText("QST_entry015"), (int)tmpSteps, Tools.cutValue((tmpSteps*100)/simSteps)
-						, Tools.cutValue(tmpTime), Tools.cutValue((tmpTime * 100)/simTime));
+				strB = String.format(lang.getText("QST_entry015"), (int)tmpSteps, Tools.cutValue(percent(tmpSteps, simSteps))
+						, Tools.cutValue(tmpTime), Tools.cutValue(percent(tmpTime, simTime)));
 			} catch (Exception e) {
 				overlord.log(lang.getText("LOGentryLNGexc")+" "+"QST_entry015", "error", true);
 			}
 			
-			//String text = "   Production (#): "+(int)tmpSteps + " ("+Tools.cutValue((tmpSteps*100)/simSteps) +
-			//		"%) | \u03C4: "+ Tools.cutValue(tmpTime) + " ("+Tools.cutValue((tmpTime * 100)/simTime)+"%)" ;
+			//String text = "   Production (#): "+(int)tmpSteps + " ("+Tools.cutValue(percent(tmpSteps, simSteps)) +
+			//		"%) | \u03C4: "+ Tools.cutValue(tmpTime) + " ("+Tools.cutValue(percent(tmpTime, simTime))+"%)" ;
 			note.addTextLineNL(strB, "text");
 
 			tmpSteps = result.transitionsStatistics.get(transIndex).get(3); //trans.simFiredState
@@ -434,35 +482,6 @@ public class QuickSimTools {
 
 		note.setCaretFirstLine();
 		note.setVisible(true);
-		startSimButton.setEnabled(true);
-		overlord.getWorkspace().getProject().setSimulationActive(false);
-
-		/*
-		transIndex = 0;
-		for(TransitionXTPN trans : transitions) {
-			double tmpSteps = result.transDataMatrix.get(transIndex).get(0); //trans.simInactiveState
-			double tmpTime = result.transDataMatrix.get(transIndex).get(4); //trans.simInactiveTime
-			trans.qSimXTPN.text1 = "Inactive (#):  "+(int)tmpSteps + " ("+Tools.cutValue((tmpSteps*100)/simSteps) +
-					"%) | \u03C4: "+ Tools.cutValue(tmpTime) + " ("+Tools.cutValue((tmpTime * 100)/simTime)+"%)" ;
-
-			tmpSteps = result.transDataMatrix.get(transIndex).get(1); //trans.simActiveState
-			tmpTime = result.transDataMatrix.get(transIndex).get(5); //trans.simActiveTime
-			trans.qSimXTPN.text2 = "Active (#):    "+(int)tmpSteps + " ("+Tools.cutValue((tmpSteps*100)/simSteps) +
-					"%) | \u03C4: "+ Tools.cutValue(tmpTime) + " ("+Tools.cutValue((tmpTime * 100)/simTime)+"%)" ;
-
-			tmpSteps = result.transDataMatrix.get(transIndex).get(2); //trans.simProductionState
-			tmpTime = result.transDataMatrix.get(transIndex).get(6); //trans.simProductionTime
-			trans.qSimXTPN.text3 = "Production (#): "+(int)tmpSteps + " ("+Tools.cutValue((tmpSteps*100)/simSteps) +
-					"%) | \u03C4: "+ Tools.cutValue(tmpTime) + " ("+Tools.cutValue((tmpTime * 100)/simTime)+"%)" ;
-
-			tmpSteps = result.transDataMatrix.get(transIndex).get(3); //trans.simFiredState
-			trans.qSimXTPN.text4 = "Fired (#): "+(int)tmpSteps ;
-
-			trans.showQSimXTPN = true;
-			transIndex++;
-		}
-		overlord.getWorkspace().getProject().repaintAllGraphPanels();
-		 */
 	}
 
 
@@ -476,8 +495,15 @@ public class QuickSimTools {
 	 */
 	public void finishedStatsDataXTPN_Knockout(ArrayList<StateSimDataContainer> result
 			, ArrayList<TransitionXTPN> transitions, ArrayList<PlaceXTPN> places) {
+		if (result != null && result.size() == 2)
+			publication = () -> showKnockout(result, transitions, places);
+	}
 
+	private void showKnockout(ArrayList<StateSimDataContainer> result, ArrayList<TransitionXTPN> transitions, ArrayList<PlaceXTPN> places) {
 		HolmesNotepad note = new HolmesNotepad(800, 600);
+		note.addTextLineNL(input, "bold");
+		if (result.stream().anyMatch(run -> run.simTime == 0 || run.simSteps == 0))
+			note.addTextLineNL(lang.getText("SM4_noDuration"), "text");
 		note.addTextLineNL(lang.getText("QST_entry021"), "text"); //Simulation data
 		note.addTextLineNL(lang.getText("QST_entry022")+" " + (int)result.get(0).simReps, "text"); //Repetitions:
 		note.addTextLineNL(lang.getText("QST_entry023"), "bold"); // * Reference set:
@@ -511,10 +537,10 @@ public class QuickSimTools {
 			double tmpStepsKnock = result.get(1).transitionsStatistics.get(transIndex).get(0); //trans.simInactiveState
 			double tmpTimeKnock = result.get(1).transitionsStatistics.get(transIndex).get(4); //trans.simInactiveTime
 
-			double tmpStepsPercentRef = (tmpStepsRef*100)/simStepsRef;
-			double tmpTimePercentRef = (tmpTimeRef * 100)/simTimeRef;
-			double tmpStepsPercentKnock = (tmpStepsKnock*100)/simStepsKnock;
-			double tmpTimePercentKnock = (tmpTimeKnock * 100)/simTimeKnock;
+			double tmpStepsPercentRef = percent(tmpStepsRef, simStepsRef);
+			double tmpTimePercentRef = percent(tmpTimeRef, simTimeRef);
+			double tmpStepsPercentKnock = percent(tmpStepsKnock, simStepsKnock);
+			double tmpTimePercentKnock = percent(tmpTimeKnock, simTimeKnock);
 
 			note.addTextLine(lang.getText("QST_entry032")+" ", "text"); //Transition
 			note.addTextLine(""+transIndex, "bold");
@@ -577,10 +603,10 @@ public class QuickSimTools {
 			tmpStepsKnock = result.get(1).transitionsStatistics.get(transIndex).get(1); //trans.simActiveState
 			tmpTimeKnock = result.get(1).transitionsStatistics.get(transIndex).get(5); //trans.simActiveTime
 
-			tmpStepsPercentRef = (tmpStepsRef*100)/simStepsRef;
-			tmpTimePercentRef = (tmpTimeRef * 100)/simTimeRef;
-			tmpStepsPercentKnock = (tmpStepsKnock*100)/simStepsKnock;
-			tmpTimePercentKnock = (tmpTimeKnock * 100)/simTimeKnock;
+			tmpStepsPercentRef = percent(tmpStepsRef, simStepsRef);
+			tmpTimePercentRef = percent(tmpTimeRef, simTimeRef);
+			tmpStepsPercentKnock = percent(tmpStepsKnock, simStepsKnock);
+			tmpTimePercentKnock = percent(tmpTimeKnock, simTimeKnock);
 
 			strB = "err.";
 			try {
@@ -636,10 +662,10 @@ public class QuickSimTools {
 			tmpStepsKnock = result.get(1).transitionsStatistics.get(transIndex).get(2); //trans.simProductionState
 			tmpTimeKnock = result.get(1).transitionsStatistics.get(transIndex).get(6); //trans.simProductionTime
 
-			tmpStepsPercentRef = (tmpStepsRef*100)/simStepsRef;
-			tmpTimePercentRef = (tmpTimeRef * 100)/simTimeRef;
-			tmpStepsPercentKnock = (tmpStepsKnock*100)/simStepsKnock;
-			tmpTimePercentKnock = (tmpTimeKnock * 100)/simTimeKnock;
+			tmpStepsPercentRef = percent(tmpStepsRef, simStepsRef);
+			tmpTimePercentRef = percent(tmpTimeRef, simTimeRef);
+			tmpStepsPercentKnock = percent(tmpStepsKnock, simStepsKnock);
+			tmpTimePercentKnock = percent(tmpTimeKnock, simTimeKnock);
 
 			strB = "err.";
 			try {
@@ -749,8 +775,6 @@ public class QuickSimTools {
 		note.setCaretFirstLine();
 		note.setVisible(true);
 
-		startSimButton.setEnabled(true);
-		overlord.getWorkspace().getProject().setSimulationActive(false);
 	}
 
 	private String getTransType(TransitionXTPN transition) {

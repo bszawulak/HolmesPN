@@ -14,7 +14,7 @@ import holmes.petrinet.elements.Transition.TransitionType;
 /**
  * Globalne ustawienia symulatora.
  */
-public class SimulatorGlobals {
+public class SimulatorGlobals implements Cloneable {
 	private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
 	private static final LanguageManager lang = GUIManager.getLanguageManager();
 	/** BASIC, TIME, HYBRID, COLOR, XTPN, XTPNfunc, XTPNext, XTPNext_func */
@@ -59,7 +59,16 @@ public class SimulatorGlobals {
 	/**
 	 * Konstruktor obiektu SimulatorGlobals.
 	 */
-	public SimulatorGlobals() {
+	/** Niezależny zestaw opcji dla jednego eksperymentu (pola skalarne i enum). */
+    public SimulatorGlobals copy() {
+        try {
+            return (SimulatorGlobals) super.clone();
+        } catch (CloneNotSupportedException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+
+    public SimulatorGlobals() {
 	}
 	
 	/**

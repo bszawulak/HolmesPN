@@ -173,9 +173,8 @@ public class HolmesInvariantsViewer extends JFrame {
 				ownSettings.setNetType(SimulatorGlobals.SimNetType.BASIC, false);
 				ownSettings.setMaxMode(false);
 				ownSettings.setSingleMode(false);
-				ss.initiateSim(false, ownSettings);
-
-				transStats = ss.simulateForInvariantTrans(1000, 20, false);
+                transStats = !holmes.darkgui.StateAccess.busy() && ss.initiateSim(false, ownSettings)
+                        ? ss.simulateForInvariantTrans(1000, 20, false) : null;
 				problem = ( transStats == null );
 			}
 		} catch (Exception e) {
@@ -463,9 +462,8 @@ public class HolmesInvariantsViewer extends JFrame {
 				ownSettings.setNetType(SimulatorGlobals.SimNetType.BASIC, false);
 				ownSettings.setMaxMode(false);
 				ownSettings.setSingleMode(false);
-				ss.initiateSim(false, ownSettings);
-
-				transStats = ss.simulateForInvariantTrans(1000, 20, false);
+                transStats = !holmes.darkgui.StateAccess.busy() && ss.initiateSim(false, ownSettings)
+                        ? ss.simulateForInvariantTrans(1000, 20, false) : null;
 				problem = ( transStats == null );
 			}
 		});

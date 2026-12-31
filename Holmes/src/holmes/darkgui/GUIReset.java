@@ -46,6 +46,10 @@ public class GUIReset {
 	 * @return boolean - true, jeśli nowy projekt został zainicjowany, false w przeciwnym wypadku/
 	 */
 	public boolean newProjectInitiated() {
+        if (holmes.petrinet.simulators.QuickSimTools.isRunning()) {
+            holmes.darkgui.StateAccess.warnBusy(null);
+            return false;
+        }
 		if(isSimulatorActiveWarning(lang.getText("GUIR_reset001"), "Warning")) {
 			return false;
 		}

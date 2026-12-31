@@ -2,6 +2,8 @@ package holmes.windows;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Objects;
+import java.util.regex.Pattern;
 
 import javax.swing.JOptionPane;
 import javax.swing.JTable;
@@ -16,6 +18,10 @@ import holmes.petrinet.elements.Arc;
 import holmes.petrinet.elements.ElementLocation;
 import holmes.petrinet.elements.Place;
 import holmes.petrinet.elements.Transition;
+import holmes.petrinet.elements.Node;
+import holmes.petrinet.elements.PlaceXTPN;
+import holmes.petrinet.elements.TransitionXTPN;
+import holmes.windows.xtpn.HolmesNodeInfoXTPN;
 import holmes.petrinet.simulators.SimulatorGlobals;
 import holmes.petrinet.simulators.StateSimulator;
 import holmes.tables.InvariantContainer;
@@ -33,6 +39,7 @@ public class HolmesNetTablesActions {
 	private static final LanguageManager lang = GUIManager.getLanguageManager();
 	private HolmesNetTables antWindow; 
 	private ArrayList<Place> tablePlaces;
+	private ArrayList<Transition> tableTransitions;
 	public ArrayList<InvariantContainer> dataMatrix;
 	
 	/**
@@ -44,35 +51,68 @@ public class HolmesNetTablesActions {
 		dataMatrix = null;
 	}
 	
-	/**
-	 * Metoda obsługująca kliknięcie komórki tabeli danych.
-	 * @param table JTable - tabela danych
-	 */
-	public void cellClickAction(JTable table) {
-		try {
-			String name = table.getName();
-			if(name.equals("PlacesTable")) {
-	  	    	int row = table.getSelectedRow();
-	  	    	antWindow.currentClickedRow = row;
-	  	    	//int index = Integer.parseInt(table.getModel().getValueAt(row, 0).toString());
-	  	    	int index = Integer.parseInt(table.getValueAt(row, 0).toString());
-	  	    	
-	  	    	HolmesNodeInfo window = new HolmesNodeInfo(
-	  	    			overlord.getWorkspace().getProject().getPlaces().get(index), antWindow);
-	  	    	window.setVisible(true);
-	  	    	//int column = table.getSelectedColumn();
-	  	    	//cellClickedEvent(row, column);
-			} else if(name.equals("TransitionTable")) {
-				int row = table.getSelectedRow();
-	  	    	antWindow.currentClickedRow = row;
-	  	    	//int index = Integer.parseInt(table.getModel().getValueAt(row, 0).toString());
-	  	    	int index = Integer.parseInt(table.getValueAt(row, 0).toString());
-	  	    	HolmesNodeInfo window = new HolmesNodeInfo(
-						overlord.getWorkspace().getProject().getTransitions().get(index), 
-	  	    			antWindow);
-	  	    	window.setVisible(true);
+	/** Porównujemy tożsamość węzłów i dane widoczne w wierszach, bez uruchamiania symulatora. */
+	boolean isCurrent(JTable table) {
+		var project = overlord.getWorkspace().getProject();
+		var model = table.getModel();
+		boolean places = model instanceof PlacesTableModel;
+		if (!places && !(model instanceof TransitionsTableModel))
+			return true;
+		var snapshot = places ? tablePlaces : tableTransitions;
+		var nodes = places ? project.getPlaces() : project.getTransitions();
+		if (snapshot == null || nodes.size() != model.getRowCount() || snapshot.size() != nodes.size())
+			return false;
+		for (int i = 0; i < nodes.size(); i++) {
+			Node node = nodes.get(i);
+			if (node != snapshot.get(i) || !Objects.equals(node.getName(), model.getValueAt(i, 1)))
+				return false;
+			if (places && !Objects.equals(((Place)node).getTokensNumber(), model.getValueAt(i, 2)))
+				return false;
+			int in = 0, out = 0;
+			for (ElementLocation el : node.getElementLocations()) {
+				in += el.getInArcs().size();
+				out += el.getOutArcs().size();
 			}
-		} catch (Exception ex) {
+			if (!Objects.equals(in, model.getValueAt(i, places ? 3 : 2))
+					|| !Objects.equals(out, model.getValueAt(i, places ? 4 : 3)))
+				return false;
+		}
+		return true;
+	}
+
+	private boolean allowAction(JTable table, PetriNet project) {
+		if (!StateAccess.allow(project, project.getProjectType() == PetriNet.GlobalNetType.XTPN, table))
+			return false;
+		if (isCurrent(table))
+			return true;
+		if (antWindow != null)
+			antWindow.refreshNodeTable();
+		JOptionPane.showMessageDialog(table, lang.getText("SM4_tableChanged"), lang.getText("problem"),
+				JOptionPane.WARNING_MESSAGE);
+		return false;
+	}
+
+	/** Panel PN zmienia samą liczbę tokenów. Dla xTPN otwieramy właściwy edytor z multizbiorem. */
+	public void cellClickAction(JTable table) {
+		if (!(table.getModel() instanceof PlacesTableModel || table.getModel() instanceof TransitionsTableModel))
+			return;
+		int row = table.getSelectedRow();
+		if (row < 0 || !allowAction(table, overlord.getWorkspace().getProject()))
+			return;
+		int index = table.convertRowIndexToModel(row);
+		antWindow.currentClickedRow = index;
+		Node node = table.getModel() instanceof PlacesTableModel ? tablePlaces.get(index) : tableTransitions.get(index);
+		try {
+			if (node instanceof PlaceXTPN place)
+				new HolmesNodeInfoXTPN(place, place.getElementLocations().get(0), antWindow);
+			else if (node instanceof TransitionXTPN trans)
+				new HolmesNodeInfoXTPN(trans, trans.getElementLocations().get(0), antWindow);
+			else if (node instanceof Place place)
+				new HolmesNodeInfo(place, antWindow).setVisible(true);
+			else
+				new HolmesNodeInfo((Transition)node, antWindow).setVisible(true);
+		} catch (RuntimeException ex) {
+			antWindow.setEnabled(true);
 			overlord.log(lang.getText("LOGentry00476exception")+"\n"+ex.getMessage(), "error", true);
 		}
 	}
@@ -102,79 +142,40 @@ public class HolmesNetTablesActions {
 	 * @param modelPlaces PlacesTableModel - obiekt danych
 	 */
 	public void addPlacesToModel(PlacesTableModel modelPlaces) {
-		ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
-		tablePlaces = places;
-		if(places.isEmpty()) {
-			return;
-		}
-		
-		var resVector = tableAverages(true);
-		
-		int iterIndex = -1;
-		for(Place p : places) {
-			iterIndex++;
-			int index = places.indexOf(p);
-			
-			if(iterIndex != index) {
-				overlord.log(lang.getText("LOGentry00477"), "warning", true);
-				//compactTable
-			}
-			
-			String name = p.getName();
-			int tokens = p.getTokensNumber();
-			
-			int inTrans = 0;
-			int outTrans = 0;
+		addPlacesToModel(modelPlaces, true);
+	}
+
+	void addPlacesToModel(PlacesTableModel modelPlaces, boolean sample) {
+		tablePlaces = overlord.getWorkspace().getProject().getPlaces();
+		var averages = sample && !tablePlaces.isEmpty() ? tableAverages(true) : new ArrayList<Double>();
+		for (int i = 0; i < tablePlaces.size(); i++) {
+			Place p = tablePlaces.get(i);
+			int in = 0, out = 0;
 			for (ElementLocation el : p.getElementLocations()) {
-				inTrans += el.getInArcs().size(); //tyle tranzycji kieruje tutaj łuk
-				outTrans += el.getOutArcs().size();
+				in += el.getInArcs().size();
+				out += el.getOutArcs().size();
 			}
-			
-			double avgTokens = Double.NaN;
-			if (iterIndex < resVector.size())
-				avgTokens = resVector.get(iterIndex);
-			
-			modelPlaces.addNew(index, name, tokens, inTrans, outTrans, (float)avgTokens);
+			float average = i < averages.size() ? averages.get(i).floatValue() : Float.NaN;
+			modelPlaces.addNew(i, p.getName(), p.getTokensNumber(), in, out, average);
 		}
 	}
 
-	/**
-	 * Metoda wypełniająca tabelę tramzycji danymi.
-	 * @param modelTransitions DefaultTableModel - obiekt danych
-	 */
 	public void addTransitionsToModel(TransitionsTableModel modelTransitions) {
-		ArrayList<Transition> transitions = overlord.getWorkspace().getProject().getTransitions();
-		if(transitions.isEmpty()) {
-			return;
-		}
-		
-		var resVector = tableAverages(false);
-		
-		int iterIndex = -1;
-		for(Transition t : transitions) {
-			iterIndex++;
-			int index = transitions.indexOf(t);
-			if(iterIndex != index) {
-				overlord.log(lang.getText("LOGentry00477"), "warning", true);
-				//compactTable
-			}
-			
-			String name = t.getName();
-			
-			int preP = 0;
-			int postP = 0;
+		addTransitionsToModel(modelTransitions, true);
+	}
+
+	void addTransitionsToModel(TransitionsTableModel modelTransitions, boolean sample) {
+		tableTransitions = overlord.getWorkspace().getProject().getTransitions();
+		var averages = sample && !tableTransitions.isEmpty() ? tableAverages(false) : new ArrayList<Double>();
+		for (int i = 0; i < tableTransitions.size(); i++) {
+			Transition t = tableTransitions.get(i);
+			int in = 0, out = 0;
 			for (ElementLocation el : t.getElementLocations()) {
-				preP += el.getInArcs().size(); //tyle miejsc kieruje tutaj łuk
-				postP += el.getOutArcs().size();
+				in += el.getInArcs().size();
+				out += el.getOutArcs().size();
 			}
-			
-			double avgFired = Double.NaN;
-			if (iterIndex < resVector.size())
-				avgFired = resVector.get(iterIndex);
-			avgFired *= 100;
-			int inInv = 0;
-			
-			modelTransitions.addNew(index, name, preP, postP, (float)avgFired, inInv);
+			float average = i < averages.size() ? (float)(100 * averages.get(i)) : Float.NaN;
+			modelTransitions.addNew(i, t.getName(), in, out, average, 0);
 		}
 	}
 
@@ -260,7 +261,7 @@ public class HolmesNetTablesActions {
 	 * @param singleMode boolean - true: 1 odpalenie tranzycji na turę(krok)
 	 * @param invSimNetType NetType - rodzaj symulacji sieci
 	 */
-	public void addInvariantsToModel(InvariantsSimulatorTableModel modelInvariants, ArrayList<ArrayList<Integer>> invariantsMatrix,
+	public boolean addInvariantsToModel(InvariantsSimulatorTableModel modelInvariants, ArrayList<ArrayList<Integer>> invariantsMatrix,
 			int simSteps, boolean maximumMode, boolean singleMode, SimulatorGlobals.SimNetType invSimNetType) {
 		StateSimulator ss = new StateSimulator();
 		
@@ -268,8 +269,8 @@ public class HolmesNetTablesActions {
 		ownSettings.setNetType(invSimNetType, false);
 		ownSettings.setMaxMode(maximumMode);
 		ownSettings.setSingleMode(singleMode);
-		ss.initiateSim(false, ownSettings);
-		ss.simulateNetSimple(simSteps, false, false);
+		if (simSteps <= 0 || !ss.initiateSim(false, ownSettings) || ss.simulateNetSimple(simSteps, false, false) <= 0)
+			return false;
 		ArrayList<Double> resVector = ss.getTransitionsAvgData();
 		
 		ArrayList<Integer> rowsWithZero = new ArrayList<Integer>();
@@ -312,6 +313,7 @@ public class HolmesNetTablesActions {
 		}
 		modelInvariants.setInfeasibleInvariants(rowsWithZero);
 		modelInvariants.setZeroDeadTransitions(zeroDeadTrans);
+		return true;
 	}
 
 	/**
@@ -321,60 +323,99 @@ public class HolmesNetTablesActions {
 	 * @return boolean - true, jeśli udało się zamienić
 	 */
 	public boolean switchSelected(JTable table) {
-		try {
-			String name = table.getName();
-			if(!name.equals("PlacesTable") && !name.equals("TransitionsTable")) {
-				JOptionPane.showMessageDialog(null, lang.getText("HNTAwin_entry001"),
-						lang.getText("HNTAwin_entry001t"), JOptionPane.WARNING_MESSAGE);
-				return false;
-			}
-			
-			int[] selRows = table.getSelectedRows();
-			if(selRows.length != 2) {
-				JOptionPane.showMessageDialog(null, lang.getText("HNTAwin_entry002"),
-						lang.getText("HNTAwin_entry002t"), JOptionPane.WARNING_MESSAGE);
-				return false;
-			}
-
-			if(name.equals("PlacesTable")) {
-				PetriNet project = overlord.getWorkspace().getProject();
-				if (!StateAccess.allow(project, project.getProjectType() == PetriNet.GlobalNetType.XTPN, table))
-					return false;
-				ArrayList<Place> places = project.getPlaces();
-				if (!places.equals(tablePlaces) || table.getModel().getRowCount() != places.size()) {
-					JOptionPane.showMessageDialog(table, lang.getText("SM2_refreshPlaces"),
-							lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-					return false;
-				}
-				int pos1 = table.convertRowIndexToModel(selRows[0]);
-				int pos2 = table.convertRowIndexToModel(selRows[1]);
-				if (!project.swapPlaces(pos1, pos2)) {
-					overlord.log(lang.getText("HSMwin_entry031"), "error", true);
-					return false;
-				}
-				overlord.markNetChange();
-				overlord.reset.reset2ndOrderData(true);
-				overlord.log("Swapped places " + places.get(pos1).getName() + " and "
-						+ places.get(pos2).getName() + ".", "text", true);
-			} else if(name.equals("TransitionTable")) { //TODO coś tu jest nie tak!!!!!
-				overlord.reset.reset2ndOrderData(true);
-				ArrayList<Transition> transitions = overlord.getWorkspace().getProject().getTransitions();
-				int pos1 = selRows[0];
-				int pos2 = selRows[1];
-				Transition t1 = transitions.get(pos1);
-				Transition t2 = transitions.get(pos2);
-				
-				pos1 = overlord.getWorkspace().getProject().getNodes().indexOf(t1); 
-				pos2 = overlord.getWorkspace().getProject().getNodes().indexOf(t2);
-				Collections.swap(overlord.getWorkspace().getProject().getNodes(), pos1, pos2);
-				overlord.log("Swapping transitions "+t1.getName()+" and "+t2.getName()+" successfull.", "text", true);
-			} else {
-				return false;
-			}
-		} catch (Exception e) {
+		boolean places = table.getModel() instanceof PlacesTableModel;
+		if (!places && !(table.getModel() instanceof TransitionsTableModel)) {
+			JOptionPane.showMessageDialog(table, lang.getText("HNTAwin_entry001"),
+					lang.getText("HNTAwin_entry001t"), JOptionPane.WARNING_MESSAGE);
 			return false;
 		}
+		PetriNet project = overlord.getWorkspace().getProject();
+		if (!allowAction(table, project))
+			return false;
+		int[] rows = table.getSelectedRows();
+		if (rows.length != 2) {
+			JOptionPane.showMessageDialog(table, lang.getText("SM4_selectTwo"),
+					lang.getText("HNTAwin_entry002t"), JOptionPane.WARNING_MESSAGE);
+			return false;
+		}
+
+		// Zbiory knockout mają własną numerację miejsc i tranzycji. Nie zmieniaj jej pod wynikami.
+		var results = project.accessSimKnockoutData();
+		if (results != null && (!results.accessReferenceSets().isEmpty() || !results.accessKnockoutDataSets().isEmpty())) {
+			JOptionPane.showMessageDialog(table, lang.getText("SM4_knockoutIndices"),
+					lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
+			return false;
+		}
+		int a = table.convertRowIndexToModel(rows[0]);
+		int b = table.convertRowIndexToModel(rows[1]);
+		if (!(places ? swapPlaces(project, a, b) : swapTransitions(project, a, b))) {
+			JOptionPane.showMessageDialog(table, lang.getText("SM4_badColumns"),
+					lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
+			return false;
+		}
+		overlord.markNetChange();
+		if (project.getProjectType() == PetriNet.GlobalNetType.XTPN)
+			project.invalidateXTPNContinuation();
+		overlord.reset.reset2ndOrderData(true);
+		project.getMCSdataCore().resetMSC();
+		project.setT_InvMatrix(null, false);
+		project.setP_InvMatrix(null);
+		project.setMCTMatrix(null, false);
+		if (project.getMCTtransIndicesVector() != null)
+			Collections.fill(project.getMCTtransIndicesVector(), -1);
+		dataMatrix = null;
+		project.repaintAllGraphPanels();
+		var snapshot = places ? tablePlaces : tableTransitions;
+		overlord.log("Swapped " + snapshot.get(a).getName() + " and " + snapshot.get(b).getName() + ".", "text", true);
 		return true;
+	}
+
+	private boolean swapTransitions(PetriNet project, int a, int b) {
+		var vectors = project.accessFiringRatesManager().accessSPNmatrix();
+		for (var vector : vectors) {
+			if (vector == null || vector.getSize() != tableTransitions.size())
+				return false;
+		}
+		// Indeksy t dotyczą tylko tranzycji. Węzły na arkuszu mogą być dowolnie przeplatane.
+		var nodes = project.getNodes();
+		int first = nodes.indexOf(tableTransitions.get(a));
+		int second = nodes.indexOf(tableTransitions.get(b));
+		if (first < 0 || second < 0 || first == second)
+			return false;
+		Collections.swap(nodes, first, second);
+		for (var vector : vectors)
+			Collections.swap(vector.accessVector(), a, b);
+		return true;
+	}
+
+	private boolean swapPlaces(PetriNet project, int a, int b) {
+		for (var vector : project.accessSSAmanager().accessSSAmatrix()) {
+			if (vector == null || vector.getSize() != tablePlaces.size())
+				return false;
+		}
+		if (!project.swapPlaces(a, b))
+			return false;
+
+		// Zapisane funkcje łuków wskazują miejsca przez pN, również gdy funkcja jest wyłączona.
+		// Jednoczesna podmiana p1 i p2 pozostawia p10 oraz p20 bez zmian.
+		Pattern ids = Pattern.compile("p(" + a + "|" + b + ")(?![0-9])");
+		for (var t : project.getTransitions()) {
+			for (var fc : t.fpnExtension.accessFunctionsList()) {
+				fc.fID = swapReferences(fc.fID, ids, a, b);
+				fc.simpleExpression = swapReferences(fc.simpleExpression, ids, a, b);
+				var first = fc.involvedPlaces.remove("p" + a);
+				var second = fc.involvedPlaces.remove("p" + b);
+				if (first != null) fc.involvedPlaces.put("p" + b, first);
+				if (second != null) fc.involvedPlaces.put("p" + a, second);
+			}
+		}
+		return true;
+	}
+
+	private String swapReferences(String value, Pattern ids, int a, int b) {
+		if (value == null || value.isEmpty())
+			return value;
+		return ids.matcher(value).replaceAll(m -> "p" + (m.group().equals("p" + a) ? b : a));
 	}
 	
 	/**

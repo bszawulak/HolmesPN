@@ -13,7 +13,10 @@ import holmes.petrinet.elements.Place;
 import holmes.petrinet.elements.Transition;
 import holmes.petrinet.elements.Arc.TypeOfArc;
 import holmes.petrinet.elements.Transition.TransitionType;
-import holmes.petrinet.elements.TransitionXTPN;
+import holmes.petrinet.elements.TransitionColored;
+import holmes.petrinet.elements.PlaceColored;
+import holmes.petrinet.data.StatePlacesVector;
+import javax.swing.SwingUtilities;
 import holmes.petrinet.functions.FunctionsTools;
 import holmes.windows.ssim.HolmesSim;
 
@@ -36,19 +39,27 @@ public class StateSimulator implements Runnable {
 	private ArrayList<ArrayList<Integer>> transitionsData = null;
 	private ArrayList<Integer> transitionsTotalFiring = null; //wektor sumy odpaleń tranzycji
 	private ArrayList<Double> transitionsAvgData = null;
-	private ArrayList<Integer> internalBackupMarkingZero = new ArrayList<Integer>();
+	// Oryginały służą tylko do powiązania wejścia i wyniku z edytorem.
+	private ArrayList<Place> sourcePlaces;
+	private ArrayList<Transition> sourceTransitions;
+	private StatePlacesVector start;
+	private SimulatorGlobals settings;
+	private int sourceRow;
+	private int lastProgress = -1;
+	private int seriesKnockout = -1;
+	public int sourceRow() { return sourceRow; }
+	public void setSeriesKnockout(int index) { seriesKnockout = index; }
 
 	private IEngine engine;
 	
 	//runtime:
-	private boolean terminate = false;
+	private volatile boolean terminate;
 	
 	public JProgressBar progressBar;//pasek postępu symulacji
 	private HolmesSim boss;	//okno nadrzędne symulatora
 	private int simulationType;	//aktywny tryb symulacji
 
 	private NetSimulationData currentDataPackage;
-	private ArrayList<ArrayList<Double>> quickSimAllStats;
 	private QuickSimTools quickSim;
 
 	/**
@@ -96,30 +107,46 @@ public class StateSimulator implements Runnable {
 	 * Uruchamiania zdalnie, zakłada, że wszystko co potrzebne zostało już ustawione za pomocą setThreadDetails(...)
 	 */
 	public void run() {
-		this.terminate = false;
-		if(simulationType == 1) {
-			simulateNetAll();
-			boss.completeSimulationProcedures();
-		} else if(simulationType == 2) {
-			NetSimulationData data = simulateNetReferenceAndKnockout();
-			boss.accessKnockoutTab().action.completeRefSimulationResults(data, transitions, places);
-		} else if(simulationType == 3) {
-			NetSimulationData data = simulateNetReferenceAndKnockout();
-			boss.accessKnockoutTab().action.completeKnockoutSimulationResults(data, transitions, places);
-		} else if(simulationType == 4) {
-			NetSimulationData data = simulateNetReferenceAndKnockout();
-			boss.accessKnockoutTab().action.pingPongSimulation(data, transitions, places, terminate);
-		} else if(simulationType == 5) {
-			quickSimGatherData();
-			quickSim.finishedStatsData(quickSimAllStats, transitions, places);
-		} else if(simulationType == 6) {
-			quickSimGatherDataNoReps();
-			quickSim.finishedStatsData(quickSimAllStats, transitions, places);
-		} else if(simulationType == 7) {
-			quickSimGatherDataSSA();
-			quickSim.finishedStatsData(quickSimAllStats, transitions, places);
+		if (simulationType >= 5) {
+			var stats = simulationType == 5 ? quickSimGatherData() : quickSimGatherDataNoReps();
+			if (!terminate)
+				quickSim.finishedStatsData(stats, sourceTransitions, sourcePlaces);
+			return;
 		}
-		this.terminate = false;
+		try {
+			if (simulationType == 1) {
+				simulateNetAll();
+				SwingUtilities.invokeLater(boss::completeSimulationProcedures);
+				return;
+			}
+			for (int i = 0; i < transitions.size(); i++)
+				transitions.get(i).setKnockout(simulationType == 4 ? i == seriesKnockout
+						: simulationType == 3 && currentDataPackage.disabledTotals.contains(i));
+			NetSimulationData data = simulateNetReferenceAndKnockout();
+			SwingUtilities.invokeLater(() -> {
+				var action = boss.accessKnockoutTab().action;
+				try {
+					if (terminate || data == null)
+						action.abortExperiment(simulationType == 4);
+					else if (simulationType == 2)
+						action.completeRefSimulationResults(data, transitions, places);
+					else if (simulationType == 3)
+						action.completeKnockoutSimulationResults(data, transitions, places);
+					else
+						action.pingPongSimulation(data, transitions, places, false);
+				} catch (RuntimeException error) {
+					action.abortExperiment(simulationType == 4);
+					overlord.log(error.toString(), "error", true);
+				}
+			});
+		} catch (RuntimeException | Error failure) {
+			SwingUtilities.invokeLater(() -> {
+				if (simulationType == 1) boss.simulationFailed();
+				else boss.accessKnockoutTab().action.abortExperiment(simulationType == 4);
+			});
+			overlord.log(failure.toString(), "error", true);
+			if (failure instanceof Error fatal) throw fatal;
+		}
 	}
 	
 	/**
@@ -130,52 +157,84 @@ public class StateSimulator implements Runnable {
 	 * @return boolean - true, jeśli wszystko się udało
 	 */
 	public boolean initiateSim(boolean useGlobals, SimulatorGlobals ownSettings) {
-		checkEngine(useGlobals);
-		
-		transitions = overlord.getWorkspace().getProject().getTransitions();
-        ArrayList<Transition> time_transitions = overlord.getWorkspace().getProject().getTimeTransitions();
-		places = overlord.getWorkspace().getProject().getPlaces();
-		if(transitions == null || places == null) {
-			readyToSimulate = false;
-			return readyToSimulate;
+		readyToSimulate = false;
+		terminate = false;
+		var project = overlord.getWorkspace().getProject();
+		var states = project.accessStatesManager();
+		sourceRow = states.selectedStatePN;
+		if (!project.acceptsSimulatorFamily(false) || !states.validationProblem(sourceRow, false).isEmpty())
+			return false;
+		sourcePlaces = project.getPlaces();
+		sourceTransitions = project.getTransitions();
+		if (sourcePlaces.isEmpty() || sourceTransitions.isEmpty()) return false;
+		settings = (useGlobals || ownSettings == null ? overlord.simSettings : ownSettings).copy();
+		if (settings.getNetType().name().startsWith("XTPN")) return false;
+		        checkEngine(useGlobals);
+        if (engine instanceof SSAengine) return false; // Gillespie is still a stub.
+        if (engine instanceof SimulatorStandardPN standard) standard.setCancelCheck(() -> terminate);
+		var selected = states.getCurrentStatePN();
+		start = new StatePlacesVector();
+		start.accessVector().addAll(selected.accessVector());
+		start.setDescription(selected.getDescription());
+		start.setStateType(selected.getStateType());
+		try {
+			var copy = new SimulationCopy();
+			places = new ArrayList<>();
+			transitions = new ArrayList<>();
+			for (Place p : sourcePlaces) {
+				int tokens = (int)start.getTokens(places.size());
+				Place local;
+				if (p instanceof PlaceColored colored) {
+					var target = new PlaceColored(p.getID(), copy.locations(p), p.getName(), p.getComment(), tokens);
+					for (int i = 1; i < 6; i++)
+						target.setColorTokensNumber(colored.getColorTokensNumber(i), i);
+					local = target;
+				} else {
+					local = new Place(p.getID(), copy.locations(p), p.getName(), p.getComment(), tokens);
+				}
+				local.setPlaceType(p.getPlaceType());
+				local.setSSAvalue(p.getSSAvalue());
+				local.setSSAconcentrationStatus(p.isSSAconcentration());
+				places.add(local);
+			}
+			for (Transition t : sourceTransitions) {
+				Transition local;
+				if (t instanceof TransitionColored colored) {
+					var target = new TransitionColored(t.getID(), copy.locations(t), t.getName(), t.getComment());
+					for (int i = 0; i < 6; i++)
+						target.setRequiredColoredTokens(colored.getRequiredColoredTokens(i), i);
+					local = target;
+				} else {
+					local = new Transition(t.getID(), copy.locations(t), t.getName(), t.getComment());
+				}
+				local.setTransType(t.getTransType());
+				var time = local.timeExtension;
+				time.setTPNstatus(t.timeExtension.isTPN());
+				time.setDPNstatus(t.timeExtension.isDPN());
+				time.setLFT(t.timeExtension.getLFT());
+				time.forceSetEFT(t.timeExtension.getEFT());
+				time.setDPNduration(t.timeExtension.getDPNduration());
+				local.spnExtension.setFiringRate(t.spnExtension.getFiringRate());
+				local.spnExtension.setSPNtype(t.spnExtension.getSPNtype());
+				transitions.add(local);
+			}
+			copy.connect(sourceTransitions);
+			clearData();
+			configureEngine();
+			readyToSimulate = true;
+			return true;
+		} catch (RuntimeException failure) {
+			overlord.log(failure.toString(), "error", true);
+			return false;
 		}
-		//if(!(transitions.size() > 0 && places.size() > 0)) {
-		if(transitions.isEmpty() || places.isEmpty()) {
-			readyToSimulate = false;
-			return readyToSimulate;
-		}
-		
-		placesData = new ArrayList<ArrayList<Integer>>();
-		placesAvgData = new ArrayList<Double>();
-		placesTotalData = new ArrayList<Long>();
-		transitionsData = new ArrayList<ArrayList<Integer>>();
-		transitionsTotalFiring = new ArrayList<Integer>();
-		transitionsAvgData = new ArrayList<Double>();
-		
-		for(int t=0; t<transitions.size(); t++) {
-			transitionsTotalFiring.add(0);
-		}
-		for(int p=0; p<places.size(); p++) {
-			placesAvgData.add(0.0);
-			placesTotalData.add(0L);
-		}
-		
-		if(useGlobals || ownSettings==null) {
-			engine.setEngine(
-					overlord.simSettings.getNetType(), 
-					overlord.simSettings.isMaxMode(),
-					overlord.simSettings.isSingleMode(), 
-					transitions, time_transitions, places);
-		} else {
-			engine.setEngine(
-					ownSettings.getNetType(), 
-					ownSettings.isMaxMode(),
-					ownSettings.isSingleMode(), 
-					transitions, time_transitions, places);
-		}
-		
-		readyToSimulate = true;
-		return readyToSimulate;
+	}
+
+	private void configureEngine() {
+		var timed = new ArrayList<Transition>();
+		for (Transition t : transitions)
+			if (t.getTransType() == TransitionType.TPN) timed.add(t);
+		engine.setEngine(settings.getNetType(), settings.isMaxMode(), settings.isSingleMode(),
+				transitions, timed, places);
 	}
 	
 	/**
@@ -196,7 +255,7 @@ public class StateSimulator implements Runnable {
 					engine = new SPNengine();
 				}
 			} else if (engineType == 2) {
-				if(!(engine instanceof SPNengine)) {
+				if(!(engine instanceof SSAengine)) {
 					engine = new SSAengine();
 				}
 			} else { //domyślnie standardowy silnik
@@ -246,11 +305,10 @@ public class StateSimulator implements Runnable {
 		prepareNetM0();
 		
 		ArrayList<Transition> launchableTransitions;
-		int stepsLimit = overlord.simSettings.getSimSteps();
-		int updateTime = stepsLimit / 50;
+		int stepsLimit = settings.getSimSteps();
 		
 		String max = lang.getText("SS_entry002");
-		if(overlord.simSettings.isMaxMode())
+		if(settings.isMaxMode())
 			max = lang.getText("SS_entry003");
 
 		String strB = "err.";
@@ -266,14 +324,9 @@ public class StateSimulator implements Runnable {
 			if(terminate)
 				break;
 			
-			progressBar.setValue(i+1);
-			trueSteps++;
-			
-			if(i % updateTime == 0)
-				progressBar.update(progressBar.getGraphics());
 
 			if (isPossibleStep()){ 
-				launchableTransitions = engine.getTransLaunchList(overlord.simSettings.isEmptySteps());
+				launchableTransitions = engine.getTransLaunchList(settings.isEmptySteps());
 				launchSubtractPhase(launchableTransitions); //zabierz tokeny poprzez aktywne tranzycje
 				removeDPNtransition(launchableTransitions);
 
@@ -295,6 +348,7 @@ public class StateSimulator implements Runnable {
 				break;
 			}
 			launchAddPhase(launchableTransitions);
+			reportProgress(++trueSteps, stepsLimit);
 			
 			//zbierz informacje o tokenach w miejsach:
 			ArrayList<Integer> marking = new ArrayList<Integer>();
@@ -314,11 +368,11 @@ public class StateSimulator implements Runnable {
 		}
 		
 		for(int t=0; t<transitions.size(); t++) {
-			transitionsAvgData.add((double)transitionsTotalFiring.get(t)/(double)trueSteps);
+			transitionsAvgData.add(trueSteps == 0 ? 0.0 : (double)transitionsTotalFiring.get(t)/trueSteps);
 		}
 		for(int p=0; p<places.size(); p++) {
 			double sumOfTokens = placesAvgData.get(p);
-			placesAvgData.set(p, sumOfTokens/(double)trueSteps);
+			placesAvgData.set(p, trueSteps == 0 ? start.getTokens(p) : sumOfTokens/trueSteps);
 		}
 		overlord.log(lang.getText("LOGentry00414"), "text", true);
 		readyToSimulate = false;
@@ -339,7 +393,6 @@ public class StateSimulator implements Runnable {
 			return null;
 		}
 		prepareNetM0();
-		int pBarTotal = 0;
 		ArrayList<Transition> launchingTransitions; //odpalone tranzycje
 		
 		//	INIT MAIN VECTORS:
@@ -349,15 +402,16 @@ public class StateSimulator implements Runnable {
 		ArrayList<ArrayList<Double>> placesAll = new ArrayList<>();
 		ArrayList<ArrayList<Double>> transAll = new ArrayList<>();
 		
-		int stepsLimit = overlord.simSettings.getSimSteps();
-		int repetitions = overlord.simSettings.getRepetitions();
-		boolean emptySteps = overlord.simSettings.isEmptySteps();
+		int stepsLimit = settings.getSimSteps();
+		int repetitions = settings.getRepetitions();
+		if (stepsLimit <= 0 || repetitions <= 0) return null;
+		boolean emptySteps = settings.isEmptySteps();
 		
 		//NetSimulationData netData = new NetSimulationData();
 		int placeNumber = places.size();
 		int transNumber = transitions.size();
-		currentDataPackage.maxMode = overlord.simSettings.isMaxMode();
-		currentDataPackage.netSimType = overlord.simSettings.getNetType();
+		currentDataPackage.maxMode = settings.isMaxMode();
+		currentDataPackage.netSimType = settings.getNetType();
 		currentDataPackage.steps = stepsLimit;
 		currentDataPackage.reps = repetitions;
 		currentDataPackage.placesNumber = placeNumber;
@@ -369,7 +423,6 @@ public class StateSimulator implements Runnable {
 			currentDataPackage.placeTokensMax.add(0.0);
 			currentDataPackage.placeZeroTokens.add(0);
 			
-			currentDataPackage.startingState = overlord.getWorkspace().getProject().accessStatesManager().getCurrentStatePN();
 		}
 		for(int t=0; t<transNumber; t++) {
 			totalTransFiringInTurn.add(0);
@@ -384,11 +437,7 @@ public class StateSimulator implements Runnable {
 		}
 		//	INIT VECTORS COMPLETED
 		
-		int pBarInterval = (repetitions*stepsLimit) / 100;
-		int pBarStep = 0;
-		progressBar.setMaximum(repetitions*stepsLimit);
-		progressBar.setMinimum(0);
-		progressBar.setValue(0);
+		currentDataPackage.startingState = start;
 		
 		for(int turn=0; turn<repetitions; turn++) {
 			int realStepCounter = 0;
@@ -398,17 +447,7 @@ public class StateSimulator implements Runnable {
 				totalTransFiringInTurn.set(t, 0);
 			
 			for(int i=0; i<stepsLimit; i++) {
-				if(terminate)
-					break;
-				
-				realStepCounter++; //dzielnik statystyk
-				pBarTotal++; //aktualna wartość paska przewijania
-				pBarStep++; //potrzeby aby wiedzieć kiedy update paska postępu
-				if(pBarStep == pBarInterval) {
-					pBarStep = 0;
-					progressBar.setValue(pBarTotal);
-					progressBar.update(progressBar.getGraphics());
-				}
+				if (terminate) return null;
 
 				if (isPossibleStep()){ 
 					launchingTransitions = engine.getTransLaunchList(emptySteps);
@@ -423,10 +462,11 @@ public class StateSimulator implements Runnable {
 						}
 					}
 				} else {
-					pBarTotal--;
 					break;
 				}
 				launchAddPhase(launchingTransitions);
+				realStepCounter++;
+				reportProgress((long)turn * stepsLimit + realStepCounter, (long)repetitions * stepsLimit);
 				
 				for(int p=0; p<placeNumber; p++) {
 					long val = totalPlaceTokensInTurn.get(p) + places.get(p).getTokensNumber();
@@ -434,10 +474,11 @@ public class StateSimulator implements Runnable {
 				}
 			}
 			
-			ArrayList<Double> histVector = new ArrayList<Double>();
+			if (terminate) return null;
+			ArrayList<Double> histVector = new ArrayList<>();
 			for(int p=0; p<placeNumber; p++) {
 				double simTokenValue = totalPlaceTokensInTurn.get(p);
-				simTokenValue /= realStepCounter;
+				simTokenValue = realStepCounter == 0 ? start.getTokens(p) : simTokenValue / realStepCounter;
 				histVector.add(simTokenValue);
 				
 				double oldVal = currentDataPackage.placeTokensAvg.get(p) + simTokenValue;
@@ -462,7 +503,7 @@ public class StateSimulator implements Runnable {
 			histVector = new ArrayList<Double>();
 			for(int t=0; t<transNumber; t++) {
 				double simFiringValue = totalTransFiringInTurn.get(t);
-				simFiringValue /= realStepCounter;
+				simFiringValue = realStepCounter == 0 ? 0.0 : simFiringValue / realStepCounter;
 				histVector.add(simFiringValue);
 				
 				double oldVal = currentDataPackage.transFiringsAvg.get(t) + simFiringValue;
@@ -484,6 +525,7 @@ public class StateSimulator implements Runnable {
 			transAll.add(histVector);
 			
 			restoreInternalMarkingZero();
+			reportProgress((long)(turn + 1) * stepsLimit, (long)repetitions * stepsLimit);
 		} //kolejna powtórka
 		
 		//uśrednianie po zakończeniu powtórek:
@@ -624,9 +666,8 @@ public class StateSimulator implements Runnable {
 		prepareNetM0(); //backup, m0, etc.
 		ArrayList<Transition> launchableTransitions;
 		int internalSteps = 0;
-		//boolean emptySteps = overlord.simSettings.isEmptySteps();
+		//boolean emptySteps = settings.isEmptySteps();
 		for(int i=0; i<steps; i++) {
-			internalSteps++;
 			if (isPossibleStep()){ 
 				launchableTransitions = engine.getTransLaunchList(emptySteps);
 				launchSubtractPhase(launchableTransitions);
@@ -644,6 +685,7 @@ public class StateSimulator implements Runnable {
 				break;
 			}
 			launchAddPhase(launchableTransitions);
+			internalSteps++;
 			
 			if(placesToo)
 				for(int p=0; p<places.size(); p++) {
@@ -659,13 +701,13 @@ public class StateSimulator implements Runnable {
 		}
 		
 		for(int t=0; t<transitions.size(); t++) {
-			transitionsAvgData.add((double)transitionsTotalFiring.get(t)/(double)internalSteps);
+			transitionsAvgData.add(internalSteps == 0 ? 0.0 : (double)transitionsTotalFiring.get(t)/internalSteps);
 		}
 		
 		if(placesToo)
 			for(int p=0; p<places.size(); p++) {
 				double sumOfTokens = placesAvgData.get(p);
-				placesAvgData.set(p, sumOfTokens/(double)internalSteps);
+				placesAvgData.set(p, internalSteps == 0 ? start.getTokens(p) : sumOfTokens/internalSteps);
 			}
 	
 		readyToSimulate = false;
@@ -692,6 +734,9 @@ public class StateSimulator implements Runnable {
 			overlord.log(strB, "warning", true);
 			return null;
 		}
+		int index = sourcePlaces.indexOf(place);
+		if (index < 0) return null;
+		place = places.get(index);
 		prepareNetM0();
 
 		ArrayList<Integer> placeDataVector = new ArrayList<Integer>();
@@ -733,13 +778,15 @@ public class StateSimulator implements Runnable {
 			overlord.log(strB, "warning", true);
 			return null;
 		}
+		int index = sourceTransitions.indexOf(trans);
+		if (index < 0) return null;
+		trans = transitions.get(index);
 		prepareNetM0();
 		ArrayList<Transition> launchableTransitions;
 		int sum = 0;
 		int internalSteps = 0;
 		ArrayList<Integer> transDataVector = new ArrayList<Integer>();
 		for(int i=0; i<steps; i++) {
-			internalSteps++;
 			if (isPossibleStep()){ 
 				launchableTransitions = engine.getTransLaunchList(emptySteps);
 				launchSubtractPhase(launchableTransitions); //zabierz tokeny poprzez aktywne tranzycje
@@ -753,13 +800,13 @@ public class StateSimulator implements Runnable {
 						transDataVector.add(0);
 					}
 				} else {
-					for(int j=0; j<transitions.size(); j++)
-						transDataVector.add(0);
+					transDataVector.add(0);
 				}
 			} else {
 				break;
 			}
 			launchAddPhase(launchableTransitions);
+			internalSteps++;
 		}
 		readyToSimulate = false;
 		transDataVector.add(sum);
@@ -776,88 +823,13 @@ public class StateSimulator implements Runnable {
 	 * @return ArrayList[ArrayList[<b>Double</b>]] - dwa wektory danych, pierwszy to średnie, drugi - odchylenie standardowe
 	 */
 	public ArrayList<ArrayList<Double>> simulateForInvariantTrans(int steps, int reps, boolean emptySteps) {
-		ArrayList<ArrayList<Double>> result = new ArrayList<>();
 		if(!readyToSimulate) {
 			overlord.log("Simulation simple mode cannot start.", "warning", true);
 			return null;
 		}
-		prepareNetM0(); //backup, m0, etc.
-		ArrayList<Transition> launchableTransitions;
-		ArrayList<ArrayList<Double>> firingHistory = new ArrayList<>();
-		
-		for(int r=0; r<reps; r++) {
-			ArrayList<Double> transFiring = new ArrayList<Double>();
-			
-			for(int t=0; t<transitions.size(); t++) {
-				transFiring.add(0.0);
-			}
-			
-			int internalSteps = 0;
-			for(int i=0; i<steps; i++) {
-				
-				if (isPossibleStep()){ 
-					launchableTransitions = engine.getTransLaunchList(emptySteps);
-					launchSubtractPhase(launchableTransitions);
-					removeDPNtransition(launchableTransitions);
-					internalSteps++;
-					
-					if(launchableTransitions != null) {
-						for(Transition trans : launchableTransitions) {
-							int index = transitions.lastIndexOf(trans);
-							double fired = transFiring.get(index);
-							transFiring.set(index, fired+1); //wektor sumy odpaleń
-						}
-					}
-				} else {
-					break;
-				}
-				launchAddPhase(launchableTransitions);
-			}
-			//srednia liczba odpaleń:
-			for(int t=0; t<transFiring.size(); t++) {
-				double fired = transFiring.get(t);
-				fired /= internalSteps;
-				transFiring.set(t, fired);
-			}
-			firingHistory.add(transFiring);
-			restoreInternalMarkingZero();
-		}
-		
-		//przygotowanie wektorów wynikowych:
-		ArrayList<Double> avgFiring = new ArrayList<>();
-		ArrayList<Double> stdDev = new ArrayList<>();
-		for(int t=0; t<transitions.size(); t++) {
-			avgFiring.add(0.0);
-		}
-		
-		//liczenie średnich:
-		for(int t=0; t<transitions.size(); t++) {
-			for(int r=0; r<reps; r++) {
-				double value = firingHistory.get(r).get(t);
-				double oldRes = avgFiring.get(t);
-				avgFiring.set(t, oldRes+value);
-			}
-			double oldRes = avgFiring.get(t);
-			oldRes /= reps;
-			avgFiring.set(t, oldRes);
-		}
-		//stdDev
-		for(int t=0; t<transitions.size(); t++) {
-			double variance = 0.0;
-			for(int r=0; r<reps; r++) {
-				double value = avgFiring.get(t); //średnia obliczona krok wcześniej
-				double diff = value - firingHistory.get(r).get(t); 
-				variance += (diff*diff);
-			}
-			variance /= reps;
-			stdDev.add(Math.sqrt(variance));
-		}
-		
-		readyToSimulate = false;
-		restoreInternalMarkingZero();
-		result.add(avgFiring);
-		result.add(stdDev);
-		return result;
+		var stats = gather(steps, reps, emptySteps, false);
+		if (stats != null) stats.remove(2);
+		return stats;
 	}
 	
 	//********************************************************************************************************************************
@@ -872,8 +844,6 @@ public class StateSimulator implements Runnable {
 	 */
 	public void setCancelStatus(boolean val) {
 		this.terminate = val;
-		if(val)
-			readyToSimulate = false;
 	}
 	
 	/**
@@ -950,7 +920,9 @@ public class StateSimulator implements Runnable {
 	private boolean isPossibleStep() {
 		if(engine instanceof SimulatorStandardPN) {
 			for (Transition transition : transitions) {
-				if (transition.isActive())
+				if (transition.isActive() || ((settings.getNetType() == SimulatorGlobals.SimNetType.TIME
+                        || settings.getNetType() == SimulatorGlobals.SimNetType.HYBRID)
+                        && transition.timeExtension.isDPN() && transition.timeExtension.getDPNtimer() >= 0))
 					return true;
 			}
 			return false;
@@ -1044,49 +1016,36 @@ public class StateSimulator implements Runnable {
 	//********************************************************************************************************************************
 	
 	/**
-	 * Metoda przygotowuje backup stanu sieci
+	 * Przywrócenie M0 na kopii roboczej.
 	 */
 	public void prepareNetM0() {
-		overlord.getWorkspace().getProject().restoreMarkingZeroFast(transitions);
-		saveInternalMarkingZero(); //zapis aktualnego stanu jako m0
-		clearTransitionsValues();
+		lastProgress = -1;
+		restoreInternalMarkingZero();
 	}
 
-	/**
-	 * Czyści dane czasowe tranzycji i ustawia każdą na nie-odpalającą.
-	 */
-	private void clearTransitionsValues() {
-		for (Transition transition : transitions) {
-			transition.setLaunching(false);
-			if (transition.getTransType() == TransitionType.TPN) {
-				transition.timeExtension.resetTimeVariables();
-			}
-			if ( transition instanceof TransitionXTPN ) {
-				((TransitionXTPN)transition).resetTimeVariables_xTPN();
-			}
-		}
-	}
-	
-	/**
-	 * Metoda ta zapisuje liczbę tokenów każdego miejsca tworząc kopię zapasową stanu m0.
-	 */
-	private void saveInternalMarkingZero() {
-		internalBackupMarkingZero.clear();
-		for (Place place : places) {
-			internalBackupMarkingZero.add(place.getTokensNumber());
-		}
-	}
-	
-	/**
-	 * Metoda ta przywraca stan sieci przed rozpoczęciem symulacji. Liczba tokenów jest przywracana
-	 * z wektora danych pamiętających ostatni backup, tranzycje są resetowane wewnętrznie. 
-	 */
+	/** Tylko prywatna kopia. Nie resetuje rysunku, historii ani zegarów symulatora graficznego. */
 	public void restoreInternalMarkingZero() {
-		for(int i=0; i<places.size(); i++) {
-			places.get(i).setTokensNumber(internalBackupMarkingZero.get(i));
+		for (int i = 0; i < places.size(); i++) {
+			places.get(i).setTokensNumber((int)start.getTokens(i));
 			places.get(i).freeReservedTokens();
 		}
-		clearTransitionsValues();
+		for (Transition t : transitions) {
+			t.setLaunching(false);
+			t.timeExtension.resetTimeVariables();
+		}
+		if (engine instanceof SPNengine || engine instanceof SSAengine) configureEngine();
+	}
+
+	private void reportProgress(long completed, long total) {
+		if (progressBar == null || total <= 0) return;
+		int percent = (int)(100L * completed / total);
+		if (percent == lastProgress) return;
+		lastProgress = percent;
+		JProgressBar bar = progressBar;
+		SwingUtilities.invokeLater(() -> {
+			bar.setMaximum(100);
+			bar.setValue(percent);
+		});
 	}
 	
 	/**
@@ -1124,237 +1083,69 @@ public class StateSimulator implements Runnable {
 	//****************************************              **************************************************************************
 	//********************************************************************************************************************************
 	
-	/**
-	 * Metoda używana przez moduł quickSim, zbiera dane o średniej liczbie uruchomień tranzycji oraz tokenach
-	 * w miejscach. Powtarza symulacje maksymalnie 20 razy.
-	 * @return ArrayList[ArrayList[Double]] - macierz wektorów danych
-	 */
+	/** Ta sama liczba powtórzeń w panelu i w eksperymencie. */
 	public ArrayList<ArrayList<Double>> quickSimGatherData() {
-		if(!readyToSimulate) {
-			overlord.log("Simulation simple mode cannot start.", "warning", true);
-			return null;
-		}
-		prepareNetM0(); //backup, m0, etc.
-		ArrayList<Transition> launchableTransitions;
-		ArrayList<ArrayList<Double>> firingHistory = new ArrayList<>();
-		
-		ArrayList<ArrayList<Double>> tokensHistory = new ArrayList<>();
-		//ArrayList<>
-		
-		int steps = overlord.simSettings.getSimSteps();
-		int reps = overlord.simSettings.getRepetitions();
-		if(reps > 20)
-			reps = 20;
-		boolean emptySteps = overlord.simSettings.isEmptySteps();
-		progressBar.setValue(0);
-		progressBar.setMaximum(reps*steps);
-		int trueStep = 0;
-		int updateTime = (reps*steps)/50;
-		
-		for(int r=0; r<reps; r++) {
-			ArrayList<Double> transFiring = new ArrayList<Double>();
-			ArrayList<Double> tokensSum = new ArrayList<Double>();
-			
-			for(int t=0; t<transitions.size(); t++) {
-				transFiring.add(0.0);
-			}
-			for(int p=0; p<places.size(); p++) {
-				tokensSum.add(0.0);
-			}
-			int internalSteps = 0;
-			for(int i=0; i<steps; i++) {
-				
-				trueStep++;
-				if(trueStep<0)
-					trueStep = Integer.MAX_VALUE;
-				
-				progressBar.setValue(trueStep);
-				if(trueStep % updateTime == 0) {
-					progressBar.update(progressBar.getGraphics());
-				}
-				
-				if (isPossibleStep()){ 
-					launchableTransitions = engine.getTransLaunchList(emptySteps);
-					launchSubtractPhase(launchableTransitions);
-					removeDPNtransition(launchableTransitions);
-					internalSteps++;
-					
-					if(launchableTransitions != null) {
-						for(Transition trans : launchableTransitions) {
-							int index = transitions.lastIndexOf(trans);
-							double fired = transFiring.get(index);
-							transFiring.set(index, fired+1); //wektor sumy odpaleń
-						}
-					}
-				} else {
-					break;
-				}
-				launchAddPhase(launchableTransitions);
-				
-				for(int p=0; p<places.size(); p++) {
-					double oldVal = tokensSum.get(p);
-					tokensSum.set(p, oldVal+places.get(p).getTokensNumber());
-				}
-			}
-
-			//srednia liczba odpaleń:
-			for(int t=0; t<transFiring.size(); t++) {
-				double fired = transFiring.get(t);
-				fired /= internalSteps;
-				transFiring.set(t, fired);
-			}
-			firingHistory.add(transFiring);
-			
-			for(int p=0; p<places.size(); p++) {
-				double tokens = tokensSum.get(p);
-				tokens /= internalSteps;
-				tokensSum.set(p, tokens);
-			}
-			tokensHistory.add(tokensSum);
-			
-			restoreInternalMarkingZero();
-		}
-		
-		//przygotowanie wektorów wynikowych:
-		ArrayList<Double> avgFiring = new ArrayList<Double>();
-		ArrayList<Double> stdDev = new ArrayList<Double>();
-		ArrayList<Double> avgTokens = new ArrayList<Double>();
-		for(int t=0; t<transitions.size(); t++) {
-			avgFiring.add(0.0);
-		}
-		for(int p=0; p<places.size(); p++) {
-			avgTokens.add(0.0);
-		}
-		
-		//liczenie średnich:
-		for(int t=0; t<transitions.size(); t++) {
-			for(int r=0; r<reps; r++) {
-				double value = firingHistory.get(r).get(t);
-				double oldRes = avgFiring.get(t);
-				avgFiring.set(t, oldRes+value);
-			}
-			double oldRes = avgFiring.get(t);
-			oldRes /= reps;
-			avgFiring.set(t, oldRes);
-		}
-		
-		for(int p=0; p<places.size(); p++) {
-			for(int r=0; r<reps; r++) {
-				double value = tokensHistory.get(r).get(p);
-				double oldRes = avgTokens.get(p);
-				avgTokens.set(p, oldRes+value);
-			}
-			double oldRes = avgTokens.get(p);
-			oldRes /= reps;
-			avgTokens.set(p, oldRes);
-		}
-		
-		//stdDev
-		for(int t=0; t<transitions.size(); t++) {
-			double variance = 0.0;
-			for(int r=0; r<reps; r++) {
-				double value = avgFiring.get(t); //średnia obliczona krok wcześniej
-				double diff = value - firingHistory.get(r).get(t); 
-				variance += (diff*diff);
-			}
-			variance /= reps;
-			stdDev.add(Math.sqrt(variance));
-		}
-		
-		readyToSimulate = false;
-		restoreInternalMarkingZero();
-		quickSimAllStats = new ArrayList<>();
-		quickSimAllStats.add(avgFiring);
-		quickSimAllStats.add(stdDev);
-		quickSimAllStats.addAll(tokensHistory);
-		return quickSimAllStats;
+		return gather(settings.getSimSteps(), settings.getRepetitions(), settings.isEmptySteps(), true);
 	}
-	
-	/**
-	 * Metoda używana przez moduł quickSim, zbiera dane o średniej liczbie uruchomień tranzycji oraz tokenach
-	 * w miejscach. Nie powtarza symulacji - 1 przebieg.
-	 * @return ArrayList[ArrayList[Double]] - macierz wektorów danych
-	 */
-	public ArrayList<ArrayList<Double>> quickSimGatherDataNoReps() {
-		if(!readyToSimulate) {
-			overlord.log("Simulation simple mode cannot start.", "warning", true);
-			return null;
-		}
-		prepareNetM0(); //backup, m0, etc.
-		ArrayList<Transition> launchableTransitions;
-		
-		int steps = overlord.simSettings.getSimSteps();
-		boolean emptySteps = overlord.simSettings.isEmptySteps();
-		ArrayList<Double> transFiring = new ArrayList<Double>();
-		ArrayList<Double> tokensSum = new ArrayList<Double>();
-		for(int t=0; t<transitions.size(); t++) {
-			transFiring.add(0.0);
-		}
-		for(int p=0; p<places.size(); p++) {
-			tokensSum.add(0.0);
-		}
-		
-		progressBar.setValue(0);
-		progressBar.setMaximum(steps);
-		int updateTime = (steps)/50;
-		
-		int internalSteps = 0;
-		for(int i=0; i<steps; i++) {
-			if (isPossibleStep()){ 
-				launchableTransitions = engine.getTransLaunchList(emptySteps);
-				launchSubtractPhase(launchableTransitions);
-				removeDPNtransition(launchableTransitions);
-				internalSteps++;
-				
-				if(launchableTransitions != null) {
-					for(Transition trans : launchableTransitions) {
-						int index = transitions.lastIndexOf(trans);
-						double fired = transFiring.get(index);
-						transFiring.set(index, fired+1); //wektor sumy odpaleń
-					}
-				}
-			} else {
-				break;
-			}
-			launchAddPhase(launchableTransitions);
-			for(int p=0; p<places.size(); p++) {
-				double oldVal = tokensSum.get(p);
-				tokensSum.set(p, oldVal+places.get(p).getTokensNumber());
-			}
-			
-			progressBar.setValue(internalSteps);
-			if(internalSteps % updateTime == 0) {
-				progressBar.update(progressBar.getGraphics());
-			}
-		}
 
-		//srednia liczba odpaleń:
-		for(int t=0; t<transFiring.size(); t++) {
-			double fired = transFiring.get(t);
-			fired /= internalSteps;
-			transFiring.set(t, fired);
-		}
-		for(int p=0; p<places.size(); p++) {
-			double tokens = tokensSum.get(p);
-			tokens /= internalSteps;
-			tokensSum.set(p, tokens);
-		}
-		restoreInternalMarkingZero();
-		readyToSimulate = false;
-		quickSimAllStats = new ArrayList<>();
-		quickSimAllStats.add(transFiring);
-		quickSimAllStats.add(null);
-		quickSimAllStats.add(tokensSum);
-		return quickSimAllStats;
+	public ArrayList<ArrayList<Double>> quickSimGatherDataNoReps() {
+		return gather(settings.getSimSteps(), 1, settings.isEmptySteps(), true);
 	}
 
 	public ArrayList<ArrayList<Double>> quickSimGatherDataSSA() {
-		ArrayList<ArrayList<Double>> result = new ArrayList<>();
-		if(!readyToSimulate) {
-			overlord.log(lang.getText("LOGentry00415"), "warning", true);
-			return null;
+		return quickSimGatherDataNoReps();
+	}
+
+	/** Średnia oraz wariancja populacji z rzeczywistych długości przebiegów, bez pełnej historii. */
+	private ArrayList<ArrayList<Double>> gather(int steps, int reps, boolean emptySteps, boolean tokens) {
+		if (!readyToSimulate || steps <= 0 || reps <= 0) return null;
+		double[] avg = new double[transitions.size()], m2 = new double[transitions.size()];
+		double[] counts = new double[avg.length], sums = new double[places.size()], means = new double[sums.length];
+		var indexes = new java.util.IdentityHashMap<Transition, Integer>();
+		for (int t = 0; t < avg.length; t++) indexes.put(transitions.get(t), t);
+		long total = (long)steps * reps;
+		prepareNetM0();
+		try {
+			for (int r = 0; r < reps; r++) {
+				if (terminate) return null;
+				java.util.Arrays.fill(counts, 0);
+				java.util.Arrays.fill(sums, 0);
+				int done = 0;
+				while (done < steps && !terminate && isPossibleStep()) {
+					var firing = engine.getTransLaunchList(emptySteps);
+					launchSubtractPhase(firing);
+					removeDPNtransition(firing);
+					if (firing != null)
+						for (Transition t : firing) counts[indexes.get(t)]++;
+					launchAddPhase(firing);
+					if (tokens)
+						for (int p = 0; p < sums.length; p++) sums[p] += places.get(p).getTokensNumber();
+					reportProgress((long)r * steps + ++done, total);
+				}
+				if (terminate) return null;
+				if (done == 0 && tokens) return null;
+				for (int t = 0; t < avg.length; t++) {
+					double value = done == 0 ? 0 : counts[t] / done;
+					double delta = value - avg[t];
+					avg[t] += delta / (r + 1);
+					m2[t] += delta * (value - avg[t]);
+				}
+				if (tokens)
+					for (int p = 0; p < sums.length; p++)
+						means[p] += (sums[p] / done - means[p]) / (r + 1);
+				reportProgress((long)(r + 1) * steps, total);
+				if (r + 1 < reps) restoreInternalMarkingZero();
+			}
+			var result = new ArrayList<ArrayList<Double>>();
+			for (int i = 0; i < 3; i++) result.add(new ArrayList<>());
+			for (int t = 0; t < avg.length; t++) {
+				result.get(0).add(avg[t]);
+				result.get(1).add(Math.sqrt(Math.max(0, m2[t] / reps)));
+			}
+			for (double mean : means) result.get(2).add(mean);
+			return result;
+		} finally {
+			readyToSimulate = false;
 		}
-		prepareNetM0(); //backup, m0, etc.
-		return result;
 	}
 }

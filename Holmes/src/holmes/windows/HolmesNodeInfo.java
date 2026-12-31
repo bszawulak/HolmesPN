@@ -883,7 +883,7 @@ public class HolmesNodeInfo extends JFrame {
 				int sum = dataVector.get(dataVector.size()-2);
 	    		int steps = dataVector.get(dataVector.size()-1);
 	    		double avgFired = sum;
-	    		avgFired /= steps;
+                avgFired = steps > 0 ? avgFired / steps : 0;
 	    		avgFired *= 100; // * 100%
 	    		avgFiredTextBox.setText(Tools.cutValue(avgFired)+"%");
 			}
@@ -914,71 +914,29 @@ public class HolmesNodeInfo extends JFrame {
 		ownSettings.setNetType(choosenNetType, false);
 		ownSettings.setMaxMode(maximumMode);
 		ownSettings.setSingleMode(singleMode);
-		ss.initiateSim(false, ownSettings);
-		
-		ArrayList<Integer> dataVector = ss.simulateNetSinglePlace(simSteps, place, false);
-		ArrayList<ArrayList<Integer>> dataMatrix = new ArrayList<ArrayList<Integer>>();
-		dataMatrix.add(dataVector);
-		
-		int problemCounter = 0;
-		int rep_succeed = 1;
-		for(int i=1; i<repeated; i++) {
-			ss.clearData();
-			ArrayList<Integer> newData = ss.simulateNetSinglePlace(simSteps, place, false);
-			if(newData.size() < dataVector.size()) { //powtórz test, zły rozmiar danych
-				problemCounter++;
-				i--;
-				if(problemCounter == 10) {
-					String strB = "err.";
-					try {
-						strB = String.format(lang.getText("LOGentry00483"), repeated, simSteps, dataVector.size());
-					} catch (Exception e) {
-						overlord.log(lang.getText("LOGentryLNGexc")+" "+"LOGentry00483", "error", true);
-					}
-					overlord.log(strB, "error", true);
-					break;
-				}
-			} else { //ok, taki sam lub dłuższy
-				rep_succeed++;
-				dataMatrix.add(newData);
-				
-			}
-		}
-		
-		dynamicsSeriesDataSet.removeAllSeries();
-		XYSeries series = new XYSeries("Number of tokens");
-		
-		if(repeated != 1) {
-			ArrayList<Double> dataDVector = new ArrayList<Double>();
-			for(int i=0; i<repeated; i++) {
-				if(i==0) {
-					for(int j=0; j<dataMatrix.get(0).size(); j++) {
-						dataDVector.add((double)dataMatrix.get(0).get(j));
-					}
-				} else {
-					for(int j=0; j<dataMatrix.get(i).size(); j++) {
-						double oldval = dataDVector.get(j);
-						oldval += dataMatrix.get(i).get(j);
-						dataDVector.set(j, oldval);
-					}
-				}
-			}
+        if (holmes.darkgui.StateAccess.busy() || !ss.initiateSim(false, ownSettings)) return;
 
-			for(int step=0; step<dataDVector.size(); step++) {
-				double value = dataDVector.get(step);
-				value /= rep_succeed;
-				series.add(step, value);
-			}
-		} else {
-			if(dataVector != null) {
-				for(int step=0; step<dataVector.size(); step++) {
-					int value = dataVector.get(step);
-					series.add(step, value);
-				}
-			}
-		}
-		dynamicsSeriesDataSet.addSeries(series);
-		dataMatrix.clear();
+        // Runs may end at different deadlocks. Count only the samples that exist at each step.
+        ArrayList<Long> totals = new ArrayList<>();
+        ArrayList<Integer> counts = new ArrayList<>();
+        for (int run = 0; run < Math.max(1, repeated); run++) {
+            if (run > 0) ss.clearData();
+            ArrayList<Integer> data = ss.simulateNetSinglePlace(simSteps, place, false);
+            if (data == null) return;
+            for (int step = 0; step < data.size(); step++) {
+                if (step == totals.size()) {
+                    totals.add(0L);
+                    counts.add(0);
+                }
+                totals.set(step, totals.get(step) + data.get(step));
+                counts.set(step, counts.get(step) + 1);
+            }
+        }
+        dynamicsSeriesDataSet.removeAllSeries();
+        XYSeries series = new XYSeries("Number of tokens");
+        for (int step = 0; step < totals.size(); step++)
+            series.add(step, totals.get(step).doubleValue() / counts.get(step));
+        dynamicsSeriesDataSet.addSeries(series);
 	}
 	
 	/**
@@ -993,16 +951,15 @@ public class HolmesNodeInfo extends JFrame {
 		ownSettings.setNetType(choosenNetType, false);
 		ownSettings.setMaxMode(maximumMode);
 		ownSettings.setSingleMode(singleMode);
-		ss.initiateSim(false, ownSettings);
+        if (holmes.darkgui.StateAccess.busy() || !ss.initiateSim(false, ownSettings)) return new ArrayList<>();
 
 		ArrayList<Integer> dataVector = ss.simulateNetSingleTransition(simSteps, transition, false);
-		
+        if (dataVector == null || dataVector.size() < 2) return new ArrayList<>();
 		dynamicsSeriesDataSet.removeAllSeries();
 		XYSeries series = new XYSeries("Average firing");
-		if(dataVector != null) {
 			for(int step=0; step<dataVector.size()-2; step++) {
 				double value = 0; //suma odpaleń w przedziale czasu
-				int interval = transInterval;
+                int interval = Math.max(1, transInterval);
 				if(step+interval >= dataVector.size()-2)
 					interval = dataVector.size() - 2 - step;
 				
@@ -1018,14 +975,12 @@ public class HolmesNodeInfo extends JFrame {
 				series.add(step, value);
 				step += (interval-1);
 			}
-		}
 		dynamicsSeriesDataSet.addSeries(series);
 
-		assert dataVector != null;
 		int sum = dataVector.get(dataVector.size()-2);
 		int steps = dataVector.get(dataVector.size()-1);
 		double avgFired = sum;
-		avgFired /= steps;
+        avgFired = steps > 0 ? avgFired / steps : 0;
 		avgFired *= 100; // * 100%
 		avgFiredTextBox.setText(Tools.cutValue(avgFired)+"%");
 		

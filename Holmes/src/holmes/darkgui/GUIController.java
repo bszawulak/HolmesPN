@@ -41,5 +41,11 @@ public class GUIController {
 
     public void setCurrentNetType(PetriNet.GlobalNetType currentNetType) {
         this.currentNetType = currentNetType;
+        // Na pustym arkuszu pierwsze xPlace lub xTransition może zmienić rodzinę bez New Project.
+        if (currentNetType == PetriNet.GlobalNetType.XTPN) {
+            GUIManager gui = GUIManager.getDefaultGUIManager();
+            if (gui != null)
+                gui.closeDecompositionWindows();
+        }
     }
 }

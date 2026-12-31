@@ -59,7 +59,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
     private int transitionChartType = 0; //0 - kroki, 1 - czas (oś X)
     ArrayList<Double> stepsVectorPlaces = new ArrayList<>();
     ArrayList<Double> timeVectorPlaces = new ArrayList<>();
-    ArrayList<ArrayList<Double>> statusVectorTransition = new ArrayList<>();
+    private StateSimulatorXTPN.TransitionChart transitionChart;
 
 
     //MIEJSCA:
@@ -798,14 +798,13 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         acqDataButton.setBounds(positionX, positionY-10, 110, 35);
         acqDataButton.setMargin(new Insets(0, 0, 0, 0));
-        acqDataButton.setToolTipText(lang.getText("HNXTPN_entry024t"));
+        acqDataButton.setToolTipText(lang.getText("SM4_nodeChart"));
         acqDataButton.addActionListener(actionEvent -> {
             if(overlord.getWorkspace().getProject().isSimulationActive()) {
                 JOptionPane.showMessageDialog(null, lang.getText("HNXTPN_entry025"), lang.getText("HNXTPN_entry025t"),
                         JOptionPane.WARNING_MESSAGE);
             } else {
-                acqDataButton.setEnabled(false);
-                getPlaceSimpleChartData(simPlaceNumberOfReps);
+                simulate(acqDataButton, () -> getPlaceSimpleChartData(simPlaceNumberOfReps));
             }
         });
         chartButtonPanel.add(acqDataButton);
@@ -816,7 +815,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         simPlaceStepLabel.setBounds(positionX+120, positionY-15, 60, 15);
         chartButtonPanel.add(simPlaceStepLabel);
 
-        SpinnerModel simStepsSpinnerModel = new SpinnerNumberModel(simSteps, 0, 100000000, 30000);
+        SpinnerModel simStepsSpinnerModel = new SpinnerNumberModel(simSteps, 1, 100000000, 30000);
         JSpinner simStepsSpinner = new JSpinner(simStepsSpinnerModel);
         simStepsSpinner.setBounds(positionX +120, positionY, 80, 25);
         simStepsSpinner.addChangeListener(e -> {
@@ -842,7 +841,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
 
         JCheckBox simPlaceRepsCheckbox = new JCheckBox(lang.getText("HNXTPN_entry028")); //Reps:
         simPlaceRepsCheckbox.setBounds(positionX+295, positionY-15, 100, 15);
-        simPlaceRepsCheckbox.setSelected(simulateTime);
+        simPlaceRepsCheckbox.setSelected(simPlaceReps);
         simPlaceRepsCheckbox.setBackground(Color.WHITE);
         simPlaceRepsCheckbox.addItemListener(e -> {
             if(doNotUpdate)
@@ -906,30 +905,38 @@ public class HolmesNodeInfoXTPN extends JFrame {
      * @param reps (<b>int</b>) liczba powtórzeń.
      */
     private void getPlaceSimpleChartData(int reps) {
-        StateSimulatorXTPN ss = new StateSimulatorXTPN();
-
-        ownSettings.setNetType(SimulatorGlobals.SimNetType.XTPN, true);
-        ownSettings.setSimSteps_XTPN( simSteps );
-        ownSettings.setTimeSimulationStatus_XTPN(false);
-        ss.initiateSim(ownSettings);
-
-        if(!simPlaceReps) {
-            reps = 1; //override if simPlaceReps = false
-        }
-
-        ArrayList<ArrayList<Double>> firstDataVectors = ss.simulateNetSinglePlace(ownSettings, thePlace, reps);
-        stepsVectorPlaces = new ArrayList<>(firstDataVectors.get(0));
-        timeVectorPlaces = new ArrayList<>(firstDataVectors.get(1));
-
-        acqDataButton.setEnabled(true);
+        StateSimulatorXTPN ss = nodeSimulator(simSteps, simTimeLength, false);
+        if (ss == null) return;
+        var data = ss.simulateNetSinglePlace(ownSettings, thePlace, simPlaceReps ? reps : 1);
+        if (data == null) return;
+        stepsVectorPlaces = data.get(0);
+        timeVectorPlaces = data.get(1);
         showPlaceChart();
     }
 
-    /**
-     * Metoda odpowiedzialna za pokazanie odpowiednich danych na wykresie miejsc. Zakładamy, że na początku
-     * zostaną wygenerowane wektory stepsVectorPlaces oraz timeVectorPlaces, więc zależnie od ustawień,
-     * wyświetli liczbę tokenów w każdym kroku / po czasie tau symulacji.
-     */
+    private void simulate(AbstractButton button, Runnable task) {
+        button.setEnabled(false);
+        try {
+            task.run();
+        } finally {
+            button.setEnabled(true);
+        }
+    }
+
+    private StateSimulatorXTPN nodeSimulator(int steps, double time, boolean byTime) {
+        ownSettings.setNetType(SimulatorGlobals.SimNetType.XTPN, true);
+        ownSettings.setSimSteps_XTPN(steps);
+        ownSettings.setSimTime_XTPN(time);
+        ownSettings.setTimeSimulationStatus_XTPN(byTime);
+        StateSimulatorXTPN ss = new StateSimulatorXTPN();
+        if (ss.initiateSim(ownSettings))
+            return ss;
+        // Wykres jest tworzony także automatycznie, np. po otwarciu pojedynczego miejsca.
+        if (dynamicsChart != null)
+            dynamicsChart.setTitle(lang.getText("HSKAwin_entry003"));
+        return null;
+    }
+
     private void showPlaceChart() {
         dynamicsSeriesDataSet.removeAllSeries();
         XYSeries series = new XYSeries(lang.getText("HNXTPN_entry031")); //Liczba tokenów
@@ -947,14 +954,11 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 double value = stepsVectorPlaces.get(step);
                 sumTokens += value;
                 interval++;
-                if(interval == maxInterval) {
-                    sumTokens /= maxInterval;
-                    if(placeChartType == 0) {
-                        series.add(step, (int) sumTokens);
-                    } else { //wykres czasowy
-                        double time = timeVectorPlaces.get(step);
-                        series.add(time, (int) sumTokens);
-                    }
+                if (interval == maxInterval || step + 1 == stepsVectorPlaces.size()) {
+                    sumTokens /= interval;
+                    double x = placeChartType == 0 ? step : timeVectorPlaces.get(step);
+                    series.add(x, sumTokens);
+
                     sumTokens = 0;
                     interval = 0;
                 }
@@ -2164,15 +2168,14 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         acqDataButton.setBounds(positionX, positionY-10, 110, 35);
         acqDataButton.setMargin(new Insets(0, 0, 0, 0));
-        acqDataButton.setToolTipText(lang.getText("HNXTPN_entry057t"));
+        acqDataButton.setToolTipText(lang.getText("SM4_nodeChart"));
         acqDataButton.addActionListener(actionEvent -> {
             if(overlord.getWorkspace().getProject().isSimulationActive()) {
                 JOptionPane.showMessageDialog(null, lang.getText("HNXTPN_entry058")
                         , lang.getText("HNXTPN_entry058t"),
                         JOptionPane.WARNING_MESSAGE);
             } else {
-                acqDataButton.setEnabled(false);
-                getTransSimpleChartData(simTransNumberOfReps);
+                simulate(acqDataButton, () -> getTransSimpleChartData(simTransNumberOfReps));
             }
         });
         chartButtonPanel.add(acqDataButton);
@@ -2181,7 +2184,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         labelSteps.setBounds(positionX+120, positionY-15, 70, 15);
         chartButtonPanel.add(labelSteps);
 
-        SpinnerModel simStepsSpinnerModel = new SpinnerNumberModel(simSteps, 0, 100000000, 30000);
+        SpinnerModel simStepsSpinnerModel = new SpinnerNumberModel(simSteps, 1, 100000000, 30000);
         JSpinner simStepsSpinner = new JSpinner(simStepsSpinnerModel);
         simStepsSpinner.setBounds(positionX+120, positionY, 80, 25);
         simStepsSpinner.addChangeListener(e -> {
@@ -2200,7 +2203,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         simMode.setMaximumRowCount(6);
         simMode.addActionListener(actionEvent -> {
             transitionChartType = simMode.getSelectedIndex();
-            if(statusVectorTransition.size() == 3) {
+            if(transitionChart != null) {
                 showTransitionsChart();
             }
         });
@@ -2208,7 +2211,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
 
         JCheckBox simTransRepsCheckbox = new JCheckBox(lang.getText("HNXTPN_entry061")); //Reps:
         simTransRepsCheckbox.setBounds(positionX+295, positionY-15, 100, 15);
-        simTransRepsCheckbox.setSelected(simulateTime);
+        simTransRepsCheckbox.setSelected(simTransReps);
         simTransRepsCheckbox.setBackground(Color.WHITE);
         simTransRepsCheckbox.addItemListener(e -> {
             if(doNotUpdate)
@@ -2218,7 +2221,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         });
         chartButtonPanel.add(simTransRepsCheckbox);
 
-        SpinnerModel simTransStepsRepeatedSpinnerModel = new SpinnerNumberModel(simPlaceNumberOfReps, 1, 100, 10);
+        SpinnerModel simTransStepsRepeatedSpinnerModel = new SpinnerNumberModel(simTransNumberOfReps, 1, 100, 10);
         JSpinner simTransStepsRepeatedSpinner = new JSpinner(simTransStepsRepeatedSpinnerModel);
         simTransStepsRepeatedSpinner.setBounds(positionX+300, positionY, 80, 25);
         simTransStepsRepeatedSpinner.addChangeListener(e -> {
@@ -2231,7 +2234,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         simTransIntervalLabel.setBounds(positionX+410, positionY-15, 90, 15);
         chartButtonPanel.add(simTransIntervalLabel);
 
-        SpinnerModel simTransIntervalSpinnerModel = new SpinnerNumberModel(simPlaceInterval, 1, 1000, 10);
+        SpinnerModel simTransIntervalSpinnerModel = new SpinnerNumberModel(simTransInterval, 1, 1000, 10);
         JSpinner simTransIntervalSpinner = new JSpinner(simTransIntervalSpinnerModel);
         simTransIntervalSpinner.setBounds(positionX+410, positionY, 60, 25);
         simTransIntervalSpinner.addChangeListener(e -> {
@@ -2284,14 +2287,14 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 , "jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
         acqTransSimDataButton.setBounds(positionX+300, positionY, 110, 20);
         acqTransSimDataButton.setMargin(new Insets(0, 0, 0, 0));
-        acqTransSimDataButton.setToolTipText(lang.getText("HNXTPN_entry067t"));
+        acqTransSimDataButton.setToolTipText(lang.getText("SM4_nodeChart"));
         acqTransSimDataButton.addActionListener(actionEvent -> {
             if(overlord.getWorkspace().getProject().isSimulationActive()) {
                 JOptionPane.showMessageDialog(null, lang.getText("HNXTPN_entry068")
                         , lang.getText("HNXTPN_entry068t"),
                         JOptionPane.WARNING_MESSAGE);
             } else {
-                getMultipleTransitionData();
+                simulate(acqTransSimDataButton, this::getMultipleTransitionData);
             }
         });
         resultPanel.add(acqTransSimDataButton);
@@ -2327,7 +2330,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         });
         resultPanel.add(transStatsStepsCheckbox);
 
-        SpinnerModel simStepsSpinnerModel = new SpinnerNumberModel(transStatsNumberOfSteps, 0, 1000000, 5000);
+        SpinnerModel simStepsSpinnerModel = new SpinnerNumberModel(transStatsNumberOfSteps, 1, 1000000, 5000);
         JSpinner simStepsSpinner = new JSpinner(simStepsSpinnerModel);
         simStepsSpinner.setBounds(positionX+400, positionY, 70, 20);
         simStepsSpinner.addChangeListener(e -> {
@@ -2367,7 +2370,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         });
         resultPanel.add(transStatsTimeCheckbox);
 
-        SpinnerModel simTimeLengthSpinnerModel = new SpinnerNumberModel(transStatsMaxTime, 0, 50000, 1000);
+        SpinnerModel simTimeLengthSpinnerModel = new SpinnerNumberModel(transStatsMaxTime, 0.000001, 50000.0, 1000.0);
         JSpinner simTimeLengthSpinner = new JSpinner(simTimeLengthSpinnerModel);
         simTimeLengthSpinner.setBounds(positionX+400, positionY, 70, 20);
         simTimeLengthSpinner.addChangeListener(e -> {
@@ -2400,7 +2403,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         });
         resultPanel.add(transRepsCheckbox);
 
-        SpinnerModel simRepetitionsSpinnerModel = new SpinnerNumberModel(10, 10, 100, 1);
+        SpinnerModel simRepetitionsSpinnerModel = new SpinnerNumberModel(transStatsRepetitions, 1, 100, 1);
         JSpinner simRepetitionsSpinner = new JSpinner(simRepetitionsSpinnerModel);
         simRepetitionsSpinner.setBounds(positionX+400, positionY, 70, 20);
         simRepetitionsSpinner.addChangeListener(e -> {
@@ -2447,133 +2450,64 @@ public class HolmesNodeInfoXTPN extends JFrame {
      * ustalonej liczby kroków. Wyniki zapisuje na wykresie, zwraca też wektor danych.
      */
     private void getTransSimpleChartData(int reps) {
-        StateSimulatorXTPN ss = new StateSimulatorXTPN();
-
-        ownSettings.setNetType(SimulatorGlobals.SimNetType.XTPN, true);
-        ownSettings.setSimSteps_XTPN( simSteps );
-        ownSettings.setSimTime_XTPN( simTimeLength );
-        ownSettings.setTimeSimulationStatus_XTPN(simulateTime);
-        ss.initiateSim(ownSettings);
-
-        if(!simTransReps) {
-            reps = 1; //override if simPlaceReps = false
-        }
-
-        ArrayList<ArrayList<Double>> tmp = ss.simulateNetSingleTransition(ownSettings, theTransition, reps);
-        if(tmp != null) {
-            statusVectorTransition = new ArrayList<>(tmp);
-            acqDataButton.setEnabled(true);
-            if(statusVectorTransition.size() == 3) {
-                showTransitionsChart();
-            }
-        }
+        StateSimulatorXTPN ss = nodeSimulator(simSteps, simTimeLength, simulateTime);
+        if (ss == null) return;
+        transitionChart = ss.simulateNetSingleTransition(ownSettings, theTransition, simTransReps ? reps : 1);
+        showTransitionsChart();
     }
 
-    /**
-     * Metoda odpowiedzialna za pobranie dokładniejszych danych statystycznych o zachowaniu tranzycji
-     * w symulacji - symulacja powtarzana jest pewną liczbę razy a wyniki uśredniane.
-     */
     private void getMultipleTransitionData() {
-        StateSimulatorXTPN ss = new StateSimulatorXTPN();
-        ownSettings.setNetType(SimulatorGlobals.SimNetType.XTPN, true);
-        ownSettings.setSimSteps_XTPN(transStatsNumberOfSteps);
-        ownSettings.setSimTime_XTPN(transStatsMaxTime);
-        ownSettings.setTimeSimulationStatus_XTPN( !transStatsSimulateWithSteps);
-        ss.initiateSim(ownSettings);
-
-        ArrayList<Double> statsVector = null;
-        for(int i = 0; i< transStatsRepetitions; i++) {
-            ss.restartEngine();
-
-            ArrayList<Double> dataVector = ss.simulateNetSingleTransitionStatistics(ownSettings, theTransition);
-
-            if(i == 0) {
-                statsVector = new ArrayList<>(dataVector);
-            } else {
-                for(int j=0; j<dataVector.size(); j++) { //dodaj kolejne iteracje danych
-                    statsVector.set(j, statsVector.get(j) + dataVector.get(j));
-                }
-            }
-        }
-
-        for(int j=0; j<statsVector.size(); j++) { //uśrednij dane z iteracji
-            statsVector.set(j, statsVector.get(j) / transStatsRepetitions);
-        }
-
-        fillStatsFields(statsVector.get(0), statsVector.get(1), statsVector.get(2), statsVector.get(3)
-                , statsVector.get(4), statsVector.get(5), statsVector.get(6), statsVector.get(7), statsVector.get(8));
+        StateSimulatorXTPN ss = nodeSimulator(transStatsNumberOfSteps, transStatsMaxTime, !transStatsSimulateWithSteps);
+        if (ss == null) return;
+        var stats = ss.simulateNetSingleTransitionStatistics(ownSettings, theTransition,
+                transStatsReps ? transStatsRepetitions : 1);
+        if (!stats.isEmpty())
+            fillStatsFields(stats);
     }
 
-    /**
-     * Metoda odpowiedzialna za pokazanie odpowiednich danych na wykresie tranzycji. Zakładamy, że na początku
-     * zostaną wygenerowane wektory zawarte w statusVectorTransition.
-     */
     private void showTransitionsChart() {
+        if (transitionChart == null) return;
         dynamicsSeriesDataSet.removeAllSeries();
         XYSeries series0 = new XYSeries("Avg. inactive");
         XYSeries series1 = new XYSeries("Avg. active");
         XYSeries series2 = new XYSeries("Avg. producing");
         XYSeries series3 = new XYSeries("Avg. firing");
 
+        var points = transitionChart.points();
         int maxInterval = simTransInterval;
-        if(10*simTransInterval > statusVectorTransition.get(0).size()) {
+        if (10 * simTransInterval > points.size()) {
             maxInterval = 1;
             overlord.log(lang.getText("HNXTPN_entry076"), "warning", true);
         }
-
-        if(statusVectorTransition != null) {
-            double inactive = 0.0;
-            double active = 0.0;
-            double producing = 0.0;
-            double firing = 0.0;
-            int interval = 0;
-            for(int step=0; step<statusVectorTransition.get(0).size(); step++) {
-
-                double value = statusVectorTransition.get(0).get(step);
-                if(value == 0.0) {
-                    inactive++;
-                } else if(value == 1.0) {
-                    active++;
-                } else if(value == 2.0) {
-                    producing++;
-                } else {
-                    firing++;
-                }
-                interval++;
-                if(interval == maxInterval) {
-                    inactive /= maxInterval;
-                    active /= maxInterval;
-                    producing /= maxInterval;
-                    firing /= maxInterval;
-
-                    if(transitionChartType == 0) {
-                        series0.add(step, inactive);
-                        series1.add(step, active);
-                        series2.add(step, producing);
-                        series3.add(step, firing);
-                    } else {
-                        double time = statusVectorTransition.get(1).get(step);
-
-                        series0.add(time, inactive);
-                        series1.add(time, active);
-                        series2.add(time, producing);
-                        series3.add(time, firing);
-                    }
-
-                    inactive = active = producing = firing = 0.0;
-                    interval = 0;
-                }
+        double inactive = 0, active = 0, producing = 0, firing = 0;
+        int interval = 0;
+        for (int step = 0; step < points.size(); step++) {
+            var point = points.get(step);
+            inactive += point.inactive;
+            active += point.active;
+            producing += point.producing;
+            firing += point.fired;
+            interval++;
+            if (interval == maxInterval || step + 1 == points.size()) {
+                double x = transitionChartType == 0 ? step : transitionChart.times().get(step);
+                series0.add(x, inactive / interval);
+                series1.add(x, active / interval);
+                series2.add(x, producing / interval);
+                series3.add(x, firing / interval);
+                inactive = active = producing = firing = 0;
+                interval = 0;
             }
         }
-
         dynamicsSeriesDataSet.addSeries(series0);
         dynamicsSeriesDataSet.addSeries(series1);
         dynamicsSeriesDataSet.addSeries(series2);
         dynamicsSeriesDataSet.addSeries(series3);
+        fillStatsFields(transitionChart.statistics());
+    }
 
-        ArrayList<Double> resultVector = statusVectorTransition.get(2);
-        fillStatsFields(resultVector.get(0), resultVector.get(1), resultVector.get(2), resultVector.get(3)
-                , resultVector.get(4), resultVector.get(5), resultVector.get(6), resultVector.get(7), resultVector.get(8));
+    private void fillStatsFields(ArrayList<Double> stats) {
+        fillStatsFields(stats.get(0), stats.get(1), stats.get(2), stats.get(3), stats.get(4),
+                stats.get(5), stats.get(6), stats.get(7), stats.get(8));
     }
 
     //********************************************************************************************
@@ -2718,20 +2652,17 @@ public class HolmesNodeInfoXTPN extends JFrame {
         transStatsStepLabel.setText(lang.getText("HNXTPN_entry064")+" "+Tools.cutValue(realSimulationSteps) ); //Steps:
         transStatsTimeLabel.setText(lang.getText("HNXTPN_entry065")+" "+Tools.cutValue(realSimulationTime) ); //Time:
 
-        double tmp = (inactiveSteps / realSimulationSteps) * 100;
-        transStatsInactiveStepsTextBox.setText((int)inactiveSteps + " ("+Tools.cutValue(tmp)+"%)");
-        tmp = (activeSteps / realSimulationSteps) * 100;
-        transStatsActiveStepsTextBox.setText((int)activeSteps + " ("+Tools.cutValue(tmp)+"%)");
-        tmp = (producingSteps / realSimulationSteps) * 100;
-        transStatsProductionStepsTextBox.setText((int)producingSteps + " ("+Tools.cutValue(tmp)+"%)");
-        tmp = (fireSteps / realSimulationSteps) * 100;
-        transStatsFiringStepsTextBox.setText((int)fireSteps+" "+ " ("+Tools.cutValue(tmp)+"%)");
+        transStatsInactiveStepsTextBox.setText(share(inactiveSteps, realSimulationSteps));
+        transStatsActiveStepsTextBox.setText(share(activeSteps, realSimulationSteps));
+        transStatsProductionStepsTextBox.setText(share(producingSteps, realSimulationSteps));
+        transStatsFiringStepsTextBox.setText(share(fireSteps, realSimulationSteps));
+        transStatsInactiveTimeTextBox.setText(share(inactiveTime, realSimulationTime));
+        transStatsActiveTimeTextBox.setText(share(activeTime, realSimulationTime));
+        transStatsProductionTimeTextBox.setText(share(producingTime, realSimulationTime));
+    }
 
-        tmp = (inactiveTime / realSimulationTime) * 100;
-        transStatsInactiveTimeTextBox.setText(Tools.cutValue(inactiveTime) + " ("+Tools.cutValue(tmp)+"%)");
-        tmp = (activeTime / realSimulationTime) * 100;
-        transStatsActiveTimeTextBox.setText(Tools.cutValue(activeTime) + " ("+Tools.cutValue(tmp)+"%)");
-        tmp = (producingTime / realSimulationTime) * 100;
-        transStatsProductionTimeTextBox.setText(Tools.cutValue(producingTime) + " ("+Tools.cutValue(tmp)+"%)");
+    private static String share(double value, double total) {
+        String percent = total > 0 ? Tools.cutValue(value / total * 100) + "%" : lang.getText("na");
+        return Tools.cutValue(value) + " (" + percent + ")";
     }
 }

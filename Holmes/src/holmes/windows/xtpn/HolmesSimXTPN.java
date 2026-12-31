@@ -95,6 +95,20 @@ public class HolmesSimXTPN extends JFrame {
     private ChartPropertiesXTPN chartDetails;
 
     private JLabel selStateLabel;
+    private String runInput = "";
+
+    private String inputString() {
+        var states = overlord.getWorkspace().getProject().accessStatesManager();
+        int id = states.selectedStateXTPN;
+        if (states.getMultiset_M(id) == null) return "Net";
+        var check = states.compareWithNet(id);
+        return "Net " + (check.matches() ? "= " : check.valid() ? "≠ " : "? ") + "X · m0(" + (id + 1) + ")";
+    }
+
+    private void showInput() {
+        selStateLabel.setText(inputString());
+        selStateLabel.setToolTipText(lang.getText("SM4_netTip"));
+    }
     private HolmesRoundedButton stateManagerButton;
     private HolmesRoundedButton acqDataButton;
     //reset:
@@ -243,16 +257,18 @@ public class HolmesSimXTPN extends JFrame {
         stateManagerButton.setBounds(posXda+260, posYda, 130, 40);
         stateManagerButton.setMargin(new Insets(0, 0, 0, 0));
         stateManagerButton.setFocusPainted(false);
-        stateManagerButton.addActionListener(actionEvent ->
-                HolmesStatesManager.open(javax.swing.SwingUtilities.getWindowAncestor(stateManagerButton)));
+        stateManagerButton.addActionListener(event -> {
+            HolmesStatesManager.open(javax.swing.SwingUtilities.getWindowAncestor(stateManagerButton));
+            showInput();
+        });
         dataAcquisitionPanel.add(stateManagerButton);
 
-        JLabel stateLabel0 = new JLabel(lang.getText("HSXTPNwin_entry011")); //Selected m0 state ID:
-        stateLabel0.setBounds(posXda+400, posYda, 130, 20);
+        JLabel stateLabel0 = new JLabel(lang.getText("SM4_drawing"));
+        stateLabel0.setBounds(posXda+400, posYda, 146, 20);
         dataAcquisitionPanel.add(stateLabel0);
 
-        selStateLabel = new JLabel(Integer.toString(overlord.getWorkspace().getProject().accessStatesManager().selectedStateXTPN + 1));
-        selStateLabel.setBounds(posXda+400, posYda+20, 130, 20);
+        selStateLabel = new JLabel();
+        selStateLabel.setBounds(posXda+400, posYda+20, 146, 20);
         dataAcquisitionPanel.add(selStateLabel);
 
         clearDataButton = new HolmesRoundedButton(lang.getText("HSXTPNwin_entry012") //Clear all data
@@ -1494,7 +1510,7 @@ public class HolmesSimXTPN extends JFrame {
         if(simDataBox == null)
             simDataBox = new StateSimDataContainer();
 
-        selStateLabel.setText(Integer.toString(overlord.getWorkspace().getProject().accessStatesManager().selectedStateXTPN + 1));
+        showInput();
 
         ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
         if(places== null || places.isEmpty()) {
@@ -1570,16 +1586,7 @@ public class HolmesSimXTPN extends JFrame {
      */
     private void acquireDataFromSimulation() {
         if(isWorkInProgress() || !commitOptions()) return;
-        if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != GraphicalSimulator.SimulatorMode.STOPPED) {
-            JOptionPane.showMessageDialog(ego,
-                    lang.getText("HSXTPNwin_entry063"), lang.getText("HSXTPNwin_entry063t"), JOptionPane.ERROR_MESSAGE);
-            return;
-        }
-        if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulatorXTPN().getsimulatorStatusXTPN() != GraphicalSimulatorXTPN.SimulatorModeXTPN.STOPPED) {
-            JOptionPane.showMessageDialog(ego,
-                    lang.getText("HSXTPNwin_entry064"), lang.getText("HSXTPNwin_entry064t"), JOptionPane.ERROR_MESSAGE);
-            return;
-        }
+        if (!holmes.darkgui.StateAccess.allow(overlord.getWorkspace().getProject(), true, ego)) return;
 
         ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
         if(places == null || places.isEmpty())
@@ -1590,8 +1597,13 @@ public class HolmesSimXTPN extends JFrame {
         clearAllData();
         fillPlacesAndTransitionsData();
 
-        if(!ssim.initiateSim(overlord.simSettings))
+        if (!ssim.initiateSim(overlord.simSettings)) {
+            JOptionPane.showMessageDialog(ego, lang.getText("HSKAwin_entry003"),
+                    lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
             return;
+        }
+        runInput = inputString();
+        progressBar.setToolTipText(lang.getText("SM4_drawing") + " · " + runInput);
 
         requestedReps = overlord.simSettings.getSimRepetitions_XTPN();
         isTimeSimulationXTPN = overlord.simSettings.isTimeSimulation_XTPN();
@@ -1655,6 +1667,10 @@ public class HolmesSimXTPN extends JFrame {
             SwingUtilities.invokeLater(() -> completeSimulationProcedures_Mk1(result));
             return;
         }
+        if (result == null) {
+            simulationFailed(new IllegalStateException("Missing xTPN result"));
+            return;
+        }
         setWorkInProgress(false);
         try {
             simDataBox = result;
@@ -1694,7 +1710,7 @@ public class HolmesSimXTPN extends JFrame {
                 status += "   " + lang.getText("HSXTPNwin_entry016") + " × " + recordedEvery;
             if(!timeAxisAvailable)
                 status += "   " + placeAxisTitle();
-            progressBar.setString(status);
+            progressBar.setString(status + "   ·   " + runInput);
             fillPlacesAndTransitionsData();
         } finally {
             setSimWindowComponentsStatus(true);
@@ -1707,6 +1723,8 @@ public class HolmesSimXTPN extends JFrame {
     private void clearAllData() {
         ssim = new StateSimulatorXTPN();
         simDataBox = null;
+        runInput = "";
+        progressBar.setToolTipText(null);
         placesInChart.clear();
         placesInChartStr.clear();
         transInChart.clear();

@@ -462,10 +462,7 @@ public class DarkMenu extends JMenuBar {
 		decoWindowItem.setIcon(Tools.getResIcon32("/icons/menu/menu_decompModule.png"));
 		decoWindowItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_D, InputEvent.CTRL_DOWN_MASK));
 		//decoWindowItem.getAccessibleContext().setAccessibleDescription("Decomposition analysis tools");
-		decoWindowItem.addActionListener(arg0 -> {
-			overlord.createDecompositionWindow();
-			overlord.showDecoWindow();
-		});
+		decoWindowItem.addActionListener(arg0 -> overlord.showDecoWindow());
 		decompSubMenu.add(decoWindowItem);
 
 		// Branch window
@@ -473,21 +470,15 @@ public class DarkMenu extends JMenuBar {
 		branchWindowItem.setIcon(Tools.getResIcon32("/icons/menu/menu_decompBranch.png"));
 		branchWindowItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_B, InputEvent.CTRL_DOWN_MASK));
 		//branchWindowItem.getAccessibleContext().setAccessibleDescription("Branch prototype");
-		branchWindowItem.addActionListener(arg0 -> {
-			overlord.createBranchWindow();
-			overlord.showBranchWindow();
-		});
+		branchWindowItem.addActionListener(arg0 -> overlord.showBranchWindow());
 		decompSubMenu.add(branchWindowItem);
 
 		// Comparison window
 		JMenuItem compWindowItem = new JMenuItem(lang.getText("DM_menuAnalysisNetDecoC"), KeyEvent.VK_8);
 		compWindowItem.setIcon(Tools.getResIcon32("/icons/menu/menu_decompNetComp.png"));
-		compWindowItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_T, InputEvent.CTRL_DOWN_MASK));
+		compWindowItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_T, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
 		compWindowItem.getAccessibleContext().setAccessibleDescription("Comparison prototype");
-		compWindowItem.addActionListener(arg0 -> {
-			overlord.createComparisonnWindow();
-			overlord.showCompWindow();
-		});
+		compWindowItem.addActionListener(arg0 -> overlord.showCompWindow());
 		decompSubMenu.add(compWindowItem);
 
 		// Knockout window
@@ -495,10 +486,7 @@ public class DarkMenu extends JMenuBar {
 		graphletWindowItem.setIcon(Tools.getResIcon32("/icons/menu/menu_decompGraphlets.png"));
 		graphletWindowItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_R, InputEvent.CTRL_DOWN_MASK));
 		//graphletWindowItem.getAccessibleContext().setAccessibleDescription("Decomposition analysis tools");
-		graphletWindowItem.addActionListener(arg0 -> {
-			overlord.createGraphletsWindow();
-			overlord.showGraphletsWindow();
-		});
+		graphletWindowItem.addActionListener(arg0 -> overlord.showGraphletsWindow());
 		decompSubMenu.add(graphletWindowItem);
 
 
@@ -507,10 +495,7 @@ public class DarkMenu extends JMenuBar {
 		reductionWindowItem.setIcon(Tools.getResIcon32("/icons/menu/menu_decompReduction.png"));
 		reductionWindowItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_R, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
 		//reductionWindowItem.getAccessibleContext().setAccessibleDescription("Decomposition analysis tools");
-		reductionWindowItem.addActionListener(arg0 -> {
-			overlord.createReductionWindow();
-			overlord.showReductionsWindow();
-		});
+		reductionWindowItem.addActionListener(arg0 -> overlord.showReductionsWindow());
 		decompSubMenu.add(reductionWindowItem);
 
 

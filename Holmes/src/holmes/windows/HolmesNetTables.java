@@ -5,6 +5,8 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Insets;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
@@ -34,6 +36,7 @@ import javax.swing.table.TableColumnModel;
 import javax.swing.table.TableModel;
 import javax.swing.table.TableRowSorter;
 
+import holmes.darkgui.StateAccess;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.petrinet.elements.Transition;
@@ -65,6 +68,14 @@ public class HolmesNetTables extends JFrame {
 	private boolean singleModeForSSInv = false;
 	
 	private final HolmesNetTablesActions action;
+
+	/** Otwarta obok arkusza tabela śledzi zmiany bez uruchamiania symulacji BASIC. */
+	private final javax.swing.Timer refreshTimer = new javax.swing.Timer(500, e -> refreshIfChanged());
+
+	private void refreshIfChanged() {
+		if (!isActive() && isEnabled() && !StateAccess.busy() && !action.isCurrent(table))
+			refreshNodeTable();
+	}
 	
 	/**
 	 * Główny konstruktor okna tabel sieci.
@@ -97,7 +108,14 @@ public class HolmesNetTables extends JFrame {
 			overlord.log(lang.getText("LOGentry00474exception")+"\n"+ex.getMessage(), "error", true);
 		}
     	
-    	setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
+		setDefaultCloseOperation(JFrame.HIDE_ON_CLOSE);
+		addWindowListener(new WindowAdapter() {
+			@Override public void windowClosed(WindowEvent e) { refreshTimer.stop(); }
+			@Override public void windowActivated(WindowEvent e) {
+				if (!StateAccess.busy() && !action.isCurrent(table))
+					refreshNodeTable();
+			}
+		});
 		this.setLocation(20, 20);
 		
 		setSize(new Dimension(900, 700));
@@ -107,6 +125,29 @@ public class HolmesNetTables extends JFrame {
 		mainPanel.add(createTablePanel(), BorderLayout.CENTER);
 		mainPanel.add(createButtonsPanel(), BorderLayout.EAST);
 		add(mainPanel);
+	}
+
+	@Override public void setVisible(boolean visible) {
+		if (visible) {
+			refreshNodeTable();
+			refreshTimer.start();
+		} else {
+			refreshTimer.stop();
+		}
+		super.setVisible(visible);
+	}
+
+	void refreshNodeTable() {
+		boolean transitions = table.getModel() instanceof TransitionsTableModel;
+		boolean nodes = transitions || table.getModel() instanceof PlacesTableModel;
+		var sorter = table.getRowSorter();
+		var sortKeys = nodes && sorter != null ? sorter.getSortKeys() : null;
+		if (transitions)
+			createTransitionTable(false);
+		else if (nodes || table.getName() == null)
+			createPlacesTable(false);
+		if (sortKeys != null)
+			table.getRowSorter().setSortKeys(sortKeys);
 	}
 	
 	/**
@@ -119,10 +160,9 @@ public class HolmesNetTables extends JFrame {
 		
 		table.addMouseListener(new MouseAdapter() {
         	public void mouseClicked(MouseEvent e) {
-          	    if (e.getClickCount() == 1) {
-          	    	if(!e.isControlDown())
-          	    		action.cellClickAction(table);
-          	    }
+				if (e.getClickCount() == 1 && javax.swing.SwingUtilities.isLeftMouseButton(e)
+						&& !e.isControlDown() && !e.isShiftDown() && table.rowAtPoint(e.getPoint()) >= 0)
+					action.cellClickAction(table);
           	 }
       	});
 	}
@@ -175,7 +215,7 @@ public class HolmesNetTables extends JFrame {
 		placesButton.setIcon(Tools.getResIcon16("/icons/netTables/placeIcon.png"));
 		placesButton.setToolTipText(lang.getText("HNTwin_entry002t"));
 		placesButton.setBounds(xPos, yPos, bWidth, bHeight);
-		placesButton.addActionListener(actionEvent -> createPlacesTable());
+		placesButton.addActionListener(actionEvent -> createPlacesTable(true));
 		placesButton.setAlignmentX(Component.CENTER_ALIGNMENT);
 		upperButtonsPanel.add(placesButton);
 		yPos = yPos + bHeight + 5;
@@ -187,7 +227,7 @@ public class HolmesNetTables extends JFrame {
 		transitionsButton.setIcon(Tools.getResIcon16("/icons/netTables/transIcon.png"));
 		transitionsButton.setToolTipText(lang.getText("HNTwin_entry003t"));
 		transitionsButton.setBounds(xPos, yPos, bWidth, bHeight);
-		transitionsButton.addActionListener(actionEvent -> createTransitionTable());
+		transitionsButton.addActionListener(actionEvent -> createTransitionTable(true));
 		transitionsButton.setAlignmentX(Component.CENTER_ALIGNMENT);
 		upperButtonsPanel.add(transitionsButton);
 		yPos = yPos + bHeight + 5;
@@ -200,14 +240,8 @@ public class HolmesNetTables extends JFrame {
 		switchButton.setToolTipText(lang.getText("HNTwin_entry004t"));
 		switchButton.setBounds(xPos, yPos, bWidth, 20);
 		switchButton.addActionListener(actionEvent -> {
-			boolean status = action.switchSelected(table);
-			if(status) {
-				if(table.getName().equals("PlacesTable")) {
-					createPlacesTable();
-				} else if(table.getName().equals("TransitionTable")) {
-					createTransitionTable();
-				}
-			}
+			if (action.switchSelected(table))
+				refreshNodeTable();
 		});
 		switchButton.setAlignmentX(Component.CENTER_ALIGNMENT);
 		upperButtonsPanel.add(switchButton);
@@ -359,9 +393,11 @@ public class HolmesNetTables extends JFrame {
 	/**
 	 * Metoda tworząca tabelę miejsc
 	 */
-    private void createPlacesTable() {
+	private void createPlacesTable(boolean sample) {
 		PlacesTableModel modelPlaces = new PlacesTableModel();
-        table.setModel(modelPlaces);
+		action.addPlacesToModel(modelPlaces, sample);
+		table.setRowSorter(null);
+		table.setModel(modelPlaces);
         
         table.getColumnModel().getColumn(0).setHeaderValue("ID");
         table.getColumnModel().getColumn(0).setPreferredWidth(30);
@@ -396,7 +432,6 @@ public class HolmesNetTables extends JFrame {
         table.setDefaultRenderer(Object.class, tableRenderer);
 
         formatAverageColumn(5);
-        action.addPlacesToModel(modelPlaces); // metoda generująca dane o miejscach
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         table.validate();
     }
@@ -404,9 +439,11 @@ public class HolmesNetTables extends JFrame {
     /**
      * Metoda przygotowująca tabelę dla tranzycji.
      */
-    private void createTransitionTable() {
+	private void createTransitionTable(boolean sample) {
 		TransitionsTableModel modelTransition = new TransitionsTableModel();
-        table.setModel(modelTransition);
+		action.addTransitionsToModel(modelTransition, sample);
+		table.setRowSorter(null);
+		table.setModel(modelTransition);
         
         table.getColumnModel().getColumn(0).setHeaderValue("ID");
         table.getColumnModel().getColumn(0).setPreferredWidth(30);
@@ -441,7 +478,6 @@ public class HolmesNetTables extends JFrame {
         table.setDefaultRenderer(Object.class, tableRenderer);
 
         formatAverageColumn(4);
-        action.addTransitionsToModel(modelTransition); // metoda generująca dane o tranzycjach
         table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
         table.validate();
 	}
@@ -451,6 +487,7 @@ public class HolmesNetTables extends JFrame {
      */
     private void createSimpleInvTable() {
 		InvariantsTableModel modelBasicInvariants = new InvariantsTableModel();
+		table.setRowSorter(null);
         table.setModel(modelBasicInvariants);
         
         table.getColumnModel().getColumn(0).setHeaderValue("ID");
@@ -532,12 +569,25 @@ public class HolmesNetTables extends JFrame {
     		JOptionPane.showMessageDialog(this, lang.getText("HNTwin_entry015"), lang.getText("HNTwin_entry016"), JOptionPane.INFORMATION_MESSAGE);
     			return;
     	}
-    	//if(invariantsMatrix == null || invariantsMatrix.size() == 0) return; //final check
+		var project = overlord.getWorkspace().getProject();
+		if (!project.acceptsSimulatorFamily(false) || StateAccess.busy()
+				|| !project.accessStatesManager().compareWithNet(project.accessStatesManager().selectedStatePN).matches()) {
+			JOptionPane.showMessageDialog(this, lang.getText("SM4_invSim"), lang.getText("problem"),
+					JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
     	
     	int transNumber = overlord.getWorkspace().getProject().getTransitions().size();
 
 		InvariantsSimulatorTableModel modelInvariantsSimData = new InvariantsSimulatorTableModel(transNumber);
-        table.setModel(modelInvariantsSimData);
+		if (!action.addInvariantsToModel(modelInvariantsSimData, invariantsMatrix, simStepsForInv,
+				maxModeForSSInv, singleModeForSSInv, invSimNetType)) {
+			JOptionPane.showMessageDialog(this, lang.getText("LOGentry00412"), lang.getText("problem"),
+					JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
+		table.setRowSorter(null);
+        table.setModel(modelInvariantsSimData); // dane kompletne przed pokazaniem tabeli
         
         table.getColumnModel().getColumn(0).setHeaderValue("ID");
         table.getColumnModel().getColumn(0).setPreferredWidth(40);
@@ -555,10 +605,7 @@ public class HolmesNetTables extends JFrame {
         tableRenderer.setMode(2); //mode: invariants
         table.setFillsViewportHeight(true); // tabela zajmująca tyle miejsca, ale jest w panelu - związane ze scrollbar
         table.setDefaultRenderer(Object.class, tableRenderer);
-		table.setRowSorter(null);
 		table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-
-		action.addInvariantsToModel(modelInvariantsSimData, invariantsMatrix, simStepsForInv, maxModeForSSInv, singleModeForSSInv, invSimNetType);
 		
 		//ustawianie komentarzy dla kolumn:
 		ColumnHeaderToolTips tips = new ColumnHeaderToolTips();
@@ -667,7 +714,7 @@ public class HolmesNetTables extends JFrame {
 		var original = table.getDefaultRenderer(Float.class);
 		var unavailable = new DefaultTableCellRenderer();
 		unavailable.setHorizontalAlignment(JLabel.RIGHT);
-		unavailable.setToolTipText(lang.getText("SM2_noAverage"));
+		unavailable.setToolTipText(lang.getText("SM4_average"));
 		table.getColumnModel().getColumn(index).setCellRenderer((view, value, selected, focus, row, column) -> {
 			if (value instanceof Float f && !Float.isFinite(f))
 				return unavailable.getTableCellRendererComponent(view, "—", selected, focus, row, column);

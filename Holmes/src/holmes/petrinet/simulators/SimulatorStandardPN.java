@@ -25,7 +25,12 @@ public class SimulatorStandardPN implements IEngine {
 	private ArrayList<Transition> launchableTransitions = null;
 	private IRandomGenerator generator;
 	private boolean maxMode = false;
-	private boolean singleMode = false;
+    private boolean singleMode = false;
+    private java.util.function.BooleanSupplier cancelled = () -> false;
+
+    void setCancelCheck(java.util.function.BooleanSupplier check) {
+        cancelled = check;
+    }
 	private double planckDistance = 1.0;
 	
 	//jesli true, wtedy TDPN dziala tak, że clock liczy do EFT i zaraz potem wchodzi DPN
@@ -129,7 +134,7 @@ public class SimulatorStandardPN implements IEngine {
 	private ArrayList<Transition> generateWithoutEmptySteps() {
 		boolean generated = false;
 		int safetyCounter = 0;
-		while (!generated) {
+        while (!generated && !cancelled.getAsBoolean()) {
 			generateLaunchingTransitions(netSimType);
 			if (!launchableTransitions.isEmpty()) {
 				generated = true; 
@@ -149,7 +154,7 @@ public class SimulatorStandardPN implements IEngine {
 			}
 		}
 		//TODO: check
-		if(singleMode) {
+        if(singleMode && !launchableTransitions.isEmpty()) {
 			int happyWinner = generator.nextInt(launchableTransitions.size());
 			Transition winner = launchableTransitions.get(happyWinner);
 			launchableTransitions.clear();

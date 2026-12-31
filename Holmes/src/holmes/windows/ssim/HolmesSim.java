@@ -320,7 +320,7 @@ public class HolmesSim extends JFrame {
 		labelInt.setBounds(posXchart+350, posYchart+2, 80, 20);
 		placesChartOptionsPanel.add(labelInt);
 		
-		int mValue = overlord.simSettings.getSimSteps()/10;
+		int mValue = Math.max(100, overlord.simSettings.getSimSteps()/10);
 		SpinnerModel intervSpinnerModel = new SpinnerNumberModel(placesInterval, 0, mValue, 10);
 		placesIntervalSpinner = new JSpinner(intervSpinnerModel);
 		placesIntervalSpinner.setBounds(posXchart+430, posYchart+3, 60, 20);
@@ -556,7 +556,7 @@ public class HolmesSim extends JFrame {
 		label1.setBounds(posXchart+350, posYchart+2, 80, 20);
 		transChartOptionsPanel.add(label1);
 		
-		int mValue = overlord.simSettings.getSimSteps()/10;
+		int mValue = Math.max(100, overlord.simSettings.getSimSteps()/10);
 		SpinnerModel intervSpinnerModel = new SpinnerNumberModel(transInterval, 0, mValue, 10);
 		transIntervalSpinner = new JSpinner(intervSpinnerModel);
 		transIntervalSpinner.setBounds(posXchart+430, posYchart+3, 60, 20);
@@ -796,7 +796,7 @@ public class HolmesSim extends JFrame {
 		
 		XYSeries series = new XYSeries(name);
 		
-		int interval = placesInterval;
+		int interval = Math.max(1, placesInterval);
 		int maxStep = placesRawData.size()-interval-1;
 		
 		if(placesRawData.size() > 10*interval) {
@@ -1023,27 +1023,13 @@ public class HolmesSim extends JFrame {
 		XYSeries series = new XYSeries(name);
 		//ArrayList<Integer> test = new ArrayList<Integer>();
 		//int counter = 0;
-		for(int step=0; step<transitionsRawData.size(); step++) {
-			if(transInterval > (transitionsRawData.size()/10)) {
-				transInterval = transitionsRawData.size()/10;
-				
-			}
-			int value = 0; //suma odpaleń w przedziale czasu
-			for(int i=0; i<transInterval; i++) {
-				try {
-					value += transitionsRawData.get(step+i).get(selTransID);
-				} catch (Exception ex) {
-					overlord.log(lang.getText("LOGentry00552exception")+"\n"+ex.getMessage(), "error", true);
-				}
-			}
-			
-			//test.add(value);
+		int count = transitionsRawData.size();
+		int interval = Math.max(1, Math.min(transInterval, count / 10));
+		for(int step = 0; step < count; step += interval) {
+			int value = 0;
+			for (int i = step; i < Math.min(step + interval, count); i++)
+				value += transitionsRawData.get(i).get(selTransID);
 			series.add(step, value);
-			step += transInterval;
-			
-			if(transInterval>1)
-				step--;
-			//counter++;
 		}
 		transitionsSeriesDataSet.addSeries(series);
 	}
@@ -1325,11 +1311,7 @@ public class HolmesSim extends JFrame {
      * obiektu klasy HolmesStateSimulator - czyli podokna programu głównego.
      */
 	private void acquireDataFromSimulation() {
-		if(overlord.getSimulatorBox().getCurrentDockWindow().getSimulator().getSimulatorStatus() != SimulatorMode.STOPPED) {
-			JOptionPane.showMessageDialog(ego,
-					lang.getText("HSSwin_entry066"), lang.getText("HSSwin_entry066t"), JOptionPane.ERROR_MESSAGE);
-			return;
-		}
+		if (!holmes.darkgui.StateAccess.allow(overlord.getWorkspace().getProject(), false, ego)) return;
 		
 		ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
 		if(places == null || places.isEmpty())
@@ -1339,19 +1321,33 @@ public class HolmesSim extends JFrame {
 		clearPlacesChart();
 		clearAllData();
 		
-		progressBar.setMaximum(overlord.simSettings.getSimSteps());
-
-		boolean success = ssim.initiateSim(true, null);
-		if(!success)
+		progressBar.setMaximum(100);
+		progressBar.setValue(0);
+		progressBar.setString(null);
+		if (!ssim.initiateSim(true, null)) {
+			simulationFailed();
 			return;
+		}
 		
 		//zablokuj kilka elementów okna symulatora
 		setSimWindowComponentsStatus(false);
 		setWorkInProgress(true);
 		
 		ssim.setThreadDetails(1, this, progressBar);
-		Thread myThread = new Thread(ssim);
-		myThread.start();
+		try {
+			new Thread(ssim, "Holmes-State-PN").start();
+		} catch (RuntimeException | Error failure) {
+			simulationFailed();
+			throw failure;
+		}
+	}
+
+	public void simulationFailed() {
+		setWorkInProgress(false);
+		setSimWindowComponentsStatus(true);
+		progressBar.setString(lang.getText("error"));
+		JOptionPane.showMessageDialog(ego, lang.getText("HSKAwin_entry003"),
+				lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
 	}
 	
 	/**
@@ -1367,7 +1363,11 @@ public class HolmesSim extends JFrame {
 	 * Metoda wywoływana zdalnie, kiedy wątek symulacji głównej (Simple) zakończy obliczenia
 	 */
 	public void completeSimulationProcedures() {
-		//pobieranie wektorów danych zebranych w symulacji:
+		try {
+			if (ssim.getCancelStatus()) {
+				progressBar.setString(lang.getText("GS_entry005t"));
+				return;
+			}
 		placesRawData = ssim.getPlacesData();
 		placesAvgData = ssim.getPlacesAvgData();
 		placesTotalData = ssim.getPlacesTotalData();
@@ -1382,9 +1382,13 @@ public class HolmesSim extends JFrame {
 			placesInChartStr.add("");
 		}
 		
-		fillPlacesAndTransitionsData();
-		setSimWindowComponentsStatus(true);
-		setWorkInProgress(false);
+			fillPlacesAndTransitionsData();
+			progressBar.setString(lang.getText("SM4_steps") + " " + placesRawData.size()
+					+ "   ·   X = " + (ssim.sourceRow() + 1));
+		} finally {
+			setWorkInProgress(false);
+			setSimWindowComponentsStatus(true);
+		}
 	}
 	
 	/**
@@ -1532,7 +1536,7 @@ public class HolmesSim extends JFrame {
 		transChartType = 0;
 		placesChartType = 0;
 		
-		int mValue = overlord.simSettings.getSimSteps()/10;
+		int mValue = Math.max(100, overlord.simSettings.getSimSteps()/10);
 		SpinnerModel intervSpinnerModel = new SpinnerNumberModel(100, 0, mValue, 10);
 		transIntervalSpinner.setModel(intervSpinnerModel);
 		
@@ -1544,7 +1548,7 @@ public class HolmesSim extends JFrame {
 	}
 	
 	public void updateIntervalSpinner() {
-		int mValue = overlord.simSettings.getSimSteps()/10;
+		int mValue = Math.max(100, overlord.simSettings.getSimSteps()/10);
 		SpinnerModel intervSpinnerModel = new SpinnerNumberModel(100, 0, mValue, 10);
 		transIntervalSpinner.setModel(intervSpinnerModel);
 		

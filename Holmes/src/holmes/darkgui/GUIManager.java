@@ -8,6 +8,7 @@ import holmes.darkgui.dockwindows.HolmesDockWindow.DockWindowType;
 import holmes.darkgui.settings.SettingsManager;
 import holmes.darkgui.toolbar.Toolbar;
 import holmes.files.io.TexExporter;
+import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.elements.ElementLocation;
 import holmes.petrinet.elements.MetaNode;
 import holmes.petrinet.elements.Node;
@@ -687,11 +688,27 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 * Czyszczenie modułów
 	 */
 	public void resetModuls(){
-		windowsComp = new HolmesComparisonModule();
-		windowsBranch = new HolmesBranchVerticesPrototype();
-		windowsGraphlet = new HolmesGraphlets();
-		windowsDeco = new HolmesDecomposition();
+		closeDecompositionWindows();
 		windowsKnockout = new HolmesKnockout();
+	}
+
+	/** Stare okna PN nie mogą operować na nowym projekcie. Nowe powstaną na żądanie. */
+	void closeDecompositionWindows() {
+		if (!SwingUtilities.isEventDispatchThread()) {
+			SwingUtilities.invokeLater(this::closeDecompositionWindows);
+			return;
+		}
+		for (JFrame window : new JFrame[]{windowsDeco, windowsBranch, windowsComp,
+				windowsGraphlet, windowReduction, labelComparison}) {
+			if (window != null)
+				window.dispose();
+		}
+		windowsDeco = null;
+		windowsBranch = null;
+		windowsComp = null;
+		windowsGraphlet = null;
+		windowReduction = null;
+		labelComparison = null;
 	}
 
 	/**
@@ -1353,11 +1370,32 @@ public class GUIManager extends JPanel implements ComponentListener {
 		}
 	}
 
+	private boolean xtpnDecompositionBlocked() {
+		PetriNet net = getWorkspace().getProject();
+		return GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN
+				|| net.getProjectType() == PetriNet.GlobalNetType.XTPN || net.checkIfXTPNpresent();
+	}
+
+	/** Wspólna bramka dla menu, skrótów i wywołań z innych modułów. */
+	private void showDecompositionTool(Runnable open) {
+		if (!SwingUtilities.isEventDispatchThread()) {
+			SwingUtilities.invokeLater(() -> showDecompositionTool(open));
+			return;
+		}
+		if (xtpnDecompositionBlocked()) {
+			closeDecompositionWindows();
+			JOptionPane.showMessageDialog(getFrame(), lang.getText("SM4_decompositionBlocked"),
+					lang.getText("DM_menuAnalysisNetDeco"), JOptionPane.INFORMATION_MESSAGE);
+			return;
+		}
+		open.run();
+	}
+
 	/**
 	 * Metoda tworzy nowe okno analizatora dekompozycji.
 	 */
 	public void createDecompositionWindow() {
-		if(windowsDeco == null) {
+		if (windowsDeco == null && !xtpnDecompositionBlocked()) {
 			windowsDeco = new HolmesDecomposition();
 		}
 	}
@@ -1366,7 +1404,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 * Metoda tworzy nowe okno analizatora graphletów.
 	 */
 	public void createGraphletsWindow() {
-		if(windowsGraphlet == null) {
+		if (windowsGraphlet == null && !xtpnDecompositionBlocked()) {
 			windowsGraphlet = new HolmesGraphlets();
 		}
 	}
@@ -1375,7 +1413,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 * Metoda tworzy nowe okno porównywania z użyciem Labeli.
 	 */
 	public void createLabelComparisonWindow() {
-		if(labelComparison == null) {
+		if (labelComparison == null && !xtpnDecompositionBlocked()) {
 			labelComparison = new HolmesLabelComparison();
 		}
 	}
@@ -1384,7 +1422,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 * Metoda tworzy prototypowe okno dla branchowych wierzchołków.
 	 */
 	public void createBranchWindow() {
-		if(windowsBranch == null) {
+		if (windowsBranch == null && !xtpnDecompositionBlocked()) {
 			windowsBranch = new HolmesBranchVerticesPrototype();
 		}
 	}
@@ -1393,7 +1431,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 * Metoda tworzy prototypowe okno porównywarki sieci.
 	 */
 	public void createComparisonnWindow() {
-		if(windowsComp == null) {
+		if (windowsComp == null && !xtpnDecompositionBlocked()) {
 			windowsComp = new HolmesComparisonModule();
 		}
 	}
@@ -1402,7 +1440,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 * Metoda tworzy prototypowe okno do redukcji sieci.
 	 */
 	public void createReductionWindow() {
-		if(windowReduction == null) {
+		if (windowReduction == null && !xtpnDecompositionBlocked()) {
 			windowReduction = new HolmesReductionPrototype();
 		}
 	}
@@ -1418,39 +1456,45 @@ public class GUIManager extends JPanel implements ComponentListener {
 	}
 
 	public void showDecoWindow() {
-		if(windowsDeco != null) {
+		showDecompositionTool(() -> {
+			createDecompositionWindow();
 			windowsDeco.setVisible(true);
-		}
+		});
 	}
 
 	public void showGraphletsWindow() {
-		if(windowsGraphlet != null) {
+		showDecompositionTool(() -> {
+			createGraphletsWindow();
 			windowsGraphlet.setVisible(true);
-		}
+		});
 	}
 
 	public void showReductionsWindow() {
-		if(windowReduction != null) {
+		showDecompositionTool(() -> {
+			createReductionWindow();
 			windowReduction.setVisible(true);
-		}
+		});
 	}
 
 	public void showBranchWindow() {
-		if(windowsBranch != null) {
+		showDecompositionTool(() -> {
+			createBranchWindow();
 			windowsBranch.setVisible(true);
-		}
+		});
 	}
 
 	public void showCompWindow() {
-		if(windowsComp != null) {
+		showDecompositionTool(() -> {
+			createComparisonnWindow();
 			windowsComp.setVisible(true);
-		}
+		});
 	}
 
 	public void showLabelCompWindow() {
-		if(labelComparison != null) {
+		showDecompositionTool(() -> {
+			createLabelComparisonWindow();
 			labelComparison.setVisible(true);
-		}
+		});
 	}
 
 	/**

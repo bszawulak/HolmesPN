@@ -4,7 +4,7 @@ import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.petrinet.data.MultisetM;
 import holmes.petrinet.elements.*;
-import holmes.petrinet.functions.FunctionsTools;
+import holmes.petrinet.simulators.SimulationCopy;
 import holmes.petrinet.simulators.IRandomGenerator;
 import holmes.petrinet.simulators.QuickSimTools;
 import holmes.petrinet.simulators.SimulatorGlobals;
@@ -25,9 +25,13 @@ public class StateSimulatorXTPN implements Runnable {
     private SimulatorEngineXTPN engineXTPN;
     private SimulatorGlobals sg;
 
-    //wewnętrzne obiekty danych symulatora:
-    private ArrayList<TransitionXTPN> transitions = new ArrayList<>();
-    private ArrayList<PlaceXTPN> places = new ArrayList<>();
+    // Obiekty z rysunku są używane wyłącznie do identyfikacji wyników (np. kolorowania QuickSim).
+    private final ArrayList<TransitionXTPN> originalTransitions = new ArrayList<>();
+    private final ArrayList<PlaceXTPN> originalPlaces = new ArrayList<>();
+    final ArrayList<TransitionXTPN> transitions = new ArrayList<>();
+    final ArrayList<PlaceXTPN> places = new ArrayList<>();
+    private SimulatorGlobals engineOptions;
+    private boolean initialized;
 
     private MultisetM backupState_MultisetM = new MultisetM();
     ArrayList<ArrayList<SimulatorEngineXTPN.NextXTPNstep>> nextXTPNsteps;
@@ -64,6 +68,20 @@ public class StateSimulatorXTPN implements Runnable {
         public double active = 0;
         public double producing = 0;
         public double fired = 0;
+
+        void addStatus(double status) {
+            if (status == 3) fired++;
+            else if (status == 2) producing++;
+            else if (status == 1) active++;
+            else inactive++;
+        }
+
+        void normalize(int samples) {
+            inactive /= samples;
+            active /= samples;
+            producing /= samples;
+            fired /= samples;
+        }
     }
 
     /**
@@ -73,36 +91,64 @@ public class StateSimulatorXTPN implements Runnable {
      * @return (<b>boolean</b>) - true, jeśli wszystko się udało.
      */
     public boolean initiateSim(SimulatorGlobals ownSettings) {
+        readyToSimulate = initialized = false;
+        terminate = false;
         transitions.clear();
-        for (Transition trans : overlord.getWorkspace().getProject().getTransitions()) {
-            if (!(trans instanceof TransitionXTPN)) {
-                transitions.clear();
-                overlord.log(lang.getText("LOGentry00401"), "error", true);
+        places.clear();
+        originalTransitions.clear();
+        originalPlaces.clear();
+        var project = overlord.getWorkspace().getProject();
+        String problem = project.accessStatesManager().captureProblem(true);
+        if (!problem.isEmpty()) {
+            overlord.log(problem, "error", true);
+            return false;
+        }
+        var copy = new SimulationCopy();
+        for (Place place : project.getPlaces()) {
+            if (!(place instanceof PlaceXTPN source))
                 return false;
-            }
-            transitions.add((TransitionXTPN) trans);
+            var target = new PlaceXTPN(source.getID(), copy.locations(source), source.getName(),
+                    source.getComment(), source.getTokensNumber());
+            target.setGammaModeStatus(source.isGammaModeActive());
+            target.setGammaMinValue(source.getGammaMinValue(), true);
+            target.setGammaMaxValue(source.getGammaMaxValue(), true);
+            var ages = source.copyMultiset();
+            ages.sort(java.util.Collections.reverseOrder());
+            target.replaceMultiset(ages);
+            originalPlaces.add(source);
+            places.add(target);
         }
-        for (Place place : overlord.getWorkspace().getProject().getPlaces()) {
-            if (!(place instanceof PlaceXTPN)) {
-                transitions.clear();
-                overlord.log(lang.getText("LOGentry00402"), "error", true);
+        for (Transition transition : project.getTransitions()) {
+            if (!(transition instanceof TransitionXTPN source))
                 return false;
-            }
-            places.add((PlaceXTPN) place);
+            // P-stan z rysunku, parametry i tryby z sieci. Zegary i zwroty READARC startują od zera.
+            var target = new TransitionXTPN(source.getID(), copy.locations(source), source.getName(), source.getComment());
+            target.setAlphaMinValue(source.getAlphaMinValue(), true);
+            target.setAlphaMaxValue(source.getAlphaMaxValue(), true);
+            target.setBetaMinValue(source.getBetaMinValue(), true);
+            target.setBetaMaxValue(source.getBetaMaxValue(), true);
+            target.setAlphaModeStatus(source.isAlphaModeActive());
+            target.setBetaModeStatus(source.isBetaModeActive());
+            target.setImmediateStatusXTPN(source.isImmediateXTPN());
+            target.setMassActionKineticsXTPNstatus(source.isMassActionKineticsActiveXTPN());
+            originalTransitions.add(source);
+            transitions.add(target);
         }
+        if (transitions.isEmpty() || places.isEmpty())
+            return false;
+        copy.connect(originalTransitions);
+        sg = ownSettings.copy();
+        engineOptions = overlord.simSettings.copy();
+        engineXTPN.setEngine(sg.getNetType(), transitions, places, engineOptions);
+        initialized = true;
+        restartEngine();
+        return true;
+    }
 
-        if (transitions == null || places == null) {
-            readyToSimulate = false;
-            return readyToSimulate;
-        }
-        if(transitions.isEmpty() || places.isEmpty()) {
-            readyToSimulate = false;
-            return readyToSimulate;
-        }
-
-        engineXTPN.setEngine(ownSettings.getNetType(), transitions, places);
-        readyToSimulate = true;
-        return readyToSimulate;
+    // Testy HX sterują wyłącznie silnikiem badanej serii.
+    void configureReadArcs(boolean preserveAge, boolean dontTake) {
+        engineOptions.setXTPNreadArcPreserveTokensLifetime(preserveAge);
+        engineOptions.setXTPNreadArcDontTakeTokens(dontTake);
     }
 
     public void restartEngine() {
@@ -110,7 +156,7 @@ public class StateSimulatorXTPN implements Runnable {
         simStepsCounter = 0;
         simTimeCounter = 0.0;
         simLastTimeChange = 0.0;
-        readyToSimulate = true;
+        readyToSimulate = initialized;
     }
 
     public IRandomGenerator getRandomGenerator() {
@@ -124,44 +170,30 @@ public class StateSimulatorXTPN implements Runnable {
      */
     public void setThreadDetails(int simulationType, Object... blackBox) {
         this.simulationType = simulationType;
-        if (simulationType == 1) { //qSim
-            this.quickSim = (QuickSimTools) blackBox[0];
-            this.sg = (SimulatorGlobals) blackBox[1];
-            this.progressBar = (JProgressBar) blackBox[2];
-        } else if (simulationType == 2) { //qSim + repetitions
-            this.quickSim = (QuickSimTools) blackBox[0];
-            this.sg = (SimulatorGlobals) blackBox[1];
-            this.progressBar = (JProgressBar) blackBox[2];
-        } else if (simulationType == 3) { //qSim + repetitions + knockout
-            this.quickSim = (QuickSimTools) blackBox[0];
-            this.sg = (SimulatorGlobals) blackBox[1];
-            this.progressBar = (JProgressBar) blackBox[2];
-        } else if (simulationType == 4) { //qSim + repetitions + knockout
-            this.boss = (HolmesSimXTPN) blackBox[0];
-            this.sg = (SimulatorGlobals) blackBox[1];
-            this.progressBar = (JProgressBar) blackBox[2];
-        }
+        if (simulationType == 4)
+            boss = (HolmesSimXTPN) blackBox[0];
+        else
+            quickSim = (QuickSimTools) blackBox[0];
+        sg = ((SimulatorGlobals) blackBox[1]).copy();
+        progressBar = (JProgressBar) blackBox[2];
     }
 
     /**
      * Uruchamiania zdalnie, zakłada, że wszystko co potrzebne zostało już ustawione za pomocą setThreadDetails(...)
      */
     public void run() {
-        this.terminate = false;
-        if (simulationType == 1) { //qSim
-            StateSimDataContainer result = quickSimGatherData();
-            quickSim.finishedStatsDataXTPN(result, transitions, places);
-        } else if (simulationType == 2) { //qSim + repetitions
-            StateSimDataContainer result = quickSimGatherDataRepetitions(false, 0);
-            quickSim.finishedStatsDataXTPN(result, transitions, places);
-        } else if (simulationType == 3) { //qSim + repetitions + knockout
-            ArrayList<StateSimDataContainer> result = quickSimKnockout();
-            quickSim.finishedStatsDataXTPN_Knockout(result, transitions, places);
-        } else if (simulationType == 4) { //state simulator XTPN
-            StateSimDataContainer result = simulateNet();
-            boss.completeSimulationProcedures_Mk1(result);
+        // Stop może nadejść między start() wątku a wejściem do run().
+        if (simulationType == 4) {
+            boss.completeSimulationProcedures_Mk1(simulateNet());
+        } else if (simulationType == 3) {
+            var results = quickSimKnockout();
+            if (!terminate)
+                quickSim.finishedStatsDataXTPN_Knockout(results, originalTransitions, originalPlaces);
+        } else if (simulationType == 1 || simulationType == 2) {
+            var result = simulationType == 1 ? quickSimGatherData() : quickSimGatherDataRepetitions(false, 0);
+            if (!terminate)
+                quickSim.finishedStatsDataXTPN(result, originalTransitions, originalPlaces);
         }
-        this.terminate = false;
     }
 
     /**
@@ -170,8 +202,6 @@ public class StateSimulatorXTPN implements Runnable {
      */
     public void setCancelStatus(boolean status) {
         this.terminate = status;
-        if (status)
-            readyToSimulate = false;
     }
 
     /**
@@ -187,18 +217,8 @@ public class StateSimulatorXTPN implements Runnable {
 
         nextXTPNsteps = engineXTPN.nextStep();
         infoNode = nextXTPNsteps.get(6).get(0);
-        if (infoNode.changeType == 0) {
-            terminate = true;
-        } else if (infoNode.timeToChange == 0 && engineXTPN.noTimeProgress()
-                && sg.isTimeSimulation_XTPN()) {
-            // Dla czasowych metod pomocniczych, które nie przechodzą przez serię.
-            terminate = true;
-            overlord.log("xTPN: 10000 kolejnych kroków bez upływu czasu. Wynik częściowy.", "error", true);
-        }
-
         engineXTPN.updateNetTime(infoNode.timeToChange);
         simStepsCounter++;
-        double oldTIme = simTimeCounter;
         simTimeCounter += infoNode.timeToChange;
 
         consumingTokensTransitionsXTPN = engineXTPN.returnConsumingTransXTPNVector(nextXTPNsteps);
@@ -298,12 +318,6 @@ public class StateSimulatorXTPN implements Runnable {
         for (PlaceXTPN place : places) {
             if (place.isGammaModeActive()) {
                 placesTokensVector.add((double) place.accessMultiset().size());
-
-                if(place.accessMultiset().size() > 990) {
-                    int x=111;
-                    int y = 2;
-                    x=3;
-                }
             } else {
                 placesTokensVector.add((double) place.getTokensNumber());
             }
@@ -350,6 +364,7 @@ public class StateSimulatorXTPN implements Runnable {
         }
         engineXTPN.resetStep();
         for (TransitionXTPN trans : transitions) {
+            trans.setLaunching(false);
             trans.resetTimeVariables_xTPN();
             trans.simHistoryXTPN.resetSimVariables_XTPN();
             trans.simHistoryXTPN.cleanHistoryVectors();
@@ -363,10 +378,9 @@ public class StateSimulatorXTPN implements Runnable {
         for (int placeIndex = 0; placeIndex < places.size(); placeIndex++) {
             PlaceXTPN place = places.get(placeIndex);
             if (backupState_MultisetM.isPlaceStoredAsGammaActive(placeIndex)) {
-                place.setGammaModeStatus(true);
                 place.replaceMultiset(new ArrayList<>(backupState_MultisetM.accessMultiset_K(placeIndex)));
                 place.setTokensNumber(backupState_MultisetM.accessMultiset_K(placeIndex).size());
-            } else { //jeśli w managerze miejsce jest przechowywane jako klasyczne
+            } else {
                 place.setGammaModeStatus(false);
                 place.accessMultiset().clear();
                 double tokensNo = backupState_MultisetM.accessMultiset_K(placeIndex).get(0);
@@ -375,6 +389,7 @@ public class StateSimulatorXTPN implements Runnable {
         }
         engineXTPN.resetStep();
         for (TransitionXTPN trans : transitions) {
+            trans.setLaunching(false);
             trans.resetTimeVariables_xTPN();
             trans.simHistoryXTPN.resetSimVariables_XTPN();
             trans.simHistoryXTPN.cleanHistoryVectors();
@@ -390,190 +405,52 @@ public class StateSimulatorXTPN implements Runnable {
      * zawiera informację o czasie wykonania kroku.
      */
     public ArrayList<ArrayList<Double>> simulateNetSinglePlace(SimulatorGlobals ownSettings, PlaceXTPN place, int repetitions) {
-
-        ArrayList<Double> tokensNumber = new ArrayList<>();
-        ArrayList<Double> timeVector = new ArrayList<>();
-
-        if (!readyToSimulate) {
-            JOptionPane.showMessageDialog(null, lang.getText("SSXTPN_entry001"),
-                    lang.getText("problem"), JOptionPane.ERROR_MESSAGE);
+        int index = originalPlaces.indexOf(place);
+        if (index < 0 || !readyToSimulate)
             return null;
-        }
-        createBackupState(); //zapis p-stanu
-
-        for (TransitionXTPN trans : transitions) {
-            trans.simHistoryXTPN.storeHistory = false;
-        }
-
-        for(int rep=0; rep<repetitions; rep++) {
-            for (int i = 0; i < ownSettings.getSimSteps_XTPN(); i++) {
-                if (terminate)
-                    break;
-
-                processSimStep();
-                if(rep == 0) {
-                    if (place.isGammaModeActive()) {
-                        tokensNumber.add((double) place.accessMultiset().size() / repetitions);
-                    } else {
-                        tokensNumber.add((double) place.getTokensNumber() / repetitions);
-                    }
-                    timeVector.add(simTimeCounter / repetitions);
-                } else {
-                    if (place.isGammaModeActive()) {
-                        tokensNumber.set(i,  tokensNumber.get(i) + (place.accessMultiset().size() / repetitions) );
-                    } else {
-                        tokensNumber.set(i,  tokensNumber.get(i) + (place.getTokensNumber() / repetitions) );
-                    }
-                    timeVector.set(i,  timeVector.get(i) + (simTimeCounter / repetitions) );
-                }
-            }
-            restoreInternalMarkingZero(); //restore p-state
-            restartEngine();
-        }
-
-        ArrayList<ArrayList<Double>> resultVectors = new ArrayList<>();
-        resultVectors.add(tokensNumber);
-        resultVectors.add(timeVector);
-
-        readyToSimulate = false;
-        return resultVectors;
+        var series = series(ownSettings, repetitions);
+        series.observe(places.get(index));
+        var data = collect(series, ownSettings.isTimeSimulation_XTPN());
+        var result = new ArrayList<ArrayList<Double>>();
+        result.add(series.nodeValues);
+        result.add(data.avgTimeForStep);
+        return result;
     }
 
-    /**
-     * Metoda symuluje podaną liczbę kroków sieci Petriego dla i sprawdza wybraną tranzycję.
-     * @param ownSettings (<b>SimulatorGlobals</b>) ważne informacje: czy symulacja po czasie czy po krokach, ile kroków, ile czasu?
-     * @param transition (<b>TransitionXTPN</b>) wybrana tranzycja do testowania.
-     * @param repetitions (<b>int</b>) liczba powtórzeń.
-     * @return (<b>ArrayList[ArrayList[Double]]</b>) - trzy wektory, pierwszy zawiera status tranzycji (0 - nieaktywna,
-     * 1 - aktywna, 2 - produkuje, 3 - WYprodukowuje tokeny (w danym momencie), drugi zawiera czas statusu, trzeci
-     * to numer kroku dla statusu.
-     */
-    public ArrayList<ArrayList<Double>> simulateNetSingleTransition(SimulatorGlobals ownSettings
-            , TransitionXTPN transition, int repetitions) {
+    public record TransitionChart(ArrayList<TransitionStepStats> points, ArrayList<Double> times,
+                                  ArrayList<Double> statistics) {}
 
-        ArrayList<Double> statusVector = new ArrayList<>();
-        ArrayList<Double> timeVector = new ArrayList<>();
-
-        //statsVector.addAll(Arrays.asList(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
-        ArrayList<Double> statsVector = new ArrayList<>(Arrays.asList(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
-
-        if (!readyToSimulate) {
-            JOptionPane.showMessageDialog(null, lang.getText("SSXTPN_entry001"),
-                    lang.getText("problem"), JOptionPane.ERROR_MESSAGE);
+    public TransitionChart simulateNetSingleTransition(SimulatorGlobals ownSettings,
+                                                      TransitionXTPN transition, int repetitions) {
+        int index = originalTransitions.indexOf(transition);
+        if (index < 0 || !readyToSimulate)
             return null;
-        }
-        createBackupState(); //zapis p-stanu
-
-        transition.simHistoryXTPN.storeHistory = true;
-
-        for(int rep=0; rep<repetitions; rep++) {
-            for (int step = 0; step < ownSettings.getSimSteps_XTPN(); step++) {
-                if (terminate)
-                    break;
-
-                processSimStep();
-
-                if(rep == 0) {
-                    statusVector.add(transition.simHistoryXTPN.statesHistory.get(step) / repetitions);
-                    timeVector.add(simTimeCounter / repetitions);
-
-                    statsVector.set(0, (double) ownSettings.getSimSteps_XTPN() / (double) repetitions );
-                    statsVector.set(1, simTimeCounter / (double) repetitions );
-                    statsVector.set(2, (double) transition.simHistoryXTPN.simInactiveState / (double) repetitions );
-                    statsVector.set(3, (double) transition.simHistoryXTPN.simActiveState / (double) repetitions );
-                    statsVector.set(4, (double) transition.simHistoryXTPN.simProductionState / (double) repetitions );
-                    statsVector.set(5, (double) transition.simHistoryXTPN.simFiredState / (double) repetitions );
-                    statsVector.set(6, transition.simHistoryXTPN.simInactiveTime / (double) repetitions );
-                    statsVector.set(7, transition.simHistoryXTPN.simActiveTime / (double) repetitions );
-                    statsVector.set(8, transition.simHistoryXTPN.simProductionTime / (double) repetitions );
-                } else {
-                    statusVector.set(step, statusVector.get(step) + transition.simHistoryXTPN.statesHistory.get(step) / repetitions);
-                    timeVector.set(step, timeVector.get(step) + simTimeCounter / repetitions);
-
-                    statsVector.set(0, statsVector.get(0) + (double) ownSettings.getSimSteps_XTPN() / (double) repetitions );
-                    statsVector.set(1, statsVector.get(1) + simTimeCounter / (double) repetitions );
-                    statsVector.set(2, statsVector.get(2) + (double) transition.simHistoryXTPN.simInactiveState / (double) repetitions );
-                    statsVector.set(3, statsVector.get(3) + (double) transition.simHistoryXTPN.simActiveState / (double) repetitions );
-                    statsVector.set(4, statsVector.get(4) + (double) transition.simHistoryXTPN.simProductionState / (double) repetitions );
-                    statsVector.set(5, statsVector.get(5) + (double) transition.simHistoryXTPN.simFiredState / (double) repetitions );
-                    statsVector.set(6, statsVector.get(6) + transition.simHistoryXTPN.simInactiveTime / (double) repetitions );
-                    statsVector.set(7, statsVector.get(7) + transition.simHistoryXTPN.simActiveTime / (double) repetitions );
-                    statsVector.set(8, statsVector.get(8) + transition.simHistoryXTPN.simProductionTime / (double) repetitions );
-                }
-            }
-
-            restoreInternalMarkingZero(); //restore p-state
-            restartEngine();
-            transition.simHistoryXTPN.storeHistory = true;
-        }
-
-        ArrayList<ArrayList<Double>> resultVectors = new ArrayList<>();
-        resultVectors.add(statusVector);
-        resultVectors.add(timeVector);
-        resultVectors.add(statsVector);
-
-        readyToSimulate = false;
-        return resultVectors;
+        var series = series(ownSettings, repetitions);
+        series.observe(transitions.get(index));
+        var data = collect(series, ownSettings.isTimeSimulation_XTPN());
+        return new TransitionChart(series.nodeStates, data.avgTimeForStep, transitionStats(data, index));
     }
 
-    /**
-     * Metoda symuluje podaną liczbę kroków sieci Petriego dla i zwraca statystyki dla wybranej tranzycji.
-     * @param ownSettings (<b>SimulatorGlobals</b>) ważne informacje: czy symulacja po czasie czy po krokach, ile kroków, ile czasu?
-     * @param transition  (<b>TransitionXTPN</b>) wybrana tranzycja do testowania.
-     * @return (<b>ArrayList[Double] </b>) - wektor danych zebranych w symulacji
-     */
     public ArrayList<Double> simulateNetSingleTransitionStatistics(SimulatorGlobals ownSettings, TransitionXTPN transition) {
-        ArrayList<Double> dataVector = new ArrayList<>();
-        if (!readyToSimulate) {
-            JOptionPane.showMessageDialog(null, lang.getText("SSXTPN_entry001"),
-                    lang.getText("problem"), JOptionPane.ERROR_MESSAGE);
-            return dataVector;
-        }
-        createBackupState(); //zapis p-stanu
+        return simulateNetSingleTransitionStatistics(ownSettings, transition, 1);
+    }
 
-        for (TransitionXTPN trans : transitions) {
-            trans.simHistoryXTPN.storeHistory = false;
-        }
+    public ArrayList<Double> simulateNetSingleTransitionStatistics(SimulatorGlobals ownSettings,
+                                                                  TransitionXTPN transition, int repetitions) {
+        int index = originalTransitions.indexOf(transition);
+        if (index < 0 || !readyToSimulate)
+            return new ArrayList<>();
+        var series = series(ownSettings, repetitions);
+        series.summary(0, 100);
+        return transitionStats(collect(series, ownSettings.isTimeSimulation_XTPN()), index);
+    }
 
-        int step = 0;
-        if (ownSettings.isTimeSimulation_XTPN()) {
-            while (simTimeCounter < ownSettings.getSimTime_XTPN()) {
-                if (engineXTPN.noTimeProgress()) {
-                    overlord.log("xTPN: 10000 kolejnych kroków bez upływu czasu. Wynik częściowy.", "error", true);
-                    break;
-                }
-                if (terminate)
-                    break;
-                processSimStep();
-                step++;
-            }
-        } else {
-            for (step = 0; step < ownSettings.getSimSteps_XTPN(); step++) {
-                if (terminate)
-                    break;
-                processSimStep();
-            }
-        }
-
-        for (TransitionXTPN trans : transitions) {
-            if (!trans.equals(transition))
-                continue;
-
-            dataVector.add((double) step);
-            dataVector.add(simTimeCounter);
-            dataVector.add((double) trans.simHistoryXTPN.simInactiveState);
-            dataVector.add((double) trans.simHistoryXTPN.simActiveState);
-            dataVector.add((double) trans.simHistoryXTPN.simProductionState);
-            dataVector.add((double) trans.simHistoryXTPN.simFiredState);
-            dataVector.add(trans.simHistoryXTPN.simInactiveTime);
-            dataVector.add(trans.simHistoryXTPN.simActiveTime);
-            dataVector.add(trans.simHistoryXTPN.simProductionTime);
-            break;
-        }
-
-        readyToSimulate = false;
-        restoreInternalMarkingZero(); //restore p-state
-        return dataVector;
+    private ArrayList<Double> transitionStats(StateSimDataContainer data, int index) {
+        var stats = new ArrayList<Double>();
+        stats.add(data.simSteps);
+        stats.add(data.simTime);
+        stats.addAll(data.transitionsStatistics.get(index));
+        return stats;
     }
 
 
@@ -596,20 +473,23 @@ public class StateSimulatorXTPN implements Runnable {
     }
     
     private StateSimDataContainer simulateSeries(boolean byTime) {
-        StateSimDataContainer resMatrix = new StateSimDataContainer();
-        if (!readyToSimulate) {
-            JOptionPane.showMessageDialog(null, lang.getText("SSXTPN_entry001"),
-                    lang.getText("problem"), JOptionPane.ERROR_MESSAGE);
-            return resMatrix;
-        }
+        return collect(series(sg, sg.getSimRepetitions_XTPN()), byTime);
+    }
 
-        createBackupState(); //zapis p-stanu
+    private XTPNStateSeries series(SimulatorGlobals settings, int repetitions) {
+        if (!readyToSimulate)
+            throw new IllegalStateException(lang.getText("SSXTPN_entry001"));
+        SimulatorGlobals options = settings.copy();
+        options.setSimRepetitions_XTPN(repetitions);
+        return new XTPNStateSeries(this, engineXTPN, options, transitions, places, () -> terminate);
+    }
+
+    private StateSimDataContainer collect(XTPNStateSeries series, boolean byTime) {
+        createBackupState();
         try {
-            return new XTPNStateSeries(this, engineXTPN, sg, transitions, places,
-                    () -> !readyToSimulate).simulate(byTime);
+            return series.simulate(byTime);
         } finally {
             readyToSimulate = false;
-            terminate = false;
             restoreInternalMarkingZero();
         }
     }
@@ -1115,331 +995,45 @@ public class StateSimulatorXTPN implements Runnable {
     //****************************************     XTPN     *********************************************************
     //***************************************************************************************************************
 
-    /**
-     * Metoda używana przez moduł quickSim, zbiera dane o średniej liczbie uruchomień tranzycji oraz tokenach
-     * w miejscach. Powtarza symulacje maksymalnie 20 razy.
-     * @return QuickSimMatrix - macierz wektorów danych
-     */
+    /** Ta sama semantyka kroków i horyzontu jak w State, bez macierzy historii. */
     public StateSimDataContainer quickSimGatherData() {
-        StateSimDataContainer resMatrix = new StateSimDataContainer();
-        Date dateStart = new Date();
-        resMatrix.simReps = 0;
-
-        if (!readyToSimulate) {
-            JOptionPane.showMessageDialog(null, lang.getText("SSXTPN_entry001"),
-                    lang.getText("problem"), JOptionPane.ERROR_MESSAGE);
-            return resMatrix;
-        }
-        createBackupState(); //zapis p-stanu
-        int step = 0;
-
-        ArrayList<Double> tokensAvg = new ArrayList<>();
-        for (PlaceXTPN ignored : places) {
-            tokensAvg.add(0.0);
-        }
-
-        if (sg.isTimeSimulation_XTPN()) {
-            progressBar.setValue(0);
-            progressBar.setMaximum((int) sg.getSimTime_XTPN());
-
-            int tenth = (int) (sg.getSimTime_XTPN() / 10);
-
-            while (simTimeCounter < sg.getSimTime_XTPN()) {
-                if (terminate)
-                    break;
-
-                ArrayList<ArrayList<Double>> placesStatusVectors = processSimStep();
-                for (int pID = 0; pID < placesStatusVectors.get(0).size(); pID++) { //policz sumę tokenów
-                    tokensAvg.set(pID, tokensAvg.get(pID) + placesStatusVectors.get(0).get(pID));
-                }
-
-                if ((int) simTimeCounter % tenth == 0) {
-                    progressBar.setValue((int) simTimeCounter);
-                    progressBar.update(progressBar.getGraphics());
-                }
-
-                step++;
-            }
-            progressBar.setValue((int) sg.getSimTime_XTPN());
-            progressBar.update(progressBar.getGraphics());
-            /*
-            SwingUtilities.invokeLater(new Runnable() {
-                public void run() {
-                    progressBar.setValue((int) sg.getSimTime_XTPN());
-                    progressBar.update(progressBar.getGraphics());
-                }
-            });*/
-            
-            resMatrix.simSteps = step;
-        } else {
-            progressBar.setValue(0);
-            progressBar.setMaximum((int) sg.getSimSteps_XTPN() - 1);
-            int tenth = (int) sg.getSimSteps_XTPN() / 10;
-
-            for (step = 0; step < sg.getSimSteps_XTPN(); step++) {
-                if (terminate)
-                    break;
-
-                ArrayList<ArrayList<Double>> placesStatusVectors = processSimStep();
-                //resMatrix.placesTokensDataMatrix.add(placesStatusVectors.get(0));
-                //resMatrix.placesTimeDataVector.add(placesStatusVectors.get(1).get(0)); //ten sam czas dla każdego
-
-                for (int pID = 0; pID < placesStatusVectors.get(0).size(); pID++) { //policz sumę tokenów
-                    tokensAvg.set(pID, tokensAvg.get(pID) + placesStatusVectors.get(0).get(pID));
-                }
-
-                if (step % tenth == 0) {
-                    progressBar.setValue(step);
-                    progressBar.update(progressBar.getGraphics());
-                    /*
-                    pBarProgress = step;
-                    SwingUtilities.invokeLater(new Runnable() {
-                        public void run() {
-                            progressBar.setValue(pBarProgress);
-                            progressBar.update(progressBar.getGraphics());
-                        }
-                    });*/
-                }
-            }
-            
-            progressBar.setValue((int) sg.getSimSteps_XTPN() - 1);
-            progressBar.update(progressBar.getGraphics());
-            /*
-            SwingUtilities.invokeLater(new Runnable() {
-                public void run() {
-                    progressBar.setValue((int) sg.getSimSteps_XTPN() - 1);
-                    progressBar.update(progressBar.getGraphics());
-                }
-            });*/
-            resMatrix.simSteps = sg.getSimSteps_XTPN();
-        }
-        resMatrix.simTime = simTimeCounter;
-
-        for (int pID = 0; pID < tokensAvg.size(); pID++) { //uśrednij sumę tokenów po krokach symulacji
-            double avg = tokensAvg.get(pID) / step;
-            tokensAvg.set(pID, avg);
-        }
-        resMatrix.avgTokens = tokensAvg;
-
-        //STATYSTYKI TRANZYCJI:
-        for (TransitionXTPN trans : transitions) {
-            ArrayList<Double> dataVector = new ArrayList<>();
-            dataVector.add((double) trans.simHistoryXTPN.simInactiveState);
-            dataVector.add((double) trans.simHistoryXTPN.simActiveState);
-            dataVector.add((double) trans.simHistoryXTPN.simProductionState);
-            dataVector.add((double) trans.simHistoryXTPN.simFiredState);
-            dataVector.add(trans.simHistoryXTPN.simInactiveTime);
-            dataVector.add(trans.simHistoryXTPN.simActiveTime);
-            dataVector.add(trans.simHistoryXTPN.simProductionTime);
-            resMatrix.transitionsStatistics.add(dataVector);
-        }
-
-        Date dateEnd = new Date();
-        resMatrix.compTime = dateEnd.getTime() - dateStart.getTime();
-
-        readyToSimulate = false;
-        restoreInternalMarkingZero(); //restore p-state
-        return resMatrix;
+        return quickSeries(1, 0, 100);
     }
 
-    /**
-     * Metoda używana przez moduł quickSim, zbiera dane o średniej liczbie uruchomień tranzycji oraz tokenach
-     * w miejscach. Powtarza symulacje maksymalnie 20 razy.
-     * @return QuickSimMatrix - macierz wektorów danych
-     */
     public StateSimDataContainer quickSimGatherDataRepetitions(boolean knockoutSubSim, int startingProgress) {
-        StateSimDataContainer resMatrix = new StateSimDataContainer();
-        Date dateStart = new Date();
-
-        if (!readyToSimulate) {
-            JOptionPane.showMessageDialog(null, lang.getText("SSXTPN_entry001"),
-                    lang.getText("problem"), JOptionPane.ERROR_MESSAGE);
-            return resMatrix;
-        }
-        createBackupState(); //zapis p-stanu
-
-        //liczba powtórzeń symulacji:
-        int repetitionsValue = sg.getSimRepetitions_XTPN();
-
-        //inicjalizacja wektora tokenów miejsc
-        ArrayList<Double> tokensAvg = new ArrayList<>();
-        ArrayList<Double> tokensAvgFinal = new ArrayList<>();
-        for (PlaceXTPN ignored : places) {
-            tokensAvg.add(0.0);
-            tokensAvgFinal.add(0.0);
-        }
-
-        ArrayList<ArrayList<Double>> transStatsFinal = new ArrayList<>();
-        for (TransitionXTPN ignored : transitions) {
-            transStatsFinal.add(new ArrayList<>(Arrays.asList(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)));
-        }
-
-        if(!knockoutSubSim) { //jeśli to symulacja dla obliczenia ref/knockout set, zignoruj inicjalizację progressBar
-            progressBar.setValue(0);
-            progressBar.setMaximum(repetitionsValue * 10);
-        }
-
-        int progress = startingProgress;
-        resMatrix.simReps = repetitionsValue;
-
-        for (int rep = 0; rep < repetitionsValue; rep++) {
-            int step = 0;
-            if (sg.isTimeSimulation_XTPN()) {
-                int tenth = ((int) sg.getSimTime_XTPN()) / 10;
-                int counter = 1;
-                while (simTimeCounter < sg.getSimTime_XTPN()) {
-                    if (terminate)
-                        break;
-
-                    ArrayList<ArrayList<Double>> placesStatusVectors = processSimStep();
-
-                    for (int pID = 0; pID < placesStatusVectors.get(0).size(); pID++) { //policz sumę tokenów
-                        tokensAvg.set(pID, tokensAvg.get(pID) + placesStatusVectors.get(0).get(pID));
-                    }
-                    step++;
-
-                    if (((int) simTimeCounter) >= counter * tenth) {
-                        progressBar.setValue(progress++);
-                        progressBar.update(progressBar.getGraphics());
-                        /*
-                        pBarProgress = progress++;
-                        SwingUtilities.invokeLater(new Runnable() {
-                            public void run() {
-                                progressBar.setValue(pBarProgress);
-                                progressBar.update(progressBar.getGraphics());
-                            }
-                        });*/
-                        counter++;
-                    }
-
-                }
-                resMatrix.simSteps += step;
-            } else {
-                int tenth = (int) sg.getSimSteps_XTPN() / 10;
-                int maxUpdate = 0;
-                for (step = 0; step < sg.getSimSteps_XTPN(); step++) {
-                    if (terminate)
-                        break;
-
-                    ArrayList<ArrayList<Double>> placesStatusVectors = processSimStep();
-
-                    for (int pID = 0; pID < placesStatusVectors.get(0).size(); pID++) { //policz sumę tokenów
-                        tokensAvg.set(pID, tokensAvg.get(pID) + placesStatusVectors.get(0).get(pID));
-                    }
-
-                    if (step % tenth == 0 && maxUpdate < 10) {
-                        progressBar.setValue(progress++);
-                        progressBar.update(progressBar.getGraphics());
-                        /*
-                        pBarProgress = progress++;
-                        SwingUtilities.invokeLater(new Runnable() {
-                            public void run() {
-                                progressBar.setValue(pBarProgress);
-                                progressBar.update(progressBar.getGraphics());
-                            }
-                        });*/
-                        maxUpdate++;
-                    }
-                }
-                resMatrix.simSteps += sg.getSimSteps_XTPN();
-            }
-            //koniec jednego powtórzenia:
-            //uśrednianie liczby tokenów:
-            for (int pID = 0; pID < tokensAvg.size(); pID++) { //uśrednij sumę tokenów po krokach symulacji i dodaj do wektora wyników
-                double avg = tokensAvg.get(pID) / step;
-                tokensAvgFinal.set(pID, tokensAvgFinal.get(pID) + avg);
-                tokensAvg.set(pID, 0.0);
-            }
-
-            for (int tID = 0; tID < transitions.size(); tID++) {
-                transStatsFinal.get(tID).set(0, transStatsFinal.get(tID).get(0) + transitions.get(tID).simHistoryXTPN.simInactiveState);
-                transStatsFinal.get(tID).set(1, transStatsFinal.get(tID).get(1) + transitions.get(tID).simHistoryXTPN.simActiveState);
-                transStatsFinal.get(tID).set(2, transStatsFinal.get(tID).get(2) + transitions.get(tID).simHistoryXTPN.simProductionState);
-                transStatsFinal.get(tID).set(3, transStatsFinal.get(tID).get(3) + transitions.get(tID).simHistoryXTPN.simFiredState);
-                transStatsFinal.get(tID).set(4, transStatsFinal.get(tID).get(4) + transitions.get(tID).simHistoryXTPN.simInactiveTime);
-                transStatsFinal.get(tID).set(5, transStatsFinal.get(tID).get(5) + transitions.get(tID).simHistoryXTPN.simActiveTime);
-                transStatsFinal.get(tID).set(6, transStatsFinal.get(tID).get(6) + transitions.get(tID).simHistoryXTPN.simProductionTime);
-            }
-
-            resMatrix.simTime += simTimeCounter;
-            simTimeCounter = 0.0;
-            restoreInternalMarkingZero(); //restore p-state
-        }
-        resMatrix.simSteps /= repetitionsValue;
-        resMatrix.simTime /= repetitionsValue;
-
-        if(!knockoutSubSim) { //jeśli to symulacja dla obliczenia ref/knockout set, zignoruj inicjalizację progressBar
-            progressBar.setValue(repetitionsValue * 10);
-            progressBar.update(progressBar.getGraphics());
-            /*
-            SwingUtilities.invokeLater(new Runnable() {
-                public void run() {
-                    progressBar.setValue(repetitionsValue * 10);
-                    progressBar.update(progressBar.getGraphics());
-                }
-            });*/
-        }
-
-        for (int tID = 0; tID < transitions.size(); tID++) {
-            transStatsFinal.get(tID).set(0, transStatsFinal.get(tID).get(0) / repetitionsValue);
-            transStatsFinal.get(tID).set(1, transStatsFinal.get(tID).get(1) / repetitionsValue);
-            transStatsFinal.get(tID).set(2, transStatsFinal.get(tID).get(2) / repetitionsValue);
-            transStatsFinal.get(tID).set(3, transStatsFinal.get(tID).get(3) / repetitionsValue);
-            transStatsFinal.get(tID).set(4, transStatsFinal.get(tID).get(4) / repetitionsValue);
-            transStatsFinal.get(tID).set(5, transStatsFinal.get(tID).get(5) / repetitionsValue);
-            transStatsFinal.get(tID).set(6, transStatsFinal.get(tID).get(6) / repetitionsValue);
-        }
-        resMatrix.transitionsStatistics = transStatsFinal;
-
-        for (int pID = 0; pID < places.size(); pID++) {
-            tokensAvgFinal.set(pID, tokensAvgFinal.get(pID) / repetitionsValue);
-        }
-        resMatrix.avgTokens = tokensAvgFinal;
-
-        Date dateEnd = new Date();
-        resMatrix.compTime = dateEnd.getTime() - dateStart.getTime();
-
-        readyToSimulate = false;
-        restoreInternalMarkingZero(); //restore p-state
-        return resMatrix;
+        return quickSeries(sg.getSimRepetitions_XTPN(), knockoutSubSim && startingProgress > 0 ? 50 : 0,
+                knockoutSubSim ? 50 : 100);
     }
-    
+
+    private StateSimDataContainer quickSeries(int repetitions, int start, int span) {
+        var series = series(sg, repetitions);
+        series.summary(start, span);
+        return collect(series, sg.isTimeSimulation_XTPN());
+    }
+
     public ArrayList<StateSimDataContainer> quickSimKnockout() {
-        ArrayList<StateSimDataContainer> resultSets = new ArrayList<>();
+        var result = new ArrayList<StateSimDataContainer>();
+        var knockout = quickSeries(sg.getSimRepetitions_XTPN(), 0, 50);
+        if (terminate)
+            return result;
 
-        //liczba powtórzeń symulacji:
-        int repetitionsValue = sg.getSimRepetitions_XTPN();
-
-        progressBar.setValue(0);
-        progressBar.setMaximum(repetitionsValue * 10 * 2);
-
-        StateSimDataContainer knockoutSet = quickSimGatherDataRepetitions(true, 0);
-
-        restartEngine();
-        ArrayList<Boolean> disabledVector = new ArrayList<>();
-        for(TransitionXTPN trans : transitions) {
-            disabledVector.add(trans.isKnockedOut());
-            trans.setKnockout(false);
-        }
-
-        StateSimDataContainer referenceSet = quickSimGatherDataRepetitions(true, repetitionsValue * 10);
-
-        for(int tID=0; tID < disabledVector.size(); tID++) { //przywróć poprzedni status tranzycji
-            transitions.get(tID).setKnockout( disabledVector.get(tID) );
-        }
-
-        progressBar.setValue(repetitionsValue * 10 * 2);
-        progressBar.update(progressBar.getGraphics());
-        /*
-        SwingUtilities.invokeLater(new Runnable() {
-            public void run() {
-                progressBar.setValue(repetitionsValue * 10 * 2);
-                progressBar.update(progressBar.getGraphics());
+        var disabled = new ArrayList<Boolean>();
+        try {
+            for (TransitionXTPN trans : transitions) {
+                disabled.add(trans.isKnockedOut());
+                trans.setKnockout(false);
             }
-        });*/
-
-        resultSets.add(referenceSet);
-        resultSets.add(knockoutSet);
-        return resultSets;
+            // restartEngine() kasuje także żądanie Stop, którego nie wolno tu zgubić.
+            readyToSimulate = true;
+            var reference = quickSeries(sg.getSimRepetitions_XTPN(), 50, 50);
+            if (!terminate) {
+                result.add(reference);
+                result.add(knockout);
+            }
+        } finally {
+            for (int i = 0; i < disabled.size(); i++)
+                transitions.get(i).setKnockout(disabled.get(i));
+        }
+        return result;
     }
 }

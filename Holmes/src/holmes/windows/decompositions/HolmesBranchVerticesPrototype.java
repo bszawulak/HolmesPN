@@ -1,6 +1,5 @@
 package holmes.windows.decompositions;
 
-import holmes.analyse.GraphletsCalculator;
 import holmes.analyse.SubnetCalculator;
 import holmes.darkgui.GUIManager;
 import holmes.files.io.IOprotocols;
@@ -43,8 +42,6 @@ public class HolmesBranchVerticesPrototype extends JFrame {
 
         mainPanel = createMainPanel();
         add(mainPanel, BorderLayout.CENTER);
-
-        GraphletsCalculator.GraphletsCalculator();
     }
 
     private JPanel createMainPanel() {

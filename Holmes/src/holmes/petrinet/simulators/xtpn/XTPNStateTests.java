@@ -2,7 +2,6 @@ package holmes.petrinet.simulators.xtpn;
 
 import holmes.darkgui.GUIManager;
 import holmes.petrinet.elements.*;
-import holmes.petrinet.elements.containers.TransitionXTPNhistoryContainer;
 import holmes.petrinet.simulators.GraphicalSimulator;
 import holmes.petrinet.simulators.SimulatorGlobals;
 import holmes.windows.HolmesNotepad;
@@ -221,50 +220,6 @@ public final class XTPNStateTests extends StateSimulatorXTPN {
 
 
 
-    // Izolacja danych pomocniczych. Zwykła procedura przywraca miejsca, ale np. bufor
-    // odczytu może przetrwać przerwanie. Tu chronimy także wcześniejsze obiekty GUI.
-    private final List<Runnable> undo = new ArrayList<>();
-    private void saveModel() {
-        var g = gui.simSettings;
-        boolean dont = g.isXTPNreadArcDontTakeTokens(), keep = g.isXTPNreadArcPreserveTokensLifetime();
-        undo.add(() -> {
-            g.setXTPNreadArcDontTakeTokens(dont);
-            g.setXTPNreadArcPreserveTokensLifetime(keep);
-        });
-        for (PlaceXTPN p : ps) {
-            var original = p.accessMultiset();
-            int n = p.getTokensNumber();
-            boolean show = p.isGammaRangeVisible();
-            undo.add(() -> {
-                p.replaceMultiset(original);
-                p.setTokensNumber(n);
-                p.setGammaRangeVisibility(show);
-            });
-            p.replaceMultiset(p.copyMultiset());
-        }
-        for (TransitionXTPN t : ts) {
-            var history = t.simHistoryXTPN;
-            var returns = t.readArcReturnVector;
-            boolean launch = t.isLaunching(), active = t.isActivated_xTPN(), producing = t.isProducing_xTPN();
-            double a = t.getTauAlphaValue(), b = t.getTauBetaValue();
-            double u = t.getTimerAlfaValue(), v = t.getTimerBetaValue();
-            undo.add(() -> {
-                t.simHistoryXTPN = history;
-                t.readArcReturnVector = returns;
-                t.setLaunching(launch);
-                t.setActivationStatusXTPN(active);
-                t.setProductionStatus_xTPN(producing);
-                t.setTauAlphaValue(a);
-                t.setTauBetaValue(b);
-                t.setTimerAlfaValue(u);
-                t.setTimerBetaValue(v);
-            });
-            t.simHistoryXTPN = new TransitionXTPNhistoryContainer();
-            t.readArcReturnVector = new ArrayList<>();
-            t.resetTimeVariables_xTPN();
-        }
-    }
-
     String executeTest(JProgressBar sink) {
         String before = describe();
         var report = new StringBuilder("HX/1  ").append(id).append("  StateSimulatorXTPN  base=12d3f796\n");
@@ -272,17 +227,18 @@ public final class XTPNStateTests extends StateSimulatorXTPN {
                 .append(" R=").append(R).append(" H=").append(H).append(" partial=").append(stride > 1).append(stride > 1 ? " stride=" + stride : "").append(" globalMAK=false")
                 .append(" eps=").append(cfg.getCalculationsAccuracy()).append(" generator=")
                 .append(cfg.getGeneratorType()).append('\n');
+        var drawingPlaces = new ArrayList<>(ps);
+        var drawingTransitions = new ArrayList<>(ts);
         try {
-            saveModel();
             if (!initiateSim(cfg)) throw new IllegalStateException("initiateSim=false");
-            // setEngine czyta ustawienia globalne. Tylko na czas testu synchronizujemy odczyt
-            // w obu obiektach, bez zmian SettingsManager lub plików konfiguracyjnych.
+            // Śledzimy prywatną kopię symulatora. Rysunek i ustawienia GUI zostają bez zmian.
+            ps.clear();
+            ps.addAll(places);
+            ts.clear();
+            ts.addAll(transitions);
             boolean keep = List.of("R3","Z12","Z21","Z22").contains(id);
             boolean dontTake = !keep && !id.equals("Z13");
-            for (SimulatorGlobals settings : List.of(cfg, gui.simSettings)) {
-                settings.setXTPNreadArcDontTakeTokens(dontTake);
-                settings.setXTPNreadArcPreserveTokensLifetime(keep);
-            }
+            configureReadArcs(keep, dontTake);
             report.append("dontTake=").append(dontTake).append(" preserveAge=").append(keep)
                     .append("\nMODEL\n").append(before).append('\n');
             // Konfiguracja jak w trybie 4. Nie wywołujemy run() ani callbacku do wykresów.
@@ -317,8 +273,10 @@ public final class XTPNStateTests extends StateSimulatorXTPN {
             for (StackTraceElement item : ex.getStackTrace())
                 if (item.getClassName().startsWith("holmes.")) report.append("  ").append(item).append('\n');
         } finally {
-            for (Runnable r : undo) r.run();
-            undo.clear();
+            ps.clear();
+            ps.addAll(drawingPlaces);
+            ts.clear();
+            ts.addAll(drawingTransitions);
         }
         report.append("modelRestored=").append(before.equals(describe())).append("\nTRACE\n").append(trace);
         return report.append("END HX ").append(id).append('\n').toString();

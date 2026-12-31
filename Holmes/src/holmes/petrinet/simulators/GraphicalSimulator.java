@@ -98,6 +98,10 @@ public class GraphicalSimulator {
 	 * @param simulatorMode (<b>SimulatorMode</b>) wybrany tryb symulacji.
 	 */
 	public void startSimulation(SimulatorMode simulatorMode) {
+        if (holmes.petrinet.simulators.QuickSimTools.isRunning()) {
+            holmes.darkgui.StateAccess.warnBusy(null);
+            return;
+        }
 		if (!petriNet.acceptsSimulatorFamily(false)) {
 			overlord.log("PN simulator cannot start. The current network requires a compatible simulator.", "warning", true);
 			return;

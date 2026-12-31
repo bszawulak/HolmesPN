@@ -1130,19 +1130,34 @@ public class HolmesDockWindowsTable extends JPanel {
             acqDataButtonXTPN.setMargin(new Insets(0, 0, 0, 0));
             acqDataButtonXTPN.setFocusPainted(false);
             acqDataButtonXTPN.setToolTipText(lang.getText("HDWT_entry036XTPNsim"));
-            acqDataButtonXTPN.addActionListener(actionEvent -> {
+        JSpinner qsimStepsSpinner = new JSpinner(new SpinnerNumberModel(qSimXTPNsimStatsSteps, 0, 100000000, 1000));
+        JSpinner qsimTimeSpinner = new JSpinner(new SpinnerNumberModel(qSimXTPNStatsTime, 0.0, 1000000.0, 100.0));
+        JSpinner qsimRepetitionsSpinner = new JSpinner(new SpinnerNumberModel(qSimXTPNStatsRepetitions, 1, 100, 1));
+        acqDataButtonXTPN.addActionListener(actionEvent -> {
                 if (!canUseXTPNControls())
                     return;
                 if (overlord.getWorkspace().getProject().isSimulationActive()) {
                     JOptionPane.showMessageDialog(null, lang.getText("HDWT_entry036XTPNsim_1"), lang.getText("HDWT_entry036XTPNsim_1t"),
                             JOptionPane.WARNING_MESSAGE);
                 } else {
-                    quickSim.acquireDataXTPN(qSimXTPNSbySteps, qSimXTPNsimStatsSteps, qSimXTPNStatsTime
+                try {
+                    (qSimXTPNSbySteps ? qsimStepsSpinner : qsimTimeSpinner).commitEdit();
+                    if (qSimXTPNrepeateSim) qsimRepetitionsSpinner.commitEdit();
+                } catch (java.text.ParseException invalid) {
+                    JOptionPane.showMessageDialog(acqDataButtonXTPN, lang.getText("SM4_limit"));
+                    return;
+                }
+                quickSim.acquireDataXTPN(qSimXTPNSbySteps, qSimXTPNsimStatsSteps, qSimXTPNStatsTime
                             , qSimXTPNrepeateSim, qSimXTPNStatsRepetitions, qSimXTPNknockoutMode
                             , qSimXTPNProgressBar, acqDataButtonXTPN);
                 }
             });
-            components.add(acqDataButtonXTPN);
+        components.add(acqDataButtonXTPN);
+        JButton fastStop = new JButton(lang.getText("SM4_stop"));
+        fastStop.setBounds(internalX + 103, internalY, 57, 30);
+        fastStop.setMargin(new Insets(0, 0, 0, 0));
+        components.add(fastStop);
+        quickSim.bind(acqDataButtonXTPN, fastStop);
 
             internalY += 35;
 
@@ -1170,8 +1185,6 @@ public class HolmesDockWindowsTable extends JPanel {
             });
             components.add(qSimXTPNStatsStepsCheckbox);
 
-            SpinnerModel qSimStepsSpinnerModel = new SpinnerNumberModel(qSimXTPNsimStatsSteps, 0, 100000000, 1000);
-            JSpinner qsimStepsSpinner = new JSpinner(qSimStepsSpinnerModel);
             qsimStepsSpinner.setBounds(internalX + 70, internalY, 90, 20);
             qsimStepsSpinner.addChangeListener(e -> {
                 JSpinner spinner = (JSpinner) e.getSource();
@@ -1196,8 +1209,6 @@ public class HolmesDockWindowsTable extends JPanel {
             });
             components.add(qSimXTPNStatsTimeCheckbox);
 
-            SpinnerModel qsimTimeLengthSpinnerModel = new SpinnerNumberModel(qSimXTPNStatsTime, 0, 1000000, 100);
-            JSpinner qsimTimeSpinner = new JSpinner(qsimTimeLengthSpinnerModel);
             qsimTimeSpinner.setBounds(internalX + 70, internalY, 90, 20);
             qsimTimeSpinner.addChangeListener(e -> {
                 JSpinner spinner = (JSpinner) e.getSource();
@@ -1209,15 +1220,13 @@ public class HolmesDockWindowsTable extends JPanel {
 
             JCheckBox qSimXTPNrepetitionsCheckBox = new JCheckBox(lang.getText("HDWT_entry039XTPNsim"));
             qSimXTPNrepetitionsCheckBox.setBounds(internalX, internalY, 70, 20);
-            qSimXTPNrepetitionsCheckBox.setSelected(!qSimXTPNSbySteps);
+        qSimXTPNrepetitionsCheckBox.setSelected(qSimXTPNrepeateSim);
             qSimXTPNrepetitionsCheckBox.addItemListener(e -> {
                 JCheckBox box = (JCheckBox) e.getSource();
                 qSimXTPNrepeateSim = (box.isSelected());
             });
             components.add(qSimXTPNrepetitionsCheckBox);
 
-            SpinnerModel qsimRepetitionsSpinnerModel = new SpinnerNumberModel(qSimXTPNStatsRepetitions, 10, 100, 10);
-            JSpinner qsimRepetitionsSpinner = new JSpinner(qsimRepetitionsSpinnerModel);
             qsimRepetitionsSpinner.setBounds(internalX + 70, internalY, 90, 20);
             qsimRepetitionsSpinner.addChangeListener(e -> {
                 JSpinner spinner = (JSpinner) e.getSource();
@@ -7986,9 +7995,44 @@ public class HolmesDockWindowsTable extends JPanel {
         simSettingsButton.setFocusPainted(false);
         simSettingsButton.setIcon(Tools.getResIcon32("/icons/simSettings/setupIcon.png"));
         simSettingsButton.setToolTipText(lang.getText("HDWT_entry300QuickSim")); //Set simulator options.
-        simSettingsButton.addActionListener(actionEvent -> new HolmesSimSetup(overlord.getFrame()));
+        simSettingsButton.addActionListener(actionEvent -> {
+            if (holmes.darkgui.StateAccess.busy()) holmes.darkgui.StateAccess.warnBusy(simSettingsButton);
+            else if (overlord.getWorkspace().getProject().acceptsSimulatorFamily(false))
+                new HolmesSimSetup(overlord.getFrame());
+        });
         components.add(simSettingsButton);
 
+        internalY += 45;
+        JLabel stepsInfo = new JLabel();
+        JLabel repsInfo = new JLabel();
+        stepsInfo.setBounds(internalX, internalY, 200, 20);
+        repsInfo.setBounds(internalX, internalY + 20, 200, 20);
+        components.add(stepsInfo);
+        components.add(repsInfo);
+        JButton stop = new JButton(lang.getText("SM4_stop"));
+        stop.setBounds(internalX + 202, internalY, 68, 40);
+        stop.setMargin(new Insets(0, 0, 0, 0));
+        components.add(stop);
+        quickSim.bind(acqDataButton, stop);
+        Runnable refresh = () -> {
+            if (overlord.getWorkspace() == null || overlord.getWorkspace().getProject() == null) return;
+            var project = overlord.getWorkspace().getProject();
+            boolean pn = project.acceptsSimulatorFamily(false);
+            simSettingsButton.setEnabled(pn && acqDataButton.isEnabled());
+            if (!acqDataButton.isEnabled()) return; // Freeze the values for the active run.
+            stepsInfo.setText(pn ? lang.getText("SM4_steps") + ": " + overlord.simSettings.getSimSteps()
+                    + "   ·   X = " + (project.accessStatesManager().selectedStatePN + 1) : "xTPN   →   Simulator");
+            repsInfo.setText(pn ? lang.getText("SM4_reps") + ": "
+                    + (repetitions ? overlord.simSettings.getRepetitions() : 1) : "Fast simulation options");
+        };
+        javax.swing.Timer monitor = new javax.swing.Timer(400, e -> refresh.run());
+        panel.addHierarchyListener(e -> {
+            if ((e.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED) == 0) return;
+            if (e.getComponent().isShowing()) {
+                refresh.run();
+                monitor.start();
+            } else monitor.stop();
+        });
         internalY += 45;
 
         quickProgressBar = new JProgressBar();
@@ -8037,10 +8081,12 @@ public class HolmesDockWindowsTable extends JPanel {
         repsBox.addItemListener(e -> {
             JCheckBox box = (JCheckBox) e.getSource();
             repetitions = box.isSelected();
+            refresh.run();
         });
         borderPanel.add(repsBox);
 
 
+        panel.setPreferredSize(new Dimension(300, 250));
         panel.setLayout(null);
         for (JComponent component : components) panel.add(component);
         panel.setOpaque(true);
