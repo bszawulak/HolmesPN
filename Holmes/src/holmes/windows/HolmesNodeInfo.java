@@ -247,6 +247,7 @@ public class HolmesNodeInfo extends JFrame {
 				ArrayList<Place> places = overlord.getWorkspace().getProject().getPlaces();
 				overlord.getWorkspace().getProject().accessStatesManager().getStatePN(0).setTokens(places.indexOf(place), tokens);
 			}
+			overlord.markNetChange();
 		});
 		infoPanel.add(tokenSpinner);
 		

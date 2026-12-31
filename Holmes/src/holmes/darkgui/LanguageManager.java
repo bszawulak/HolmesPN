@@ -48,7 +48,9 @@ public class LanguageManager {
             }
         }
 
-        CheckDictionaryIntegrity();
+        // Full per-key diagnostics are useful when updating the external dictionaries.
+        if (Boolean.getBoolean("holmes.auditDictionaries"))
+            CheckDictionaryIntegrity();
     }
     
     public String getSelectedLanguage() {

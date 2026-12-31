@@ -5710,6 +5710,16 @@ public class HolmesDockWindowsTable extends JPanel {
         });
         components.add(autoscrollBox);
 
+        SheetStatePanel statePanel = new SheetStatePanel(() -> {
+            // Open can reuse the same sheet and PetriNet instance.
+            projectTypeLabelText.setText(String.valueOf(GUIController.access().getCurrentNetType()));
+            String name = overlord.getWorkspace().getProject().getName();
+            if (!netNameField.isFocusOwner() && !Objects.equals(netNameField.getText(), name))
+                netNameField.setText(name);
+        });
+        statePanel.setBounds(columnA_posX, columnA_Y + 28, 290, 138);
+        components.add(statePanel);
+
         panel.setLayout(null);
         for (JComponent component : components) panel.add(component);
         panel.setOpaque(true);

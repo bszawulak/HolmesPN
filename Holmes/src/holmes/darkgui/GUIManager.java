@@ -1624,6 +1624,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 */
 	public void markNetChange() {
 		getWorkspace().getProject().anythingChanged = true;
+		StateAccess.invalidateComparison();
 	}
 	
 	/**
@@ -1632,6 +1633,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 */
 	public void markNetSaved() {
 		getWorkspace().getProject().anythingChanged = false;
+		StateAccess.invalidateComparison();
 	}
 	
 	/**

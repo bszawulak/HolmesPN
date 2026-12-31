@@ -2993,6 +2993,25 @@ public class LangEngDafaultDB {
         defaultEnglish.put("SM6_newGroup","New p-state");
         defaultEnglish.put("SM6_transferGroup","Transfer");
         defaultEnglish.put("SM6_manageGroup","Selected entry");
+        defaultEnglish.put("SM7_fitWidth", "Fit width");
+        defaultEnglish.put("SM7_fitWidthTip", "Fit all columns on this screen, keeping the window height.");
+        defaultEnglish.put("SM7_show", "Show differences");
+        defaultEnglish.put("SM7_manager", "Manager (Ctrl+T)");
+        defaultEnglish.put("SM7_compare", "Net vs X");
+        defaultEnglish.put("SM7_busy", "Simulation in progress");
+        defaultEnglish.put("SM7_wait", "Comparison resumes after Stop.");
+        defaultEnglish.put("SM7_report", "Net vs X — Place differences");
+        defaultEnglish.put("SM7_pState", "xTPN p-state");
+        defaultEnglish.put("SM7_marking", "Marking");
+        defaultEnglish.put("SM7_badType", "Check the network type");
+        defaultEnglish.put("SM7_noX", "No state marked X");
+        defaultEnglish.put("SM7_badSize", "Invalid number of places in X");
+        defaultEnglish.put("SM7_counts", "%d/%d different (%s)");
+        defaultEnglish.put("SM7_legend", "Net = drawing   |   X = saved reset row   |   ! = conflict (included in the total)");
+        defaultEnglish.put("SM7_ages", "γ ON: token count and ages [multiplicity × age].   γ OFF: token count only.");
+        defaultEnglish.put("SM7_equal", "All places match the reset row.");
+        defaultEnglish.put("SM7_all", "Open the report for the full list.");
+
         defaultEnglish.put("SM6_store","Save current as new");
         defaultEnglish.put("SM6_storeTip","Add a copy of the drawing as a new entry. X stays where it is.");
         defaultEnglish.put("SM6_empty","Create empty");

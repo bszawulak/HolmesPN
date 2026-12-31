@@ -4,6 +4,7 @@ import holmes.analyse.MCTCalculator;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.GUIController;
 import holmes.darkgui.LanguageManager;
+import holmes.darkgui.StateAccess;
 import holmes.files.io.AbyssReader;
 import holmes.files.io.AbyssWriter;
 import holmes.files.io.IOprotocols;
@@ -988,6 +989,7 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 			}
 			if (!accessStatesManager().setNetworkStatePN(accessStatesManager().selectedStatePN))
 				return;
+			StateAccess.invalidateComparison();
 
 			for(Transition trans : getTransitions()) {
 				trans.setLaunching(false);
@@ -1028,6 +1030,7 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 		try {
 			if (!accessStatesManager().replaceNetStateWithSelectedMultiset_M(accessStatesManager().selectedStateXTPN))
 				return;
+			StateAccess.invalidateComparison();
 			repaintAllGraphPanels();
 			getSimulator().getSimLogger().logSimReset();
 		} catch (Exception e) {
@@ -1046,6 +1049,7 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 					: statesManager.setNetworkStatePN(statesManager.selectedStatePN);
 			if (!restored)
 				return;
+			StateAccess.invalidateComparison();
 	
 			for(Transition trans : transitions) {
 				trans.setLaunching(false);
@@ -1090,6 +1094,7 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 			for (Place place : places) {
 				place.setTokensNumber(0);
 			}
+			StateAccess.invalidateComparison();
 			if(colorVector == null)
 				return;
 			
@@ -1554,6 +1559,7 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	 */
 	public void setSimulationActive(boolean isSimulationActive) {
 		this.isSimulationActive = isSimulationActive;
+		StateAccess.invalidateComparison();
 		for (GraphPanel g : this.getGraphPanels()) {
 			g.setSimulationActive(isSimulationActive);
 		}

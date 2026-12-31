@@ -9,10 +9,23 @@ import holmes.petrinet.simulators.xtpn.GraphicalSimulatorXTPN;
 
 import javax.swing.JOptionPane;
 import java.awt.Component;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Wspólna kontrola dostępu z interfejsu do stanów. Silnik ma własne operacje na stanie. */
 public final class StateAccess {
     private StateAccess() {}
+
+    // The sheet compares places only when needed. Reset and short simulation steps
+    // can change the drawing without changing the project's unsaved flag.
+    private static final AtomicLong comparisonRevision = new AtomicLong();
+
+    public static void invalidateComparison() {
+        comparisonRevision.incrementAndGet();
+    }
+
+    public static long comparisonRevision() {
+        return comparisonRevision.get();
+    }
 
     public static boolean busy() {
         GUIManager gui = GUIManager.getDefaultGUIManager();

@@ -37,6 +37,8 @@ public class HolmesStatesManager extends JDialog {
 	@Serial
 	private static final long serialVersionUID = -4590055483268695118L;
 	private static HolmesStatesManager current;
+	private static Rectangle sessionBounds;
+	private static final int SCREEN_MARGIN = 20;
 	private final boolean xtpn;
 	private boolean loadingDescription;
 	private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
@@ -83,6 +85,8 @@ public class HolmesStatesManager extends JDialog {
 		current = manager;
 		try {
 			manager.setVisible(true);
+			// Okno modalne wraca tu po zamknięciu. Zapamiętujemy również ręczną zmianę rozmiaru.
+			sessionBounds = manager.getBounds();
 		} finally {
 			current = null;
 			manager.dispose();
@@ -249,14 +253,63 @@ public class HolmesStatesManager extends JDialog {
 		});
 	}
 
+	private Rectangle workArea() {
+		GraphicsConfiguration gc = getGraphicsConfiguration();
+		Rectangle area = new Rectangle(gc.getBounds());
+		Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(gc);
+		area.x += insets.left;
+		area.y += insets.top;
+		area.width -= insets.left + insets.right;
+		area.height -= insets.top + insets.bottom;
+		return area;
+	}
+
+	private void restoreWindowBounds() {
+		Rectangle area = workArea();
+		// Inny monitor lub zmieniona skala systemu po zamknięciu poprzedniego okna.
+		Rectangle saved = sessionBounds == null
+				? new Rectangle(area.x + 50, area.y + 50, xtpn ? 960 : 900, 660)
+				: new Rectangle(sessionBounds);
+		setMinimumSize(new Dimension(Math.min(660, Math.max(1, area.width - 2 * SCREEN_MARGIN)),
+				Math.min(540, area.height)));
+		saved.width = Math.max(getMinimumSize().width, Math.min(saved.width, area.width));
+		saved.height = Math.max(getMinimumSize().height, Math.min(saved.height, area.height));
+		saved.x = Math.max(area.x, Math.min(saved.x, area.x + area.width - saved.width));
+		saved.y = Math.max(area.y, Math.min(saved.y, area.y + area.height - saved.height));
+		setBounds(saved);
+	}
+
+	private void fitWidth() {
+		JTable table = xtpn ? statesTableXTPN : statesTablePN;
+		JViewport viewport = (JViewport) table.getParent();
+		Rectangle area = workArea();
+		int limit = Math.max(1, area.width - 2 * SCREEN_MARGIN);
+		if (getMinimumSize().width > limit)
+			setMinimumSize(new Dimension(limit, getMinimumSize().height));
+		// Różnica uwzględnia ramkę okna, panel przycisków i ewentualny pionowy pasek przewijania.
+		int missing = table.getColumnModel().getTotalColumnWidth() - viewport.getExtentSize().width;
+		int width = Math.min(limit, getWidth() + Math.max(0, missing));
+		setBounds(area.x + SCREEN_MARGIN, getY(), width, getHeight());
+		viewport.setViewPosition(new Point(0, viewport.getViewPosition().y));
+	}
+
+	private JButton fitWidthButton() {
+		String name = lang.getText("SM7_fitWidth");
+		JButton button = xtpn ? pearlButton(name) : new JButton(name);
+		button.setName("States.fitWidth");
+		button.setPreferredSize(new Dimension(118, 32));
+		button.setRequestFocusEnabled(false);
+		button.setToolTipText(lang.getText("SM7_fitWidthTip"));
+		button.addActionListener(event -> fitWidth());
+		return button;
+	}
+
 	/**
 	 * Główna metoda tworząca panele okna.
 	 */
 	private void initalizeComponents() {
 		setLayout(new BorderLayout());
-		setSize(new Dimension(xtpn ? 960 : 900, 660));
-		if (xtpn) setMinimumSize(new Dimension(660, 540));
-		setLocation(50, 50);
+		restoreWindowBounds();
 		setResizable(true);
 		
 		JPanel main = new JPanel(new BorderLayout());
@@ -264,7 +317,12 @@ public class HolmesStatesManager extends JDialog {
 		submain.add(xtpn ? getMainTablePanelXTPN() : getMainTablePanel(), BorderLayout.CENTER);
 		submain.add(xtpn ? getBottomPanelXTPN() : getBottomPanel(), BorderLayout.SOUTH);
 		main.add(submain, BorderLayout.CENTER);
-		main.add(xtpn ? getButtonsPanelXTPN() : getButtonsPanel(), BorderLayout.EAST);
+		JPanel side = new JPanel(new BorderLayout());
+		side.add(xtpn ? getButtonsPanelXTPN() : getButtonsPanel(), BorderLayout.CENTER);
+		JPanel sizing = new JPanel();
+		sizing.add(fitWidthButton());
+		side.add(sizing, BorderLayout.SOUTH);
+		main.add(side, BorderLayout.EAST);
 
 		JTabbedPane tabbedPane = new JTabbedPane();
 		tabbedPane.setUI(new javax.swing.plaf.basic.BasicTabbedPaneUI() {
@@ -775,8 +833,13 @@ public class HolmesStatesManager extends JDialog {
 				editEntry = pearl("edit", "SM6_edit", this::editEntry),
 				deleteEntry = pearl("delete", "SM6_delete", this::deleteEntry)));
 
-		JPanel side = new JPanel(new BorderLayout());
-		side.add(panel, BorderLayout.NORTH);
+		JPanel side = new JPanel();
+		side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
+		// Przy niskim oknie grupy przycisków mogą się nieco zmniejszyć (m.in. Nimbus).
+		panel.setMinimumSize(new Dimension(panel.getPreferredSize().width, 0));
+		panel.setMaximumSize(panel.getPreferredSize());
+		side.add(panel);
+		side.add(Box.createVerticalGlue());
 		return side;
 	}
 
@@ -789,15 +852,19 @@ public class HolmesStatesManager extends JDialog {
 		return panel;
 	}
 
-	private HolmesRoundedButton pearl(String id, String key, Runnable action) {
-		String name = lang.getText(key);
+	private HolmesRoundedButton pearlButton(String name) {
 		HolmesRoundedButton button = new HolmesRoundedButton(name,
 				"pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
-		button.setName("XTPN." + id);
 		button.setMargin(new Insets(0, 0, 0, 0));
-		button.setPreferredSize(new Dimension(174, 45));
 		button.setFocusPainted(true);
 		button.getAccessibleContext().setAccessibleName(name);
+		return button;
+	}
+
+	private HolmesRoundedButton pearl(String id, String key, Runnable action) {
+		HolmesRoundedButton button = pearlButton(lang.getText(key));
+		button.setName("XTPN." + id);
+		button.setPreferredSize(new Dimension(174, 45));
 		button.setToolTipText(lang.getText(key + "Tip"));
 		button.addActionListener(event -> {
 			if (beginAction(true))
