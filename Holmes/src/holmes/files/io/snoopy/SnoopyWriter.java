@@ -203,7 +203,6 @@ public class SnoopyWriter {
 			bw.close();
 
 			overlord.log(lang.getText("SW_entry002")+" "+filePath, "text", true);
-			overlord.markNetSaved();
 			return true;
 		} catch (Exception e) {
 			overlord.log(lang.getText("LOGentry00113_1exception")+" "+filePath, "error", true);
@@ -379,7 +378,6 @@ public class SnoopyWriter {
 			bw.close();
 
 			overlord.log(lang.getText("SW_entry004")+" "+filePath, "text", true);
-			overlord.markNetSaved();
 			return true;
 		} catch (Exception e) {
 			overlord.log(lang.getText("LOGentry00114exception")+" "+filePath, "error", true);
@@ -518,7 +516,6 @@ public class SnoopyWriter {
 			bw.close();
 
 			overlord.log(lang.getText("SW_entry006")+" "+filePath, "text", true);
-			overlord.markNetSaved();
 			return true;
 		} catch (Exception e) {
 			overlord.log(lang.getText("LOGentry00115exception")+" "+filePath, "error", true);

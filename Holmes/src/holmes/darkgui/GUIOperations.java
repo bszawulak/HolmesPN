@@ -91,7 +91,6 @@ public class GUIOperations {
 	/**
 	 * Metoda odpowiedzialna za otwieranie pliku z zapisaną siecią w formacie .abyss lub pliku projektu
 	 */
-	@SuppressWarnings("unlikely-arg-type")
 	public void selectAndOpenHolmesProject() {
 		String lastPath = overlord.getLastPath();
 		JFileChooser fc;
@@ -110,39 +109,92 @@ public class GUIOperations {
 		fc.addChoosableFileFilter(projFilter);
 		fc.addChoosableFileFilter(abyssFilter);
 		fc.setAcceptAllFileFilterUsed(false);
-		if (fc.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-			File file = fc.getSelectedFile();
-			String extension = fc.getFileFilter().getDescription();
-			if(fc.getSelectedFile().toString().isEmpty())
-				return;
-			if(!file.exists()) 
-				return;
-			
-			// Oba czytniki same pytają o zapis i inicjalizują projekt po potwierdzeniu.
-			boolean status = false;
-			if (extension.toLowerCase().contains(".apf") || extension.toLowerCase().contains(".project")) { //ABYSS/Holmes project reader
-				GUIController controller = GUIController.access();
-				boolean refresh = controller.canRefresh();
-				controller.setRefresh(false);
-				try {
-					status = new ProjectReader().readProject(file.getPath());
-				} finally {
-					controller.setRefresh(status || refresh);
-				}
-				if (status)
-					overlord.subnetsGraphics.resizePanels();
-			} else if (extension.toLowerCase().contains(".abyss")) { //ABYSS parser, plug and pray
-				status = overlord.getWorkspace().getProject().loadFromFile(file.getPath());
-			}
-			
-			if(status) {
-				overlord.setLastPath(file.getParentFile().getPath());
-				overlord.log(lang.getText("GUIO_openProject001"), "text", true);
-				overlord.getFrame().setTitle(
-						"Holmes "+overlord.getSettingsManager().getValue("holmes_version")+
-						"  "+Tools.getFileName(file));
-			}
+		if (fc.showOpenDialog(overlord.getFrame()) != JFileChooser.APPROVE_OPTION)
+			return;
+		File file = fc.getSelectedFile();
+		if (file == null || file.getPath().isBlank())
+			return;
+		if (fc.getFileFilter() != abyssFilter || !file.getName().endsWith(".abyss")) {
+			openHolmesProject(file);
+		} else if (file.isFile() && overlord.getWorkspace().getProject().loadFromFile(file.getPath())) {
+			overlord.setLastPath(file.getAbsoluteFile().getParent());
+			overlord.log(lang.getText("GUIO_openProject001"), "text", true);
+			setFileTitle(file.getName());
 		}
+	}
+
+	private boolean graphicalSimulationBusy() {
+		return overlord.reset.isSimulatorActiveWarning(lang.getText("GUIR_reset001"), "Warning")
+				|| overlord.reset.isXTPNSimulatorActiveWarning(lang.getText("GUIR_reset002"), "Warning");
+	}
+
+	private void openHolmesProject(File file) {
+		if (graphicalSimulationBusy())
+			return;
+		GUIController controller = GUIController.access();
+		boolean refresh = controller.canRefresh();
+		ProjectReader reader = new ProjectReader();
+		boolean success = false;
+		controller.setRefresh(false);
+		try {
+			success = reader.readProject(file.getPath(), details -> confirmRecovery(file, details));
+		} finally {
+			controller.setRefresh(success || refresh);
+		}
+		if (!success) {
+			String error = reader.getReadError();
+			if (error != null && !error.isBlank())
+				showProjectError("SM5_openFailed", file, error);
+			return;
+		}
+
+		if (reader.wasRecovered()) {
+			overlord.getWorkspace().getProject().setFileName("");
+			overlord.markNetChange();
+			setFileTitle(lang.getText("SM5_copy") + " — " + file.getName());
+			overlord.log(lang.getText("SM5_recoveredLog"), "warning", true);
+		} else {
+			rememberProjectFile(file);
+			overlord.log(lang.getText("GUIO_openProject001"), "text", true);
+		}
+		overlord.subnetsGraphics.resizePanels();
+	}
+
+	private void setFileTitle(String label) {
+		overlord.getFrame().setTitle("Holmes " + overlord.getSettingsManager().getValue("holmes_version")
+				+ "  " + label);
+	}
+
+	private void rememberProjectFile(File file) {
+		overlord.getWorkspace().getProject().setFileName(file.getName());
+		overlord.markNetSaved();
+		overlord.setLastPath(file.getAbsoluteFile().getParent());
+		setFileTitle(file.getName());
+	}
+
+	private javax.swing.JScrollPane fileDetails(File file, String details) {
+		javax.swing.JTextArea text = new javax.swing.JTextArea(file.getName() + "\n" + details);
+		text.setEditable(false);
+		text.setLineWrap(true);
+		text.setWrapStyleWord(true);
+		text.setColumns(57);
+		text.setRows(Math.min(13, text.getLineCount() + 2));
+		text.setCaretPosition(0);
+		return new javax.swing.JScrollPane(text);
+	}
+
+	private boolean confirmRecovery(File file, String warnings) {
+		Object[] options = {lang.getText("SM5_recover"), lang.getText("cancel")};
+		Object[] message = {lang.getText("SM5_recoveryDetails"), fileDetails(file, warnings)};
+		return JOptionPane.showOptionDialog(overlord.getFrame(), message, lang.getText("SM5_recovery"),
+				JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, options, options[1]) == 0;
+	}
+
+	private void showProjectError(String key, File file, String details) {
+		if (details == null || details.isBlank())
+			details = lang.getText("SM5_checkFile");
+		JOptionPane.showMessageDialog(overlord.getFrame(), fileDetails(file, details), lang.getText(key),
+				JOptionPane.ERROR_MESSAGE);
 	}
 	
 	/**
@@ -152,17 +204,33 @@ public class GUIOperations {
 		String lastPath = overlord.getLastPath();
 		FileFilter[] filters = new FileFilter[1];
 		filters[0] = new ExtensionFileFilter("INA PNT file (.pnt)", new String[] { "PNT" });
-		String selectedFile = Tools.selectFileDialog(lastPath, filters, "Save", "", overlord.getWorkspace().getProject().getFileName());
+		String selectedFile = Tools.selectFileDialog(lastPath, filters, "Save", "", exportName());
 		if(selectedFile.isEmpty())
 			return;
 		
-		File file = new File(selectedFile);
-		String fileExtension = ".pnt";
-		if(selectedFile.toLowerCase().contains(".pnt"))
-			fileExtension = "";
-		
-		overlord.getWorkspace().getProject().saveAsPNT(file.getPath() + fileExtension);
-		overlord.setLastPath(file.getParentFile().getPath());
+		exportNetwork(new File(selectedFile), ".pnt");
+	}
+
+	private String exportName() {
+		String name = overlord.getWorkspace().getProject().getFileName();
+		return name == null ? "" : name.replaceFirst("(?i)\\.(project|apf)$", "");
+	}
+
+	private boolean exportNetwork(File file, String extension) {
+		File target = withExtension(file, extension);
+		if (!Tools.overwriteDecision(target.getPath()))
+			return false;
+		PetriNet net = overlord.getWorkspace().getProject();
+		boolean status = switch (extension) {
+			case ".spped" -> net.saveAsSPPED(target.getPath());
+			case ".spept" -> net.saveAsSPEPT(target.getPath());
+			case ".sptpt" -> net.saveAsSPTPT(target.getPath());
+			case ".pnt" -> net.saveAsPNT(target.getPath());
+			default -> false;
+		};
+		if (status)
+			overlord.setLastPath(target.getAbsoluteFile().getParent());
+		return status;
 	}
 	
 	/**
@@ -287,6 +355,15 @@ public class GUIOperations {
 	 */
 	@SuppressWarnings("UnusedReturnValue")
 	public boolean saveAsAbyssFile() {
+		return chooseProjectFile(false);
+	}
+
+	/** Eksport do pliku sieci nie zastępuje zapisu projektu przed zamknięciem. */
+	boolean saveBeforeDiscard() {
+		return chooseProjectFile(true);
+	}
+
+	private boolean chooseProjectFile(boolean fullProjectOnly) {
 		boolean status = false;
 		String lastPath = overlord.getLastPath();
 		JFileChooser fc;
@@ -303,25 +380,24 @@ public class GUIOperations {
 		fc.setFileFilter(holmesProjFilter);
 		fc.addChoosableFileFilter(holmesProjFilter);
 		fc.addChoosableFileFilter(projFilter);
-		fc.addChoosableFileFilter(abyssFilter);
+		if (!fullProjectOnly)
+			fc.addChoosableFileFilter(abyssFilter);
 		fc.setAcceptAllFileFilterUsed(false);
-		if (fc.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
+		if (fc.showSaveDialog(overlord.getFrame()) == JFileChooser.APPROVE_OPTION) {
 			File file = fc.getSelectedFile();
-			String extension = fc.getFileFilter().getDescription();
-			if (extension.toLowerCase().contains(".project"))
+			if (file == null || file.getPath().isBlank())
+				return false;
+			if (fc.getFileFilter() == holmesProjFilter)
 				return saveHolmesProject(file, ".project");
-			if (extension.toLowerCase().contains(".apf"))
+			if (fc.getFileFilter() == projFilter)
 				return saveHolmesProject(file, ".apf");
-			if (extension.toLowerCase().contains(".abyss")) {
-				if(!Tools.overwriteDecision(file.getPath()))
+			if (!fullProjectOnly && fc.getFileFilter() == abyssFilter) {
+				File target = withExtension(file, ".abyss");
+				if (!Tools.overwriteDecision(target.getPath()))
 					return false;
-
-				String fileExtension = ".abyss";
-				if(file.getPath().toLowerCase().contains(".abyss"))
-					fileExtension = "";
-				status = overlord.getWorkspace().getProject().saveAsAbyss(file.getPath() + fileExtension);
-				overlord.setLastPath(file.getParentFile().getPath());
-				return status;
+				status = overlord.getWorkspace().getProject().saveAsAbyss(target.getPath());
+				if (status)
+					overlord.setLastPath(target.getAbsoluteFile().getParent());
 			}
 		}
 		return status;
@@ -329,16 +405,23 @@ public class GUIOperations {
 	
 	/** Wspólna ścieżka zapisu projektu, także z opcji Save and continue. */
 	boolean saveHolmesProject(File file, String extension) {
-		File target = file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(extension)
-				? file : new File(file.getPath() + extension);
+		if (graphicalSimulationBusy())
+			return false;
+		File target = withExtension(file, extension);
 		if (!Tools.overwriteDecision(target.getPath()))
 			return false;
-		if (!new ProjectWriter().writeProject(target.getPath()))
+		ProjectWriter writer = new ProjectWriter();
+		if (!writer.writeProject(target.getPath())) {
+			showProjectError("SM5_saveFailed", target, writer.getWriteError());
 			return false;
-
-		overlord.markNetSaved();
-		overlord.setLastPath(target.getAbsoluteFile().getParent());
+		}
+		rememberProjectFile(target);
 		return true;
+	}
+
+	private File withExtension(File file, String extension) {
+		return file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(extension)
+				? file : new File(file.getPath() + extension);
 	}
 
 	/**
@@ -356,7 +439,7 @@ public class GUIOperations {
 		filters[4] = new ExtensionFileFilter("Holmes Project File (.project)", new String[] { "PROJECT" });
 		filters[5] = new ExtensionFileFilter("INA PNT format (.pnt)", new String[] { "PNT" });
 
-		String selectedFile = Tools.selectNetSaveFileDialog(lastPath, filters, "Save", "", overlord.getWorkspace().getProject().getFileName());
+		String selectedFile = Tools.selectNetSaveFileDialog(lastPath, filters, "Save", "", exportName());
 		if(selectedFile.isEmpty()) {
 			return false;
 		}
@@ -372,45 +455,9 @@ public class GUIOperations {
 
 		if (extension.contains(".project"))
 			return saveHolmesProject(new File(selectedFile), ".project");
-		if (extension.isEmpty() || !Tools.overwriteDecision(selectedFile))
-			return false;
-
-		if (extension.contains(".spped")) {
-			File file = new File(selectedFile);
-			String fileExtension = ".spped";
-			if(selectedFile.toLowerCase().contains(".spped"))
-				fileExtension = "";
-			
-			boolean status = overlord.getWorkspace().getProject().saveAsSPPED(file.getPath() + fileExtension);
-			overlord.setLastPath(file.getParentFile().getPath());
-			return status;
-		} else if (extension.contains(".spept")) {
-			File file = new File(selectedFile);
-			String fileExtension = ".spept";
-			if(selectedFile.toLowerCase().contains(".spept"))
-				fileExtension = "";
-			
-			boolean status = overlord.getWorkspace().getProject().saveAsSPEPT(file.getPath() + fileExtension);
-			overlord.setLastPath(file.getParentFile().getPath());
-			return status;
-		} else if (extension.contains(".sptpt")) {
-			File file = new File(selectedFile);
-			String fileExtension = ".sptpt";
-			if(selectedFile.toLowerCase().contains(".sptpt"))
-				fileExtension = "";
-			
-			boolean status = overlord.getWorkspace().getProject().saveAsSPTPT(file.getPath() + fileExtension);
-			overlord.setLastPath(file.getParentFile().getPath());
-			return status;
-		} else if (extension.contains(".pnt") ) {
-			File file = new File(selectedFile);
-			String fileExtension = ".pnt";
-			if(selectedFile.toLowerCase().contains(".pnt"))
-				fileExtension = "";
-			
-			boolean status = overlord.getWorkspace().getProject().saveAsPNT(file.getPath() + fileExtension);
-			overlord.setLastPath(file.getParentFile().getPath());
-			return status;
+		for (String suffix : new String[]{".spped", ".spept", ".sptpt", ".pnt"}) {
+			if (extension.contains(suffix))
+				return exportNetwork(new File(selectedFile), suffix);
 		}
 		return false;
 	}

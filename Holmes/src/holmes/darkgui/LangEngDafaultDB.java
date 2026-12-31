@@ -2982,6 +2982,14 @@ public class LangEngDafaultDB {
         defaultEnglish.put("SM4_invSim","Invariant simulation requires an idle PN with a marking matching X.");
         defaultEnglish.put("SM4_decompositionBlocked","The moon is out of phase and the cat has stolen the crystal ball.\n\nDecomposition, branch analysis, network comparison, graphlets\nand reduction are currently unavailable for xTPN.");
         defaultEnglish.put("SM4_nodeChart","Start from the token counts and ages on the drawing, with fresh transition clocks.");
+        defaultEnglish.put("SM5_openFailed","Cannot open project");
+        defaultEnglish.put("SM5_saveFailed","Cannot save project");
+        defaultEnglish.put("SM5_checkFile","Check the file and the Holmes log for details.");
+        defaultEnglish.put("SM5_recovery","Project recovery");
+        defaultEnglish.put("SM5_recoveryDetails","Some entries are damaged. Holmes can open a recovered copy.\nDamaged entries may be lost. Review the warnings below.\nThe original file will not be changed by opening the copy.");
+        defaultEnglish.put("SM5_recover","Open recovered copy");
+        defaultEnglish.put("SM5_copy","Recovered copy");
+        defaultEnglish.put("SM5_recoveredLog","Opened a recovered copy. Check the p-states and save under a new name.");
         defaultEnglish.put("SM4_steps","Steps");
         defaultEnglish.put("SM4_reps","Repetitions");
         defaultEnglish.put("SM4_stop","Stop");

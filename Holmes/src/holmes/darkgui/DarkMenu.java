@@ -157,12 +157,8 @@ public class DarkMenu extends JMenuBar {
 		exitMenuItem.setPreferredSize(new Dimension(WIDTH, 38));
 		//exitMenuItem.getAccessibleContext().setAccessibleDescription("Exit the application");
 		exitMenuItem.addActionListener(arg0 -> {
-			if (JOptionPane.showConfirmDialog(null, lang.getText("DM_menuFileExitQ1"), lang.getText("DM_menuFileExitQ2"),
-					JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE) == JOptionPane.YES_OPTION)
-					{
-						overlord.getConsoleWindow().saveLogToFile(null);
-						System.exit(0);
-					}
+			var frame = overlord.getFrame();
+			frame.dispatchEvent(new java.awt.event.WindowEvent(frame, java.awt.event.WindowEvent.WINDOW_CLOSING));
 		});
 		fileMenu.add(exitMenuItem);
 

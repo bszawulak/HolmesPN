@@ -39,7 +39,6 @@ public class AbyssWriter {
 			zapis.println(xml);
 			zapis.close();
 			overlord.log(lang.getText("LOGentry00155")+" "+path + ".abyss", "text", true);
-			overlord.markNetSaved();
 			return true;
 		} catch (Exception e) {
 			System.err.println("Error: " + e.getMessage());

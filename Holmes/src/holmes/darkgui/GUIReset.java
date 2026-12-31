@@ -46,6 +46,11 @@ public class GUIReset {
 	 * @return boolean - true, jeśli nowy projekt został zainicjowany, false w przeciwnym wypadku/
 	 */
 	public boolean newProjectInitiated() {
+		return newProjectInitiated(() -> true);
+	}
+
+	/** Sprawdzenie po ewentualnym zapisie bieżącej sieci, przed pierwszą zmianą arkusza. */
+	public boolean newProjectInitiated(java.util.function.BooleanSupplier beforeClear) {
         if (holmes.petrinet.simulators.QuickSimTools.isRunning()) {
             holmes.darkgui.StateAccess.warnBusy(null);
             return false;
@@ -60,12 +65,15 @@ public class GUIReset {
 		if (overlord.getNetChangeStatus()) {
 			int choice = askBeforeClearing();
 			if (choice == 1) {
-				if (!overlord.io.saveAsGlobal())
+				if (!overlord.io.saveBeforeDiscard())
 					return false;
 			} else if (choice != 0) { // Cancel, Esc lub zamknięcie okna
 				return false;
 			}
 		}
+
+		if (!beforeClear.getAsBoolean())
+			return false;
 
 		PetriNet pNet = overlord.getWorkspace().getProject();
 		for (GraphPanel gp : pNet.getGraphPanels()) {

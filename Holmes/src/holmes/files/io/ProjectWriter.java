@@ -2,7 +2,7 @@ package holmes.files.io;
 
 import java.awt.Point;
 import java.io.BufferedWriter;
-import java.io.FileWriter;
+import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -40,8 +40,8 @@ public class ProjectWriter {
 	private final ArrayList<String> p_invariantsNames;
 	private final ArrayList<ArrayList<Transition>> mctData;
 	private final ArrayList<String> mctNames;
-	private final ArrayList<StatePlacesVector> statesMatrix;
-	private final ArrayList<MultisetM> statesMatrixXTPN;
+    private final ProjectStateIO stateIO;
+    private String writeError = "";
 	private final ArrayList<SPNdataVector> firingRatesMatrix;
 	private final ArrayList<SSAplacesVector> ssaMatrix;
 	
@@ -65,21 +65,24 @@ public class ProjectWriter {
 		p_invariantsNames = projectCore.accessP_InvDescriptions();
 		mctData = projectCore.getMCTMatrix();
 		mctNames = projectCore.accessMCTnames();
-		statesMatrix = projectCore.accessStatesManager().accessStateMatrix();
-		statesMatrixXTPN = projectCore.accessStatesManager().accessStateMatrixXTPN();
+        stateIO = new ProjectStateIO(projectCore);
 		firingRatesMatrix = projectCore.accessFiringRatesManager().accessSPNmatrix();
 		ssaMatrix = projectCore.accessSSAmanager().accessSSAmatrix();
 	}
-	
+
+    public String getWriteError() { return writeError; }
+
 	/**
 	 * Główna metoda odpowiedzialna za zapis pliku projektu.
 	 * @return true po zapisie i zamknięciu wszystkich bloków oraz podmianie pliku.
 	 */
 	public boolean writeProject(String filepath) {
-		Path temporary = null;
+        writeError = "";
+        Path temporary = null;
 		try {
-			for (Transition trans : transitions)
-				trans.fpnExtension.checkFunctions(arcs, places);
+            if (!places.equals(projectCore.getPlaces()) || !transitions.equals(projectCore.getTransitions()))
+                throw new IOException("The network changed. Start Save again.");
+            stateIO.validate();
 			XTPNdataMode = projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN;
 
 			Path target = Path.of(filepath).toAbsolutePath();
@@ -101,7 +104,8 @@ public class ProjectWriter {
 			temporary = null;
 			return true;
 		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00226exception") + "\n" + e.getMessage(), "error", true);
+            writeError = e.getMessage() == null ? e.toString() : e.getMessage();
+            overlord.log(lang.getText("LOGentry00226exception") + "\n" + writeError, "error", true);
 			return false;
 		} finally {
 			if (temporary != null) {
@@ -115,7 +119,7 @@ public class ProjectWriter {
 	}
 
 	private boolean writeContents(Path file) throws IOException {
-		try (BufferedWriter bw = new BufferedWriter(new FileWriter(file.toFile()))) {
+        try (BufferedWriter bw = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
 			String projName = projectCore.getName();
 			DateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm:ss");
 			Date date = new Date();
@@ -129,9 +133,8 @@ public class ProjectWriter {
 			bw.write("  <PlaceInvData>"+newline);
 			bw.write("  <MCT data>"+newline);
 			bw.write("  <StatesMatrix>"+newline);
-			if(XTPNdataMode) {
-				bw.write("  <StatesXTPNMatrix>" + newline);
-			}
+            if (XTPNdataMode) bw.write("  <StatesXTPNMatrix>" + newline);
+            bw.write("  <StateManagerSelection>" + newline);
 			bw.write("  <FunctionsData>"+newline);
 			bw.write("  <FiringRatesData>"+newline);
 			bw.write("  <SSAmatrix>"+newline);
@@ -154,16 +157,8 @@ public class ProjectWriter {
 			boolean statusMCT = saveMCT(bw);
 			bw.write("<MCT data end>"+newline);
 			
-			bw.write("<States data>"+newline);
-			boolean statusStates = saveStates(bw);
-			bw.write("<States data end>"+newline);
-
-			boolean statusXTPNStates = false;
-			if(XTPNdataMode) {
-				bw.write("<States XTPN data>"+newline);
-				statusXTPNStates = saveStatesXTPN(bw);
-				bw.write("<States XTPN data end>"+newline);
-			}
+            stateIO.writeRows(bw, false);
+            if (XTPNdataMode) stateIO.writeRows(bw, true);
 
 			bw.write("<Firing rates data>"+newline);
 			boolean statusFR = saveFiringRates(bw);
@@ -172,20 +167,20 @@ public class ProjectWriter {
 			bw.write("<SSA vectors data>"+newline);
 			boolean statusSSA = saveSSAvectors(bw);
 			bw.write("<SSA vectors data end>"+newline);
+            stateIO.writeSelection(bw);
 
 			overlord.log("*******************************************************","text", true);
 			overlord.log(lang.getText("PW_entry001")+" "+statusNet, "text", true);
 			overlord.log(lang.getText("PW_entry002")+" "+(statusInv && t_invariantsMatrix != null && !t_invariantsMatrix.isEmpty()), "text", true);
 			overlord.log(lang.getText("PW_entry003")+" "+(statusPInv && p_invariantsMatrix != null && !p_invariantsMatrix.isEmpty()), "text", true);
 			overlord.log(lang.getText("PW_entry004")+" "+(statusMCT && mctData != null && !mctData.isEmpty()), "text", true);
-			overlord.log(lang.getText("PW_entry005")+" "+statusStates, "text", true);
-			overlord.log(lang.getText("PW_entry006")+" "+statusXTPNStates, "text", true);
+            overlord.log(lang.getText("PW_entry005") + true, "text", true);
+            overlord.log(lang.getText("PW_entry006") + XTPNdataMode, "text", true);
 			overlord.log(lang.getText("PW_entry007")+" "+statusFR, "text", true);
 			overlord.log(lang.getText("PW_entry008")+" "+statusSSA, "text", true);
 			overlord.log("*******************************************************","text", true);
 
-			return statusNet && statusInv && statusPInv && statusMCT && statusStates
-					&& (!XTPNdataMode || statusXTPNStates) && statusFR && statusSSA;
+            return statusNet && statusInv && statusPInv && statusMCT && statusFR && statusSSA;
 		}
 	}
 
@@ -693,7 +688,15 @@ public class ProjectWriter {
 					if(fc.simpleExpression.isEmpty())
 						continue;
 					
-					bw.write(spaces(sp)+"<T"+t+";"+fc.fID+";"+fc.simpleExpression+";"+fc.correct+";"+fc.enabled+">"+newline);
+                    if (fc.arc == null || !arcs.contains(fc.arc)) continue;
+                    boolean incoming = fc.arc.getEndNode() == transition;
+                    int p = places.indexOf(incoming ? fc.arc.getStartNode() : fc.arc.getEndNode());
+                    if (p < 0 || (!incoming && fc.arc.getStartNode() != transition))
+                        throw new IOException("Invalid functional arc at t" + t);
+                    // The cached fID can still contain the index from before a place was removed.
+                    String id = incoming ? "p" + p + "-->T" : "T-->p" + p;
+                    bw.write(spaces(sp) + "<T" + t + ";" + id + ";" + fc.simpleExpression
+                            + ";" + fc.correct + ";" + fc.enabled + ">" + newline);
 				}
 			}
 			
@@ -860,125 +863,6 @@ public class ProjectWriter {
 			return true;
 		} catch (Exception e) {
 			overlord.log(lang.getText("LOGentry00235exception")+"\n"+e.getMessage(), "error", true);
-			return false;
-		}
-	}
-	
-	/**
-	 * Sekcja odpowiedzialna za zapis tablicy stanów sieci.
-	 * @param bw (<b>BufferedWriter</b>) obiekt zapisujący.
-	 * @return (<b>boolean</b>) - true, jeśli operacja się powiodła, a pacjent nie zmarł.
-	 */
-	private boolean saveStates(BufferedWriter bw) {
-		try {
-			int sp = 2;
-			int statesNumber = statesMatrix.size();
-	
-			if(!places.isEmpty()) {
-				bw.write(spaces(sp)+"<States: "+statesNumber+">"+newline);
-				for (StatePlacesVector vector : statesMatrix) {
-					sp = 4;
-					StringBuilder stateLine = new StringBuilder();
-					for (Double value : vector.accessVector()) {
-						stateLine.append(value).append(";");
-					}
-					stateLine = new StringBuilder(stateLine.substring(0, stateLine.length() - 1)); //usun ostatni ';'
-					bw.write(spaces(sp) + stateLine + newline);
-
-					String type = vector.getStateType();
-					bw.write(spaces(sp) + type + ";" + newline);
-					bw.write(spaces(sp) + Tools.convertToCode(vector.getDescription()) + newline);
-				}
-			} else {
-				bw.write(spaces(sp)+"<States: 0>"+newline);
-			}
-			sp = 2;
-			bw.write(spaces(sp)+"<EOSt>"+newline);
-			
-			return true;
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00236exception")+"\n"+e.getMessage(), "error", true);
-			return false;
-		}
-	}
-
-	/**
-	 * Sekcja odpowiedzialna za zapis tablicy stanów sieci.
-	 * @param bw (<b>BufferedWriter</b>) obiekt zapisujący.
-	 * @return (<b>boolean</b>) - true, jeśli operacja się powiodła, a pacjent nie zmarł.
-	 */
-	private boolean saveStatesXTPN(BufferedWriter bw) {
-		try {
-			int sp = 2;
-			int statesNumber = statesMatrixXTPN.size();
-
-			if(!places.isEmpty()) {
-				bw.write(spaces(sp)+"<States: "+statesNumber+">"+newline);
-				StringBuilder stateLine = new StringBuilder();
-				String type;
-				String description;
-				int placeIndex = -1;
-				int stateProcessed = -1;
-				for (MultisetM multisetMobject : statesMatrixXTPN) {
-					stateProcessed++;
-					stateLine.setLength(0);
-					type = multisetMobject.getStateType();
-					description = multisetMobject.getDescription();
-					sp = 4;
-
-					for(ArrayList<Double> multisetK : multisetMobject.accessArrayListSOfMultiset_M()) { //zapis multizbiorów tokenów
-						placeIndex++;
-
-						if(placeIndex + 1 > places.size()) {
-							overlord.log(lang.getText("LOGentry00237a")+stateProcessed
-									+lang.getText("LOGentry00237b"), "error", true);
-							int placeError = 0;
-							for(ArrayList<Double> multisetKK : multisetMobject.accessArrayListSOfMultiset_M()) {
-								String mTxt = "";
-								for(double d : multisetKK) {
-									mTxt += d + " | ";
-								}
-								overlord.log("p_"+placeError+":=  (" +mTxt+")", "error", true);
-							}
-							return false;
-						} else {
-							boolean isXTPNplace = multisetMobject.isPlaceStoredAsGammaActive(placeIndex);
-							if(isXTPNplace) {
-								if(multisetK.isEmpty()) {
-									stateLine.append("-1.0;");
-								} else {
-									int counter = 0;
-									for(Double token : multisetK) {
-										counter++;
-										if(counter == multisetK.size())  { //jeżeli to ostatni token
-											stateLine.append(token).append(";"); //separator multizbiorów
-										} else {
-											stateLine.append(token).append(":"); //separator multizbiorów
-										}
-									}
-								}
-							} else {
-								double classTokens = multisetK.get(0);
-								stateLine.append((int)classTokens).append("(C);");
-							}
-						}
-					}
-					stateLine = new StringBuilder(stateLine.substring(0, stateLine.length() - 1)); //usun ostatni ';'
-					bw.write(spaces(sp) + stateLine + newline);
-					bw.write(spaces(sp) + type + ";" + newline);
-					bw.write(spaces(sp) + Tools.convertToCode(description) + newline);
-					placeIndex = -1;
-				}
-
-			} else {
-				bw.write(spaces(sp)+"<States: 0>"+newline);
-			}
-			sp = 2;
-			bw.write(spaces(sp)+"<EOSt>"+newline);
-
-			return true;
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00238exception")+"\n"+e.getMessage(), "error", true);
 			return false;
 		}
 	}

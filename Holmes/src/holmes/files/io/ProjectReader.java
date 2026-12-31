@@ -3,6 +3,10 @@ package holmes.files.io;
 import java.awt.Dimension;
 import java.awt.Point;
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.function.Predicate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -52,13 +56,13 @@ public class ProjectReader {
 	private int globalMaxWidth = 0;
 	
 	//które bloki w ogóle próbowac czytać (zależne od tagów w sekcji [Project blocks]
-	private boolean subnets = false; //bloki coarse
-	private boolean states = false;
-	private boolean statesXTPN = false;
-	private boolean functions = false;
-	private boolean firingRates = false;
-	private boolean pInvariants = false;
-	private boolean ssaData = false;
+    private boolean subnets, functions;
+    private String readError = "";
+    private int unreadableFunctions;
+    private boolean recovered;
+
+    public String getReadError() { return readError; }
+    public boolean wasRecovered() { return recovered; }
 
 	//obługa elementów kolorowanych:
 	private boolean isPlaceColored = false;
@@ -86,264 +90,208 @@ public class ProjectReader {
 		arcs = projectCore.getArcs();
 	}
 
-	public boolean readProjectForLabelComparison(String filepath) {
-		if (projectCore == overlord.getWorkspace().getProject())
-			return false;
+    private static void restoreCounters(String counters) {
+        String[] parts = counters.split(";");
+        IdGenerator.setStartId(Integer.parseInt(parts[0]));
+        IdGenerator.setPlaceId(Integer.parseInt(parts[1]));
+        IdGenerator.setTransitionId(Integer.parseInt(parts[2]));
+    }
 
-		// Konstruktory P, T i łuków korzystają ze wspólnych liczników edytora.
-		String[] ids = IdGenerator.getCurrentValues().split(";");
-		try (BufferedReader buffer = new BufferedReader(new FileReader(filepath))) {
-			overlord.log(lang.getText("LOGentry00241")+ " " + filepath, "text", true);
-			if (!readProjectHeader(buffer)) {
-				overlord.log(lang.getText("LOGentry00242"), "error", true);
-				return false;
-			}
-			if (!readNetwork(buffer, true)) {
-				overlord.log(lang.getText("LOGentry00243"), "error", true);
-				return false;
-			}
-			return true;
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00244exception")+"\n"+e.getMessage(), "error", true);
-			return false;
-		} finally {
-			IdGenerator.setStartId(Integer.parseInt(ids[0]));
-			IdGenerator.setPlaceId(Integer.parseInt(ids[1]));
-			IdGenerator.setTransitionId(Integer.parseInt(ids[2]));
-		}
-	}
+    public boolean readProjectForLabelComparison(String filepath) {
+        if (projectCore == overlord.getWorkspace().getProject()) return false;
+        String counters = IdGenerator.getCurrentValues();
+        try {
+            parseNetwork(new ProjectDocument(Files.readAllBytes(Path.of(filepath))));
+            return true;
+        } catch (Exception ex) {
+            return failed(ex);
+        } finally {
+            restoreCounters(counters);
+        }
+    }
 
-	/**
-	 * Metoda odpowiedzialna za odczyt danych projektu, do którego ścieżka podana jest jako parametr. 
-	 * @param filepath String - pełna ścieżka do pliku projektu
-	 * @return boolean - true, jeśli operacja się powiodła
-	 */
-	public boolean readProject(String filepath) {
-		if (projectCore != overlord.getWorkspace().getProject() || !overlord.reset.newProjectInitiated())
-			return false;
-		boolean status;
-		projectCore.setProjectType(PetriNet.GlobalNetType.PN);
-		XTPNdataMode = false;
-		
-		try (BufferedReader buffer = new BufferedReader(new FileReader(filepath))) {
-			overlord.log(lang.getText("LOGentry00241")+" "+filepath, "text", true);
+    private boolean failed(Exception ex) {
+        readError = ex.getMessage() == null ? ex.toString() : ex.getMessage();
+        overlord.log(lang.getText("LOGentry00256exception") + "\n" + readError, "error", true);
+        return false;
+    }
 
-			status = readProjectHeader(buffer);
-			if (!status) {
-				overlord.log(lang.getText("LOGentry00242"), "error", true);
-				return false;
-			}
+    /** Batch callers never implicitly agree to a lossy recovery. */
+    public boolean readProject(String filepath) {
+        return readProject(filepath, null);
+    }
 
-			try {
-				status = readNetwork(buffer,false);
-				if(!status) {
-					overlord.log(lang.getText("LOGentry00243"), "error", true);
-					return false;
-				}
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00245exception")+"\n"+e.getMessage(), "error", true);
-				return false;
-			}
+    public boolean readProject(String filepath, Predicate<String> acceptRecovery) {
+        readError = "";
+        recovered = false;
+        if (projectCore != overlord.getWorkspace().getProject()) return false;
+        try {
+            Path path = Path.of(filepath);
+            byte[] bytes = Files.readAllBytes(path);
+            ProjectDocument file = new ProjectDocument(bytes);
+            overlord.log(lang.getText("LOGentry00241") + " " + filepath, "text", true);
+            if (file.legacyEncoding)
+                overlord.log("Legacy project decoded as Windows-1250.", "warning", true);
 
-			try {
-				status = readTInvariants(buffer);
-				if(!status) {
-					projectCore.setT_InvMatrix(null, false);
-				} else {
-					try{
-						overlord.getT_invBox().showT_invBoxWindow(projectCore.getT_InvMatrix());
-						overlord.reset.setT_invariantsStatus(true);
-					} catch (Exception e) {
-						overlord.log(lang.getText("LOGentry00246exception")+"\n"+e.getMessage(), "error", true);
-					}
-				}
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00247exception")+"\n"+e.getMessage(), "error", true);
-				return false;
-			}
+            // No GUI reset or user prompt during parsing. The temporary model owns every node and row.
+            String previous = IdGenerator.getCurrentValues();
+            ProjectReader parsed;
+            String next;
+            try {
+                IdGenerator.resetIDgenerator();
+                parsed = new ProjectReader(true);
+                parsed.parseNetwork(file);
+                new ProjectStateIO(parsed.projectCore).read(file);
+                parsed.parseAnalysis(file);
+                next = IdGenerator.getCurrentValues();
+            } finally {
+                restoreCounters(previous);
+            }
 
-			try {
-				if(pInvariants) {
-					status = readPInvariants(buffer);
-					if(!status) {
-						projectCore.setP_InvMatrix(null);
-					} else {
-						try{
-							overlord.getP_invBox().showP_invBoxWindow(projectCore.getP_InvMatrix());
-						} catch (Exception e) {
-							overlord.log(lang.getText("LOGentry00248exception")+"\n"+e.getMessage(), "error", true);
-						}
-					}
-				}
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00249exception")+"\n"+e.getMessage(), "error", true);
-				return false;
-			}
+            boolean recovery = !file.problems().isEmpty();
+            if (recovery) {
+                for (String issue : file.problems()) overlord.log(issue, "warning", true);
+                if (acceptRecovery == null) {
+                    readError = file.summary();
+                    return false;
+                }
+                if (!acceptRecovery.test(file.summary())) return false;
+            }
+            // Save and continue can replace the very file we have just inspected.
+            if (!overlord.reset.newProjectInitiated(() -> unchanged(path, bytes))) return false;
+            restoreCounters(next);
+            install(parsed.projectCore);
+            recovered = recovery;
+            refreshWindows();
+            return true;
+        } catch (Exception ex) {
+            return failed(ex);
+        }
+    }
 
-			try {
-				status = readMCT(buffer);
-				if(!status) {
-					projectCore.setMCTMatrix(null, false);
-				} else {
-					try{
-						overlord.getMctBox().showMCT(projectCore.getMCTMatrix());
-						overlord.reset.setMCTStatus(true);
-					} catch (Exception e) {
-						overlord.log(lang.getText("LOGentry00250exception")+"\n"+e.getMessage(), "error", true);
-					}
-				}
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00251exception")+"\n"+e.getMessage(), "error", true);
-				return false;
-			}
+    private boolean unchanged(Path path, byte[] bytes) {
+        try {
+            if (Files.size(path) == bytes.length && Arrays.equals(Files.readAllBytes(path), bytes)) return true;
+            throw new IOException("The file changed while opening. Open it again.");
+        } catch (IOException ex) {
+            return failed(ex);
+        }
+    }
 
-			try {
-				if(states) {
-					status = readStates(buffer);
-					if(!status) {
-						projectCore.accessStatesManager().createCleanStatePN();
-					}
-				} else {
-					projectCore.accessStatesManager().createCleanStatePN();
-				}
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00252exception")+"\n"+e.getMessage(), "error", true);
-				return false;
-			}
+    private void parseNetwork(ProjectDocument file) throws IOException {
+        projectCore.setProjectType(file.netType());
+        XTPNdataMode = projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN;
+        projectCore.setName(file.projectName());
+        subnets = file.netTag("MetaNodes:");
+        functions = file.netTag("Functions data block>");
+        if (!readNetwork(file.reader("Net data")))
+            throw new IOException(readError.isBlank() ? "Invalid network." : readError);
+        if (placesProcessed != file.count("Net data", "Places")
+                || transitionsProcessed != file.count("Net data", "Transitions")
+                || (subnets && metanodesProcessed != file.count("Net data", "MetaNodes")))
+            throw new IOException("The number of nodes differs from the network header.");
+        if (unreadableFunctions > 0) file.problem("Skipped " + unreadableFunctions + " invalid arc functions.");
+    }
 
-			try {
-				if(statesXTPN) {
-					status = readStatesXTPN(buffer);
-					if(!status) {
-						projectCore.accessStatesManager().createFirstMultiset_M();
-					}
-				} else {
-					if(XTPNdataMode) { //tylko dla XTPN
-						projectCore.accessStatesManager().createFirstMultiset_M();
-					}
-				}
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00253exception")+"\n"+e.getMessage(), "error", true);
-				return false;
-			}
+    private void parseAnalysis(ProjectDocument file) {
+        if (file.has("Invariants data") && (!readTInvariants(file.reader("Invariants data"))
+                || t_invariantsProcessed != file.optionalCount("Invariants data", "Invariants"))) {
+            projectCore.setT_InvMatrix(null, false);
+            file.problem("Invalid T-invariants. Skipping this block.");
+        }
+        if (file.has("PlaceInv data") && (!readPInvariants(file.reader("PlaceInv data"))
+                || p_invariantsProcessed != file.optionalCount("PlaceInv data", "PInvariants"))) {
+            projectCore.setP_InvMatrix(null);
+            file.problem("Invalid P-invariants. Skipping this block.");
+        }
+        if (file.emptyLegacyMCT()) {
+            overlord.log("Empty 2015 MCT placeholder skipped.", "text", true);
+        } else if (file.has("MCT data") && (!readMCT(file.reader("MCT data"))
+                || mctProcessed != file.optionalCount("MCT data", "MCT"))) {
+            projectCore.setMCTMatrix(null, false);
+            file.problem("Invalid MCT sets. Skipping this block.");
+        }
 
-			try {
-				if(firingRates) {
-					status = readFiringRates(buffer);
-					if(!status) {
-						projectCore.accessFiringRatesManager().createCleanSPNdataVector();
-					}
-				} else {
-					projectCore.accessFiringRatesManager().createCleanSPNdataVector();
-				}
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00254exception")+"\n"+e.getMessage(), "error", true);
-				return false;
-			}
+        int rates = file.optionalCount("Firing rates data", "FRvectors");
+        var fr = projectCore.accessFiringRatesManager();
+        if (rates == 0) fr.createCleanSPNdataVector();
+        else if (!readFiringRates(file.reader("Firing rates data")) || fr.accessSPNmatrix().size() != rates
+                || fr.accessSPNmatrix().stream().anyMatch(v -> v.accessVector().size() != transitionsProcessed)) {
+            file.problem("Invalid firing rates. Creating a default vector.");
+            fr.createCleanSPNdataVector();
+        }
 
-			try {
-				if(ssaData) {
-					status = readSSAvectors(buffer);
-					if(!status) {
-						projectCore.accessSSAmanager().createCleanSSAvector();
-					}
-				} else {
-					projectCore.accessSSAmanager().createCleanSSAvector();
-				}
-			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00255exception")+"\n"+e.getMessage(), "error", true);
-				return false;
-			}
+        int vectors = file.optionalCount("SSA vectors data", "SSA vectors");
+        var ssa = projectCore.accessSSAmanager();
+        if (vectors == 0) ssa.createCleanSSAvector();
+        else if (!readSSAvectors(file.reader("SSA vectors data")) || ssa.accessSSAmatrix().size() != vectors
+                || ssa.accessSSAmatrix().stream().anyMatch(v -> v.accessVector().size() != placesProcessed)) {
+            file.problem("Invalid SSA data. Creating a default vector.");
+            ssa.createCleanSSAvector();
+        }
+    }
 
-			overlord.subnetsGraphics.addRequiredSheets();
-			//overlord.getWorkspace().setSelectedDock(0);
-			projectCore.selectProperSimulatorBox(XTPNdataMode);
-			return true;
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00256exception")+"\n"+e.getMessage(), "error", true);
-			return false;
-		}
-	}
+    private void install(PetriNet parsed) {
+        projectCore.setName(parsed.getName());
+        nodes.addAll(parsed.getNodes());
+        arcs.addAll(parsed.getArcs());
+        var source = parsed.accessStatesManager();
+        var target = projectCore.accessStatesManager();
+        target.resetPN(false);
+        target.accessStateMatrix().addAll(source.accessStateMatrix());
+        target.removeAllMultisets_M(false);
+        target.accessStateMatrixXTPN().addAll(source.accessStateMatrixXTPN());
+        target.selectedStatePN = source.selectedStatePN;
+        target.selectedStateXTPN = source.selectedStateXTPN;
+        var fr = projectCore.accessFiringRatesManager();
+        fr.reset(true);
+        fr.accessSPNmatrix().addAll(parsed.accessFiringRatesManager().accessSPNmatrix());
+        var ssa = projectCore.accessSSAmanager();
+        ssa.reset(true);
+        ssa.accessSSAmatrix().addAll(parsed.accessSSAmanager().accessSSAmatrix());
+        projectCore.setT_InvMatrix(parsed.getT_InvMatrix(), false);
+        if (parsed.getT_InvMatrix() != null) projectCore.setT_InvDescriptions(parsed.accessT_InvDescriptions());
+        projectCore.setP_InvMatrix(parsed.getP_InvMatrix());
+        if (parsed.getP_InvMatrix() != null) projectCore.setP_InvDescriptions(parsed.accessP_InvDescriptions());
+        projectCore.setMCTMatrix(parsed.getMCTMatrix(), false);
+        if (parsed.getMCTMatrix() != null) projectCore.setMCTNames(parsed.accessMCTnames());
+        projectCore.setProjectType(parsed.getProjectType());
+    }
 
-	/**
-	 * Metoda służąca do czytania bloku składowych pliku projektu.
-	 * @param buffer (<b>BufferedReader</b>) obiekt czytający.
-	 * @return (<b>boolean</b>) - true, jeśli się udało.
-	 */
-	private boolean readProjectHeader(BufferedReader buffer) {
-		try {
-			String line;
-			while(!((line = buffer.readLine()).contains("<Project blocks>"))) {
-				parseHeaderLine(line);
-			}
+    private void refreshWindows() {
+        try {
+            if (functionsPresent()) {
+                HolmesNotepad note = java.awt.GraphicsEnvironment.isHeadless() ? null : new HolmesNotepad(640, 480);
+                boolean invalid = FunctionsTools.validateFunctionNet(note, projectCore.getPlaces());
+                if (note != null) {
+                    if (invalid) note.setVisible(true);
+                    else note.dispose();
+                }
+            }
+            if (projectCore.getT_InvMatrix() != null) {
+                overlord.getT_invBox().showT_invBoxWindow(projectCore.getT_InvMatrix());
+                overlord.reset.setT_invariantsStatus(true);
+            }
+            if (projectCore.getP_InvMatrix() != null)
+                overlord.getP_invBox().showP_invBoxWindow(projectCore.getP_InvMatrix());
+            if (projectCore.getMCTMatrix() != null) {
+                overlord.getMctBox().showMCT(projectCore.getMCTMatrix());
+                overlord.reset.setMCTStatus(true);
+            }
+        } catch (RuntimeException ex) {
+            overlord.log("Project loaded. Analysis panel refresh failed: " + ex, "warning", true);
+        }
+        try {
+            overlord.subnetsGraphics.addRequiredSheets();
+            projectCore.selectProperSimulatorBox(projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN);
+        } catch (RuntimeException ex) {
+            overlord.log("Project loaded. Sheet refresh failed: " + ex, "warning", true);
+        }
+    }
 
-			//line = buffer.readLine();
-			if(line.contains("<Project blocks>")) {
-				while(!((line = buffer.readLine()).contains("</Project blocks>"))) {
-					parseNetblocksLine(line);
-				}
-			} 
-			return true;
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00257exception")+"\n"+e.getMessage(), "error", true);
-			return false;
-		}
-	}
-
-	/**
-	 * Metoda czyta linie nagłówka pliku projektu.
-	 * @param line (<b>String</b>) linia do odczytu z pliku.
-	 */
-	private void parseHeaderLine(String line) {
-		String backup = line;
-		try {
-			String query = "Project name";
-			if(line.contains(query)) {
-				line = line.substring(line.indexOf("name:")+6);
-				projectCore.setName(line);
-				return;
-			}
-			query = "Date:";
-			if(line.contains(query)) {
-				return;
-			}
-			query = "Net type:";
-			if(line.contains(query)) {
-				line = line.substring(line.indexOf("type:")+6);
-				projectCore.setProjectType(projectCore.getNetTypeByName(line));
-				XTPNdataMode = projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN;
-			}
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00258exception_1")+" "+backup+" "
-					+lang.getText("LOGentry00258exception_2") +" "+transitionsProcessed, "error", true);
-		}
-	}
-
-	/**
-	 * Metoda czyta blok informujący, które bloki są w ogóle w pliku projektu.
-	 * @param line (<b>String</b>) linia do czytania.
-	 */
-	private void parseNetblocksLine(String line) {
-		try {
-			if(line.toLowerCase().contains("subnets")) {
-				subnets = true;
-			} else if(line.toLowerCase().contains("statesmatrix")) {
-				states = true;
-			} else if(line.toLowerCase().contains("statesxtpnmatrix")) {
-				statesXTPN = true;
-			} else if(line.toLowerCase().contains("functions")) {
-				functions = true;
-			} else if(line.toLowerCase().contains("firingratesdata")) {
-				firingRates = true;
-			} else if(line.toLowerCase().contains("placeinvdata")) {
-				pInvariants = true;
-			} else if(line.toLowerCase().contains("ssamatrix")) {
-				ssaData = true;
-			}
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00259exception")+" "+ line, "error", true);
-		}
-	}
+    private boolean functionsPresent() {
+        return projectCore.getTransitions().stream().anyMatch(t -> t.fpnExtension.isFunctional());
+    }
 
 	/**
 	 * Metoda odczytująca dane sieci z pliku projektu i tworząca sieć na bazie miejsc, tranzycji i łuków.
@@ -351,7 +299,7 @@ public class ProjectReader {
 	 * @return (<b>boolean</b>) - true, jeśli się udało.
 	 */
 	@SuppressWarnings("StatementWithEmptyBody")
-	private boolean readNetwork(BufferedReader buffer, boolean isLabelComparison) {
+	private boolean readNetwork(BufferedReader buffer) {
 		boolean status;
 		try {
 			String line; // = buffer.readLine();
@@ -368,9 +316,7 @@ public class ProjectReader {
 				while(go) {
 					if(XTPNdataMode) { //tworzymy sieć XTPN
 						PlaceXTPN place = new PlaceXTPN(IdGenerator.getNextId(), 0, new Point(20,20));
-						while(!((line = buffer.readLine()).contains("<EOP>"))) {
-							parsePlaceLine(line, place);
-						}
+						readPlaceFields(buffer, place);
 						line = buffer.readLine(); // przewiń do --> Place : 1 albo patrz niżej:
 						if(line.contains("<Places data block end>")) {
 							go = false;
@@ -380,9 +326,7 @@ public class ProjectReader {
 					} else { //tryb zwykłej sieci
 						int nextID = IdGenerator.getNextId();
 						Place place = new Place(nextID, 0, new Point(20,20));
-						while(!((line = buffer.readLine()).contains("<EOP>"))) {
-							parsePlaceLine(line, place);
-						}
+						readPlaceFields(buffer, place);
 						line = buffer.readLine(); // przewiń do --> Place : 1 albo patrz niżej:
 						if(line.contains("<Places data block end>")) {
 							go = false;
@@ -413,10 +357,7 @@ public class ProjectReader {
 				while(go) {
 					if(XTPNdataMode) { //tworzymy sieć XTPN
 						TransitionXTPN transition = new TransitionXTPN(IdGenerator.getNextId(), 0, new Point(20,20));
-
-						while(!((line = buffer.readLine()).contains("<EOT>"))) {
-							parseTransitionLine(line, transition);
-						}
+						readTransitionFields(buffer, transition);
 						line = buffer.readLine(); // przewiń do -> Transition: 1 lub patrz niżej:
 						if(line.contains("<Transitions data block end>")) {
 							go = false;
@@ -427,10 +368,7 @@ public class ProjectReader {
 					} else { //tryb zwykłej sieci
 						int nextID = IdGenerator.getNextId();
 						Transition transition = new Transition(nextID, 0, new Point(20,20));
-
-						while(!((line = buffer.readLine()).contains("<EOT>"))) {
-							parseTransitionLine(line, transition);
-						}
+						readTransitionFields(buffer, transition);
 						line = buffer.readLine(); // przewiń do -> Transition: 1 lub patrz niżej:
 						if(line.contains("<Transitions data block end>")) {
 							go = false;
@@ -462,9 +400,8 @@ public class ProjectReader {
 					while(go) {
 						MetaNode metanode = new MetaNode(0, IdGenerator.getNextId(), new Point(20,20), MetaType.SUBNET);
 						
-						while(!((line = buffer.readLine()).contains("<EOT>"))) {
-							parseMetaNodesLine(line, metanode);
-						}
+						for (String field : nodeFields(buffer, "MetaNode", metanodesProcessed, "<EOT>"))
+							parseMetaNodesLine(field, metanode);
 						line = buffer.readLine(); // przewiń do -> Transition: 1 lub patrz niżej:
 						if(line.contains("<MetaNodes data block end>")) {
 							go = false;
@@ -487,8 +424,8 @@ public class ProjectReader {
 			HashSet<Arc> directed = new HashSet<>();
 			while(!(line = buffer.readLine()).contains("Arcs data block end")) {
 				Arc newArc = parseArcLine(line, places, transitions, metanodes);
-				if (isLabelComparison && newArc == null)
-					return false;
+				if (newArc == null)
+					throw new IOException("Invalid arc " + arcsProcessed + ": " + line.strip());
 				if(newArc != null) {
 					arcsProcessed++;
 					arcs.add(newArc);
@@ -517,25 +454,15 @@ public class ProjectReader {
 				}
 			}
 			// validateFunctionNet pobiera tranzycje z otwartej sieci w edytorze.
-			if (!isLabelComparison) {
-				HolmesNotepad notepad = new HolmesNotepad(640, 480);
-				notepad.setVisible(true);
-				boolean errStatus = FunctionsTools.validateFunctionNet(notepad, places);
-				if (errStatus)
-					notepad.setVisible(true);
-				else
-					notepad.dispose();
-			}
-			
 			overlord.log(lang.getText("LOGentry00260a")+" "+placesProcessed+" " +lang.getText("LOGentry00260b")
 					+ " "+transitionsProcessed+ " "+lang.getText("LOGentry00260c")
 					+ " "+arcsProcessed+" "+lang.getText("LOGentry00260d") 
 					+ " "+functionsRead+" "+ lang.getText("LOGentry00260e"), "text", true);
-			if(functionsFailed > 0)
-				overlord.log(lang.getText("LOGentry00261a")+" "+functionsFailed+" "+lang.getText("LOGentry00261b"), "error", true);
+            unreadableFunctions = functionsFailed;
 			
 			status = true;
 		} catch (Exception e) {
+			readError = e.getMessage() == null ? e.toString() : e.getMessage();
 			overlord.log(lang.getText("LOGentry00262"), "error", true);
 			overlord.log(lang.getText("LOGentry00263a")+" "+placesProcessed+" "+lang.getText("LOGentry00263b")
 					+" "+transitionsProcessed+ " "+lang.getText("LOGentry00263c")
@@ -575,6 +502,121 @@ public class ProjectReader {
 			return false;
 		}
 	}
+	// A tag is one line. Text in a comment must not end the enclosing node or replace a property.
+	private static String fieldValue(String line) {
+		return line.substring(line.indexOf(':') + 1, line.length() - 1);
+	}
+
+	private static ArrayList<String> nodeFields(BufferedReader buffer, String kind, int index, String end) throws IOException {
+		ArrayList<String> lines = new ArrayList<>();
+		int declared = 1;
+		boolean countRead = false;
+		HashSet<Integer> locations = new HashSet<>();
+		String id = kind + " " + index;
+		String line;
+		while ((line = buffer.readLine()) != null) {
+			line = line.strip();
+			if (line.equals(end)) {
+				if (locations.size() != declared || declared <= 0)
+					throw new IOException(id + ": expected " + declared + " locations, found " + locations.size());
+				return lines;
+			}
+			if (line.isEmpty()) continue;
+			if (!line.endsWith(">") || line.startsWith("<" + kind + ":") || line.equals("<EOP>") || line.equals("<EOT>"))
+				throw new IOException(id + ": invalid field or missing " + end);
+			if (line.startsWith("<" + kind + " locations:")) {
+				if (countRead || !locations.isEmpty()) throw new IOException(id + ": duplicate or late location count");
+				countRead = true;
+				declared = Integer.parseInt(fieldValue(line));
+			}
+			if (line.startsWith("<" + kind + " location data sheet/x/y/elIndex:")) {
+				int el = Integer.parseInt(line.substring(line.lastIndexOf(';') + 1, line.length() - 1));
+				if (el < 0 || el >= declared || !locations.add(el))
+					throw new IOException(id + ": invalid or duplicate location " + el);
+			}
+			lines.add(line);
+		}
+		throw new EOFException(id + ": missing " + end);
+	}
+
+	private static double timeValue(String line) {
+		double value = Double.parseDouble(fieldValue(line));
+		if (!Double.isFinite(value)) throw new IllegalArgumentException(line);
+		return value;
+	}
+
+	private static boolean timeMode(String line) {
+		return switch (fieldValue(line).strip().toLowerCase(java.util.Locale.ROOT)) {
+			case "true" -> true;
+			case "false" -> false;
+			default -> throw new IllegalArgumentException(line);
+		};
+	}
+
+	private static void checkBounds(String id, boolean enabled, double min, double max) {
+		// Inactive parameters are retained, including the old -1 sentinel.
+		if (enabled && (min < 0 || min > max))
+			throw new IllegalArgumentException(id + " [" + min + ", " + max + "]");
+	}
+
+	private void readPlaceFields(BufferedReader buffer, Place place) throws IOException {
+		isPlaceColored = false;
+		tabPlaceTokens = null;
+		String values = null;
+		boolean countRead = false;
+		for (String field : nodeFields(buffer, "Place", placesProcessed, "<EOP>")) {
+			if (field.startsWith("<Place tokens:")) {
+				if (countRead) throw new IOException("p" + placesProcessed + ": duplicate token count");
+				countRead = true;
+			}
+			if (field.startsWith("<Place XTPN multiset:") || field.equals("<Place XTPN multiset>")) {
+				if (values != null) throw new IOException("p" + placesProcessed + ": duplicate multiset");
+				values = field.contains(":") ? fieldValue(field) : "";
+			} else parsePlaceLine(field, place);
+		}
+		String id = "p" + placesProcessed;
+		int count = place.getTokensNumber();
+		if (!countRead || count < 0) throw new IOException(id + ": invalid or missing token count");
+		if (!(place instanceof PlaceXTPN x)) return;
+		checkBounds(id + " γ", x.isGammaModeActive(), x.getGammaMinValue(), x.getGammaMaxValue());
+		// Older editors also wrote a list of zero ages for classical places. The count is authoritative.
+		if (!x.isGammaModeActive()) {
+			if (values != null && !values.isBlank())
+				overlord.log(id + ": γ off. Kept " + count + " tokens and ignored obsolete ages.", "warning", true);
+			return;
+		}
+		var ages = x.accessMultiset();
+		if (values != null && !values.isBlank()) {
+			for (String value : values.split(":", -1)) {
+				double age;
+				try {
+					age = Double.parseDouble(value);
+				} catch (NumberFormatException e) {
+					throw new IOException(id + ": invalid token age '" + value + "'", e);
+				}
+				if (!P_StateManager.validAge(age, x))
+					throw new IOException(lang.getText("SM2_ageError").formatted(placesProcessed, age, x.getGammaMaxValue()));
+				ages.add(age);
+			}
+		}
+		if (ages.size() != count)
+			throw new IOException(id + ": " + count + " tokens, " + ages.size() + " ages with γ on");
+		ages.sort(Collections.reverseOrder());
+	}
+
+	private void readTransitionFields(BufferedReader buffer, Transition transition) throws IOException {
+		isTransitionColored = false;
+		tabTransReqTokens = null;
+		for (String field : nodeFields(buffer, "Transition", transitionsProcessed, "<EOT>"))
+			parseTransitionLine(field, transition);
+		if (transition instanceof TransitionXTPN x) {
+			x.setTransType(TransitionType.XTPN);
+			String id = "t" + transitionsProcessed;
+			checkBounds(id + " α", x.isAlphaModeActive(), x.getAlphaMinValue(), x.getAlphaMaxValue());
+			checkBounds(id + " β", x.isBetaModeActive(), x.getBetaMinValue(), x.getBetaMaxValue());
+		}
+	}
+
 
 	/**
 	 * Metoda analizująca przeczytaną linię pliku opisującą miejsce sieci i wprowadzające odpowiednie zmiany
@@ -586,45 +628,36 @@ public class ProjectReader {
 		String backup = line;
 		try {
 			String query = "Place gID:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				//line = line.substring(line.indexOf(query)+query.length());
 				return;
 			}
 			
 			query = "Place name:";
-			if(line.contains(query)) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
+			if(line.startsWith("<" + query)) {
+				line = fieldValue(line);
 				place.setName(line);
 				return;
 			}
 			
 			query = "Place comment:";
-			if(line.contains(query)) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
+			if(line.startsWith("<" + query)) {
+				line = fieldValue(line);
 				line = Tools.decodeString(line);
 				place.setComment(line);
 				return;
 			}
 			
 			query = "Place tokens:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
-				try {
-					int tokens = Integer.parseInt(line);
-					place.setTokensNumber(tokens);
-				} catch (Exception exc) {
-					overlord.log(lang.getText("LOGentry00265exception")+" "+placesProcessed
-							+"\n"+exc.getMessage(), "error", true);
-					place.setTokensNumber(0);
-				}
+				place.setTokensNumber(Integer.parseInt(line));
 				return;
 			}
 
 			query = "Place SSAvalue:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				try {
@@ -633,13 +666,13 @@ public class ProjectReader {
 				} catch (Exception exc) {
 					overlord.log(lang.getText("LOGentry00266exception")+" "+placesProcessed
 							+"\n"+exc.getMessage(), "error", true);
-					place.setTokensNumber(0);
+					place.setSSAvalue(0);
 				}
 				return;
 			}
 
 			query = "Place SSAconcStatus:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				try {
@@ -648,33 +681,24 @@ public class ProjectReader {
 				} catch (Exception exc) {
 					overlord.log(lang.getText("LOGentry00267exception")+" "+placesProcessed
 							+"\n"+exc.getMessage(), "error", true);
-					place.setTokensNumber(0);
+					place.setSSAconcentrationStatus(false);
 				}
 				return;
 			}
 
 			query = "Place XTPN status:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				return;
 			}
 
 			query = "Place XTPN gammaMode:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-				if(line.contains("true")) {//isGammaModeActiveXTPN
-					((PlaceXTPN)place).setGammaModeStatus(true);
-				} else if(line.contains("false")) {
-					((PlaceXTPN)place).setGammaModeStatus(false);
-				} else {
-					overlord.log(lang.getText("LOGentry00268")+" "+placesProcessed, "error", true);
-					((PlaceXTPN)place).setGammaModeStatus(true);
-				}
+			if(line.startsWith("<" + query) && XTPNdataMode) {
+				((PlaceXTPN)place).setGammaModeStatus(timeMode(line));
 				return;
 			}
 
 			query = "Place XTPN gammaVisible:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {//isGammaModeActiveXTPN
@@ -689,40 +713,21 @@ public class ProjectReader {
 			}
 
 			query = "Place XTPN gammaMin:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-				try {
-					double gammaMin = Double.parseDouble(line);
-					((PlaceXTPN)place).setGammaMinValue(gammaMin, true);
-				} catch (Exception exc) {
-					overlord.log(lang.getText("LOGentry00270")+" "+placesProcessed
-							+"\n"+exc.getMessage(), "error", true);
-					((PlaceXTPN)place).setGammaMinValue(0, true);
-				}
+			if(line.startsWith("<" + query) && XTPNdataMode) {
+				((PlaceXTPN)place).setGammaMinValue(timeValue(line), true);
 				return;
 			}
 
 			query = "Place XTPN gammaMax:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-				try {
-					double gammaMax = Double.parseDouble(line);
-					((PlaceXTPN)place).setGammaMaxValue(gammaMax, true);
-				} catch (Exception exc) {
-					overlord.log(lang.getText("LOGentry00271")+" "+placesProcessed
-							+"\n"+exc.getMessage(), "error", true);
-					if(((PlaceXTPN)place).getGammaMinValue() > 0)
-						((PlaceXTPN)place).setGammaMaxValue(((PlaceXTPN)place).getGammaMinValue(), true);
-					else
-						((PlaceXTPN)place).setGammaMaxValue(0, true);
-				}
+			if(line.startsWith("<" + query) && XTPNdataMode) {
+				double max = timeValue(line);
+				if (max > Integer.MAX_VALUE) throw new IllegalArgumentException(line);
+				((PlaceXTPN)place).setGammaMaxValue(max, true);
 				return;
 			}
 
 			query = "Place XTPN fractionSize:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				try {
@@ -736,29 +741,8 @@ public class ProjectReader {
 				return;
 			}
 
-			query = "Place XTPN multiset:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-
-				String[] tab = line.split(":");
-				for (String s : tab) {
-					try {
-						double token = Double.parseDouble(s);
-						((PlaceXTPN)place).accessMultiset().add(token); //dodanie poza seterem, aby nie dublować wartości tokensNumber
-					} catch (Exception exc) {
-						overlord.log(lang.getText("LOGentry00273")+" "+placesProcessed
-								+"\n"+exc.getMessage(), "error", true);
-						((PlaceXTPN)place).addTokens_XTPN(1, 0);
-					}
-				}
-				// Tak jak w zapisanych p-stanach, K[0] ma być najstarszym tokenem już przed pierwszym krokiem.
-				((PlaceXTPN)place).accessMultiset().sort(Collections.reverseOrder());
-				return;
-			}
-			
 			query = "Place portal status:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {
@@ -773,7 +757,7 @@ public class ProjectReader {
 			}
 			
 			query = "Place locations:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				try {
@@ -795,7 +779,7 @@ public class ProjectReader {
 			//poniższa część MUSI się wywołać PO tej wyżej, inaczej nie będzie odpowiednio dużo pól ElementLocation!
 			
 			query = "Place location data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -814,7 +798,7 @@ public class ProjectReader {
 				return;
 			}
 			query = "Place name offset data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -831,7 +815,7 @@ public class ProjectReader {
 			}
 
 			query = "Place gamma offset data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -848,7 +832,7 @@ public class ProjectReader {
 			}
 
 			query = "Place invisible:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {
@@ -858,7 +842,7 @@ public class ProjectReader {
 			}
 			
 			query = "Place colored:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {
@@ -869,15 +853,13 @@ public class ProjectReader {
 			}
 			
 			query = "Place colors:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				tabPlaceTokens = line.split(";");
 			}
 		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00276exception_1")+" "+backup+" "
-					+lang.getText("LOGentry00276exception_2")+" "+placesProcessed
-					+"\n"+e.getMessage(), "error", true);
+			throw new IllegalArgumentException("p" + placesProcessed + ": " + backup, e);
 		}
 	}
 	
@@ -891,13 +873,13 @@ public class ProjectReader {
 		String backup = line;
 		try {
 			String query = "Transition gID:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				//line = line.substring(line.indexOf(query)+query.length());
 				return;
 			}
 			
 			query = "Transition type:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 
@@ -905,31 +887,32 @@ public class ProjectReader {
 					case "PN" -> transition.setTransType(TransitionType.PN);
 					case "TPN" -> transition.setTransType(TransitionType.TPN);
 					case "SPN" -> transition.setTransType(TransitionType.SPN);
-					case "CPN" -> transition.setTransType(TransitionType.CPN);
+					case "CPN", "CPNbasic" -> {
+						transition.setTransType(TransitionType.CPN);
+						isTransitionColored = true;
+					}
 					case "XTPN" -> transition.setTransType(TransitionType.XTPN);
 				}
 				return;
 			}
 			
 			query = "Transition name:";
-			if(line.contains(query)) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
+			if(line.startsWith("<" + query)) {
+				line = fieldValue(line);
 				transition.setName(line);
 				return;
 			}
 			
 			query = "Transition comment:";
-			if(line.contains(query)) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
+			if(line.startsWith("<" + query)) {
+				line = fieldValue(line);
 				line = Tools.decodeString(line);
 				transition.setComment(line);
 				return;
 			}
 			
 			query = "Transition eft:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				double eft = Double.parseDouble(line);
@@ -938,7 +921,7 @@ public class ProjectReader {
 			}
 			
 			query = "Transition lft:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				double lft = Double.parseDouble(line);
@@ -947,7 +930,7 @@ public class ProjectReader {
 			}
 			
 			query = "Transition duration:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				double duration = Double.parseDouble(line);
@@ -956,7 +939,7 @@ public class ProjectReader {
 			}
 			
 			query = "Transition TPN status:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				transition.timeExtension.setTPNstatus(line.contains("true"));
@@ -964,7 +947,7 @@ public class ProjectReader {
 			}
 			
 			query = "Transition DPN status:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				transition.timeExtension.setDPNstatus(line.contains("true"));
@@ -972,7 +955,7 @@ public class ProjectReader {
 			}
 			
 			query = "Transition function flag:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				transition.fpnExtension.setFunctional(line.contains("true"));
@@ -980,7 +963,7 @@ public class ProjectReader {
 			}
 			
 			query = "Transition portal status:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {
@@ -990,27 +973,18 @@ public class ProjectReader {
 			}
 
 			query = "Transition XTPN status:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				return;
 			}
 
 			query = "Transition XTPN alphaMode:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-				if(line.contains("true")) {
-					((TransitionXTPN)transition).setAlphaModeStatus(true);
-				} else if(line.contains("false")) {
-					((TransitionXTPN)transition).setAlphaModeStatus(false);
-				} else {
-					overlord.log(lang.getText("LOGentry00277")+" "+transitionsProcessed, "error", true);
-					((TransitionXTPN)transition).setAlphaModeStatus(true);
-				}
+			if(line.startsWith("<" + query) && XTPNdataMode) {
+				((TransitionXTPN)transition).setAlphaModeStatus(timeMode(line));
 				return;
 			}
 
 			query = "Transition XTPN alphaVisible:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {//isGammaModeActiveXTPN
@@ -1025,55 +999,25 @@ public class ProjectReader {
 			}
 
 			query = "Transition XTPN alphaMin:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-				try {
-					double gammaMin = Double.parseDouble(line);
-					((TransitionXTPN)transition).setAlphaMinValue(gammaMin, true);
-				} catch (Exception exc) {
-					overlord.log(lang.getText("LOGentry00279")+" "+transitionsProcessed, "error", true);
-					((TransitionXTPN)transition).setAlphaMinValue(0, true);
-				}
+			if(line.startsWith("<" + query) && XTPNdataMode) {
+				((TransitionXTPN)transition).setAlphaMinValue(timeValue(line), true);
 				return;
 			}
 
 			query = "Transition XTPN alphaMax:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-				try {
-					double gammaMax = Double.parseDouble(line);
-					((TransitionXTPN)transition).setAlphaMaxValue(gammaMax, true);
-				} catch (Exception exc) {
-					overlord.log(lang.getText("LOGentry00280exception")+" "+transitionsProcessed
-							+"\n"+ exc.getMessage(), "error", true);
-					
-					if(((TransitionXTPN)transition).getAlphaMinValue() > 0)
-						((TransitionXTPN)transition).setAlphaMaxValue(((TransitionXTPN)transition).getAlphaMinValue(), true);
-					else
-						((TransitionXTPN)transition).setAlphaMaxValue(0, true);
-				}
+			if(line.startsWith("<" + query) && XTPNdataMode) {
+				((TransitionXTPN)transition).setAlphaMaxValue(timeValue(line), true);
 				return;
 			}
 
 			query = "Transition XTPN betaMode:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-				if(line.contains("true")) {
-					((TransitionXTPN)transition).setBetaModeStatus(true);
-				} else if(line.contains("false")) {
-					((TransitionXTPN)transition).setBetaModeStatus(false);
-				} else {
-					overlord.log(lang.getText("LOGentry00281")+" "+transitionsProcessed, "error", true);
-					((TransitionXTPN)transition).setBetaModeStatus(true);
-				}
+			if(line.startsWith("<" + query) && XTPNdataMode) {
+				((TransitionXTPN)transition).setBetaModeStatus(timeMode(line));
 				return;
 			}
 
 			query = "Transition XTPN betaVisible:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {//isGammaModeActiveXTPN
@@ -1088,40 +1032,19 @@ public class ProjectReader {
 			}
 
 			query = "Transition XTPN betaMin:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-				try {
-					double gammaMin = Double.parseDouble(line);
-					((TransitionXTPN)transition).setBetaMinValue(gammaMin, true);
-				} catch (Exception exc) {
-					overlord.log(lang.getText("LOGentry00283exception")+" "+transitionsProcessed
-							+"\n"+ exc.getMessage(), "error", true);
-					((TransitionXTPN)transition).setBetaMinValue(0, true);
-				}
+			if(line.startsWith("<" + query) && XTPNdataMode) {
+				((TransitionXTPN)transition).setBetaMinValue(timeValue(line), true);
 				return;
 			}
 
 			query = "Transition XTPN betaMax:";
-			if(line.contains(query) && XTPNdataMode) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
-				try {
-					double gammaMax = Double.parseDouble(line);
-					((TransitionXTPN)transition).setBetaMaxValue(gammaMax, true);
-				} catch (Exception exc) {
-					overlord.log(lang.getText("LOGentry00284exception")+" "+transitionsProcessed
-							+"\n"+ exc.getMessage(), "error", true);
-					if(((TransitionXTPN)transition).getBetaMinValue() > 0)
-						((TransitionXTPN)transition).setBetaMaxValue(((TransitionXTPN)transition).getBetaMinValue(), true);
-					else
-						((TransitionXTPN)transition).setBetaMaxValue(0, true);
-				}
+			if(line.startsWith("<" + query) && XTPNdataMode) {
+				((TransitionXTPN)transition).setBetaMaxValue(timeValue(line), true);
 				return;
 			}
 
 			query = "Transition XTPN tauVisible:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {//isGammaModeActiveXTPN
@@ -1136,7 +1059,7 @@ public class ProjectReader {
 			}
 
 			query = "Transition XTPN massAction:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {
@@ -1151,7 +1074,7 @@ public class ProjectReader {
 			}
 
 			query = "Transition XTPN fractionSize:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				try {
@@ -1166,7 +1089,7 @@ public class ProjectReader {
 			}
 
 			query = "Transition XTPN immediate:";
-			if(line.contains(query) && XTPNdataMode) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {
@@ -1181,14 +1104,14 @@ public class ProjectReader {
 			}
 			
 			query = "Transition locations:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				int elLocSize = Integer.parseInt(line);
 				for(int e=0; e<elLocSize-1; e++) {
 					transition.getElementLocations().add(new ElementLocation(0, new Point(20,20), transition));
 					transition.getTextsLocations(GUIManager.locationMoveType.NAME).add(new ElementLocation(0, new Point(0,0), transition));
-					if(transition.getTransType() == TransitionType.XTPN) {
+					if (transition instanceof TransitionXTPN) {
 						transition.getTextsLocations(GUIManager.locationMoveType.ALPHA).add(new ElementLocation(0, new Point(0,0), transition));
 						transition.getTextsLocations(GUIManager.locationMoveType.BETA).add(new ElementLocation(0, new Point(0,0), transition));
 						transition.getTextsLocations(GUIManager.locationMoveType.TAU).add(new ElementLocation(0, new Point(0,0), transition));
@@ -1199,7 +1122,7 @@ public class ProjectReader {
 			//poniższa część MUSI się wywołać PO tej wyżej, inaczej nie będzie odpowiednio dużo pól ElementLocation!
 			
 			query = "Transition location data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -1218,7 +1141,7 @@ public class ProjectReader {
 			}
 
 			query = "Transition name offset data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -1235,7 +1158,7 @@ public class ProjectReader {
 			}
 
 			query = "Transition alpha offset data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -1252,7 +1175,7 @@ public class ProjectReader {
 			}
 
 			query = "Transition beta offset data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -1269,7 +1192,7 @@ public class ProjectReader {
 			}
 
 			query = "Transition tau offset data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query) && XTPNdataMode) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -1286,7 +1209,7 @@ public class ProjectReader {
 			}
 
             query = "Transition invisible:";
-            if(line.contains(query)) {
+            if(line.startsWith("<" + query)) {
                 line = line.substring(line.indexOf(query)+query.length());
                 line = line.replace(">","");
                 if(line.contains("true")) {
@@ -1296,7 +1219,7 @@ public class ProjectReader {
             }
 
             query = "Transition knockout:";
-            if(line.contains(query)) {
+            if(line.startsWith("<" + query)) {
                 line = line.substring(line.indexOf(query)+query.length());
                 line = line.replace(">","");
                 if(line.contains("true")) {
@@ -1306,7 +1229,7 @@ public class ProjectReader {
             }
             
 			query = "Transition colored:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				if(line.contains("true")) {
@@ -1316,15 +1239,13 @@ public class ProjectReader {
 			}
 			
 			query = "Transition colors threshold:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				tabTransReqTokens = line.split(";");
 			}
 		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00289exception_1")+" "+backup+" "
-					+lang.getText("LOGentry00289exception_2")+" "+transitionsProcessed
-					+"\n"+e.getMessage(), "error", true);
+			throw new IllegalArgumentException("t" + transitionsProcessed + ": " + backup, e);
 		}
 	}
 	
@@ -1338,12 +1259,12 @@ public class ProjectReader {
 		String backup = line;
 		try {
 			String query = "MetaNode gID:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				return;
 			}
 			
 			query = "MetaNode type:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 
@@ -1357,24 +1278,22 @@ public class ProjectReader {
 			}
 			
 			query = "MetaNode name:";
-			if(line.contains(query)) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
+			if(line.startsWith("<" + query)) {
+				line = fieldValue(line);
 				metanode.setName(line);
 				return;
 			}
 			
 			query = "MetaNode comment:";
-			if(line.contains(query)) {
-				line = line.substring(line.indexOf(query)+query.length());
-				line = line.replace(">","");
+			if(line.startsWith("<" + query)) {
+				line = fieldValue(line);
 				line = Tools.decodeString(line);
 				metanode.setComment(line);
 				return;
 			}
 			
 			query = "MetaNode representedSheet:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				int sheetR = Integer.parseInt(line);
@@ -1383,7 +1302,7 @@ public class ProjectReader {
 			}
 			
 			query = "MetaNode locations:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				int elLocSize = Integer.parseInt(line);
@@ -1396,7 +1315,7 @@ public class ProjectReader {
 			//poniższa część MUSI się wywołać PO tej wyżej, inaczej nie będzie odpowiednio dużo pól ElementLocation!
 			
 			query = "MetaNode location data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -1415,7 +1334,7 @@ public class ProjectReader {
 				return;
 			}
 			query = "MetaNode name offset data sheet/x/y/elIndex:";
-			if(line.contains(query)) {
+			if(line.startsWith("<" + query)) {
 				line = line.substring(line.indexOf(query)+query.length());
 				line = line.replace(">","");
 				String[] tab = line.split(";");
@@ -1431,9 +1350,7 @@ public class ProjectReader {
 				//return;
 			}
 		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00290exception_1")+" "+backup
-					+" "+lang.getText("LOGentry00290exception_2")+" "+metanodesProcessed
-					+"\n"+e.getMessage(), "error", true);
+			throw new IllegalArgumentException("MetaNode " + metanodesProcessed + ": " + backup, e);
 		}
 	}
 	
@@ -2058,179 +1975,6 @@ public class ProjectReader {
 	}
 	
 	/**
-	 * Metoda czyta blok danych o stanach sieci.
-	 * @param buffer (<b>BufferedReader</b>) obiekt czytający.
-	 * @return (<b>boolean</b>) - true, jeśli się udało.
-	 */
-	@SuppressWarnings("StatementWithEmptyBody")
-	private boolean readStates(BufferedReader buffer) {
-		try {
-			String line;
-			while(!((buffer.readLine()).contains("<States data>"))) //przewiń do wektorów stanów
-				;
-			
-			line = buffer.readLine();
-			int readedLine = 0;
-			if(line.contains("States: 0"))
-				return false;
-			
-			boolean go = true;
-			P_StateManager statesMngr = projectCore.accessStatesManager();
-			statesMngr.resetPN(false);
-
-			line = buffer.readLine();
-			try {
-				while(go) {
-					readedLine++;
-					StatePlacesVector pVector = new StatePlacesVector();
-					line = line.replace(" ", "");
-					String[] tab = line.split(";");
-
-					for (String s : tab) {
-						pVector.accessVector().add(Double.parseDouble(s));
-					}
-					
-					line = buffer.readLine(); //dane dodatkowe
-					line = line.trim();
-					tab = line.split(";");
-					pVector.setStateType(tab[0]);
-
-					line = buffer.readLine();
-					line = line.trim();
-					line = Tools.decodeString(line);
-					pVector.setDescription(line);
-
-					line = buffer.readLine();
-					if(line.contains("<EOSt>")) {
-						go = false;
-					}
-					
-					statesMngr.accessStateMatrix().add(pVector);
-				}
-			} catch (Exception ex) {
-				overlord.log(lang.getText("LOGentry00304exception")+"\n"+ex.getMessage(), "error", true);
-			}
-			
-			if((readedLine /3) > statesMngr.accessStateMatrix().size()) {
-				overlord.log(lang.getText("LOGentry00305")+" "+(readedLine), "error", true);
-				if(statesMngr.accessStateMatrix().isEmpty()) {
-					statesMngr.createCleanStatePN();
-				}
-			}
-			return true;
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00306exception")+" "+t_invariantsProcessed
-					+"\n"+e.getMessage(), "error", true);
-			return false;
-		}
-	}
-
-	/**
-	 * Metoda czyta blok danych o stanach sieci.
-	 * @param buffer (<b>BufferedReader</b>) obiekt czytający.
-	 * @return (<b>boolean</b>) - true, jeśli się udało.
-	 */
-	@SuppressWarnings("StatementWithEmptyBody")
-	private boolean readStatesXTPN(BufferedReader buffer) {
-		try {
-			String line;
-			while(!(buffer.readLine().contains("<States XTPN data>"))) //przewiń do wektorów stanów
-				;
-
-			line = buffer.readLine();
-			int readedLine = 0;
-			if(line.contains("States: 0"))
-				return false;
-
-			boolean go = true;
-			P_StateManager statesMngr = projectCore.accessStatesManager();
-			statesMngr.removeAllMultisets_M(false);
-
-			line = buffer.readLine();
-			try {
-				int statesProcessed = 0;
-				while(go) {
-					readedLine++;
-					MultisetM pVector = new MultisetM();
-					line = line.replace(" ", "");
-					String[] stateTable = line.split(";"); //separator multizbiorów
-					int placesRead = 0;
-					for (String multisetString : stateTable) {
-						placesRead++;
-						if(placesRead > this.placesProcessed) {
-							overlord.log(lang.getText("LOGentry00307a")+statesProcessed+lang.getText("LOGentry00307b") +
-									" "+lang.getText("LOGentry00307c")+this.placesProcessed+").", "error", true);
-							break;
-						} else {
-							String[] multisetTab = multisetString.split(":"); //separator tokenów
-							ArrayList<Double> multisetK = new ArrayList<>();
-							int isXTPNplace = 1; //jeśli 1, to miejsce jest czasowe
-							for(String token : multisetTab) {
-								if(token.contains("(C)")) {
-									token = token.replace("(C)", "");
-									double tokenValue = Double.parseDouble(token); //musi być przeczytane jako double
-									multisetK.add(tokenValue);
-									isXTPNplace = 0; //miejsce klasyczne
-									break; //technicznie, nie powinno być ŻADNYCH innych wartości w tym "multizbiorze" miejsca klasycznego!
-								} else {
-									double tokenValue = Double.parseDouble(token);
-									if(tokenValue > -1.0) {//oznaczenie braku tokenów
-										multisetK.add(tokenValue);
-									}
-								}
-							}
-							Collections.sort(multisetK);
-							Collections.reverse(multisetK);
-							pVector.addMultiset_K_toMultiset_M(multisetK, isXTPNplace);
-						}
-					}
-					statesProcessed++;
-
-					if(placesRead < this.placesProcessed) {
-						for(int i = 0; i< this.placesProcessed -placesRead; i++) {
-							pVector.addMultiset_K_toMultiset_M(new ArrayList<Double>(), 1);
-						}
-						overlord.log(lang.getText("LOGentry00308a")+statesProcessed+lang.getText("LOGentry00308b")+" "
-								+placesRead+" "+lang.getText("LOGentry00308c")+" "+placesProcessed+" "
-								+lang.getText("LOGentry00308d"), "error", true);
-					}
-
-					line = buffer.readLine(); //dane dodatkowe
-					line = line.trim();
-					stateTable = line.split(";");
-					pVector.setStateType(stateTable[0]);
-
-					line = buffer.readLine();
-					line = line.trim();
-					line = Tools.decodeString(line);
-					pVector.setDescription(line);
-
-					line = buffer.readLine();
-					if(line.contains("<EOSt>")) {
-						go = false;
-					}
-
-					statesMngr.accessStateMatrixXTPN().add(pVector);
-				}
-			} catch (Exception ex) {
-				overlord.log(lang.getText("LOGentry00309exception")+" "+t_invariantsProcessed
-						+"\n"+ex.getMessage(), "error", true);
-			}
-			if((readedLine /3) > statesMngr.accessStateMatrix().size()) {
-				
-				overlord.log(lang.getText("LOGentry00310")+" "+(readedLine), "error", true);
-				if(statesMngr.accessStateMatrix().isEmpty()) {
-					statesMngr.createCleanStatePN();
-				}
-			}
-			return true;
-		} catch (Exception e) {
-			overlord.log(lang.getText("LOGentry00311exception") +"\n"+e.getMessage(), "error", true);
-			return false;
-		}
-	}
-	
-	/**
 	 * Czyta dane wektorów odpaleń tranzycji w modelu SPN.
 	 * @param buffer (<b>BufferedReader</b>) obiekt czytający.
 	 * @return (<b>boolean</b>) - true, jeśli się udało.
@@ -2243,7 +1987,6 @@ public class ProjectReader {
 				;
 			
 			line = buffer.readLine();
-			int readedLine = 0;
 			if(line.contains("<FRvectors: 0>"))
 				return false;
 			
@@ -2252,19 +1995,15 @@ public class ProjectReader {
 			frateMngr.reset(true);
 
 			line = buffer.readLine();
-			readedLine++;
-			int readProtocol = 0;
 			try {
 				while(go) {
 					SPNdataVector frVector = new SPNdataVector();
 					line = line.replace(" ", "");
 					String[] dataVectorTable = line.split(";");
 					
-					if(dataVectorTable.length < (transitionsProcessed + 3)) {
-						readProtocol = 0;
+                if (!line.startsWith("version101:") && dataVectorTable.length == transitionsProcessed) {
 						//old project file
 						line = buffer.readLine();//typ tranzycji
-						readedLine++;
 						line = line.replace(" ", "");
 						String[] tabType = line.split(";");
 						
@@ -2283,7 +2022,6 @@ public class ProjectReader {
 						}
 						frVector.accessVector().addAll(dataVector); //boxing
 					} else {
-						readProtocol = 1;
 						//new SPN block
 						frVector.setSPNtype(SPNvectorSuperType.SPN);
 						frVector.setDescription("Read errors");
@@ -2292,7 +2030,6 @@ public class ProjectReader {
 					}
 
 					line = buffer.readLine(); //dane dodatkowe
-					readedLine++;
 					line = line.trim();
 					dataVectorTable = line.split(";");
 					
@@ -2303,48 +2040,22 @@ public class ProjectReader {
 					}
 
 					line = buffer.readLine();
-					readedLine++;
 					line = line.trim();
 					line = Tools.decodeString(line);
 					frVector.setDescription(line);
 
 					line = buffer.readLine();
-					readedLine++;
 					if(line.contains("<EOFRv>")) {
 						go = false;
-						readedLine--;
 					}
 					
 					frateMngr.accessSPNmatrix().add(frVector); //boxing in manager
 				}
 			} catch (Exception e) {
-				overlord.log(lang.getText("LOGentry00312exception")+" "+(readedLine)
+				overlord.log(lang.getText("LOGentry00312exception")+" "+(frateMngr.accessSPNmatrix().size()+1)
 						+"\n"+e.getMessage(), "error", true);
-				if(frateMngr.accessSPNmatrix().isEmpty()) {
-					frateMngr.createCleanSPNdataVector();
-				}
-			}
-			
-			if(readProtocol == 0) {
-				if((readedLine/4) > frateMngr.accessSPNmatrix().size()) {
-					overlord.log(lang.getText("LOGentry00313"), "error", true);
-					if(frateMngr.accessSPNmatrix().isEmpty()) {
-						frateMngr.createCleanSPNdataVector();
-					} else {
-						frateMngr.reset(false); //false!!!
-						frateMngr.createCleanSPNdataVector();
-					}
-				}
-			} else {
-				if((readedLine/3) > frateMngr.accessSPNmatrix().size()) {
-					if(frateMngr.accessSPNmatrix().isEmpty()) {
-						frateMngr.createCleanSPNdataVector();
-						overlord.log(lang.getText("LOGentry00313"), "error", true);
-					} else {
-						overlord.log(lang.getText("LOGentry00314"), "error", true);
-					}
-				}
-			}
+                return false;
+            }
 			return true;
 		} catch (Exception e) {
 			overlord.log(lang.getText("LOGentry00315exception")
@@ -2361,22 +2072,16 @@ public class ProjectReader {
 	 */
 	private ArrayList<SPNtransitionData> parseSPNdataVector(String[] dataVectorTable, SPNdataVector frVector) {
 		ArrayList<SPNtransitionData> spnVector = new ArrayList<SPNtransitionData>();
-		if(dataVectorTable[0].contains("version101:")) {
-			dataVectorTable[0] = dataVectorTable[0].replace("version101:", "");
+        if (!dataVectorTable[0].startsWith("version101:") || dataVectorTable.length != 7L * transitionsProcessed)
+            throw new IllegalArgumentException("Invalid SPN vector size or version.");
+        dataVectorTable[0] = dataVectorTable[0].substring("version101:".length());
 			for(int i=0; i<transitionsProcessed; i++) {
 				SPNtransitionData box = frVector.newContainer();
 				box.ST_function = dataVectorTable[i*7];
-				try { box.IM_priority = Integer.parseInt(dataVectorTable[(i*7)+1]); } catch(Exception ex) {
-
-					overlord.log(lang.getText("LOGentry00316exception")+"\n"+ex.getMessage(), "error", true);
-				}
-				try { box.DET_delay = Integer.parseInt(dataVectorTable[(i*7)+2]); } catch(Exception ex) {
-					overlord.log(lang.getText("LOGentry00317exception")+"\n"+ex.getMessage(), "error", true);
-				}
-				box.SCH_start = dataVectorTable[(i*7)+3];
-				try { box.SCH_rep = Integer.parseInt(dataVectorTable[(i*7)+4]); } catch(Exception ex) {
-					overlord.log(lang.getText("LOGentry00318exception")+"\n"+ex.getMessage(), "error", true);
-				}
+            box.IM_priority = Integer.parseInt(dataVectorTable[i*7+1]);
+            box.DET_delay = Integer.parseInt(dataVectorTable[i*7+2]);
+            box.SCH_start = dataVectorTable[i*7+3];
+            box.SCH_rep = Integer.parseInt(dataVectorTable[i*7+4]);
 				box.SCH_end = dataVectorTable[(i*7)+5];
 
 				switch (dataVectorTable[(i * 7) + 6]) {
@@ -2387,7 +2092,6 @@ public class ProjectReader {
 				}
 				spnVector.add(box);
 			}
-		}
 		return spnVector;
 	}
 
@@ -2404,7 +2108,6 @@ public class ProjectReader {
 				;
 			
 			line = buffer.readLine();
-			int readedLine = 0;
 			if(line.contains("<SSA vectors: 0>"))
 				return false;
 			
@@ -2415,13 +2118,14 @@ public class ProjectReader {
 			line = buffer.readLine();
 			try {
 				while(go) {
-					readedLine++;
 					SSAplacesVector pVector = new SSAplacesVector();
 					line = line.replace(" ", "");
 					String[] tab = line.split(";");
 
 					for (String s : tab) {
-						pVector.accessVector().add(Double.parseDouble(s));
+                    double value = Double.parseDouble(s);
+                    if (!Double.isFinite(value)) return false;
+                    pVector.accessVector().add(value);
 					}
 
 					line = buffer.readLine(); //dane dodatkowe
@@ -2433,7 +2137,8 @@ public class ProjectReader {
 						pVector.setType(SSAdataType.CONCENTRATION);
 					}
 					double volume = Double.parseDouble(tab[1]);
-					pVector.setVolume(volume);
+                if (!Double.isFinite(volume)) return false;
+                pVector.setVolume(volume);
 					
 					line = buffer.readLine(); //nazwa
 					line = line.trim();
@@ -2448,14 +2153,8 @@ public class ProjectReader {
 				}
 			} catch (Exception ex) {
 				overlord.log(lang.getText("LOGentry00319exception")+"\n"+ex.getMessage(), "error", true);
-			}
-			
-			if((readedLine /3) > ssaMngr.accessSSAmatrix().size()) {
-				overlord.log(lang.getText("LOGentry00320")+" "+(readedLine), "error", true);
-				if(ssaMngr.accessSSAmatrix().isEmpty()) {
-					ssaMngr.createCleanSSAvector();
-				}
-			}
+                return false;
+            }
 			return true;
 		} catch (Exception e) {
 			overlord.log(lang.getText("LOGentry00321exception")+"\n"+e.getMessage(), "error", true);
@@ -2505,6 +2204,9 @@ public class ProjectReader {
 		rise.setComment(place.getComment());
 		rise.setTokensNumber(place.getTokensNumber());
 		rise.setPortal(place.isPortal());
+		rise.setInvisibility(place.isInvisible());
+		rise.setSSAvalue(place.getSSAvalue());
+		rise.setSSAconcentrationStatus(place.isSSAconcentration());
 
 		rise.getElementLocations().clear();
 		for(ElementLocation elementLocation : place.getElementLocations()) {
@@ -2528,13 +2230,6 @@ public class ProjectReader {
 			rise.setColorTokensNumber(Integer.parseInt(tabPlaceTokens[3]), 3);
 			rise.setColorTokensNumber(Integer.parseInt(tabPlaceTokens[4]), 4);
 			rise.setColorTokensNumber(Integer.parseInt(tabPlaceTokens[5]), 5);
-		} else {
-			rise.setColorTokensNumber(0, 0);
-			rise.setColorTokensNumber(0, 1);
-			rise.setColorTokensNumber(0, 2);
-			rise.setColorTokensNumber(0, 3);
-			rise.setColorTokensNumber(0, 4);
-			rise.setColorTokensNumber(0, 5);
 		}
 		return rise;
 	}
@@ -2551,6 +2246,8 @@ public class ProjectReader {
 		rise.timeExtension.setDPNstatus(transition.timeExtension.isDPN());
 		rise.fpnExtension.setFunctional(transition.fpnExtension.isFunctional());
 		rise.setPortal(transition.isPortal());
+		rise.setInvisibility(transition.isInvisible());
+		rise.setKnockout(transition.isKnockedOut());
 
 		rise.getElementLocations().clear();
 		for(ElementLocation elementLocation : transition.getElementLocations()) {

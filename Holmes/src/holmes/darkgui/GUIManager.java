@@ -389,7 +389,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 						windowConsole.saveLogToFile(null);
 						System.exit(0);
 					} else if (n == 1) { //try to save
-						boolean savingStatus = io.saveAsGlobal();
+						boolean savingStatus = io.saveBeforeDiscard();
 						if(!savingStatus) {
 							return;
 						} else {
