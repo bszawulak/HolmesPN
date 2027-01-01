@@ -14,6 +14,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.List;
+import java.util.IdentityHashMap;
 
 /** Native .project append. A keeps its identity. B is a private, disposable reader model. */
 public final class ProjectAppend {
@@ -153,18 +155,159 @@ public final class ProjectAppend {
         require(b.getNodes().stream().noneMatch(existing::contains), "The two projects share live objects.");
     }
 
+    /** A keeps its identity and all its data. Each B location becomes a portal of A. */
+    public record Link(Node a, Node b) {}
+
+    public static void validateLinks(PetriNet a, PetriNet b, List<Link> links) {
+        require(a != b, "Use a separate reader model for the second network.");
+        validateLinks(a.getNodes(), a.getArcs(), b.getNodes(), b.getArcs(), links);
+    }
+
+    private record Ends(Node place, Node transition) {
+        static Ends of(Arc arc) {
+            return arc.getStartNode() instanceof Place
+                    ? new Ends(arc.getStartNode(), arc.getEndNode()) : new Ends(arc.getEndNode(), arc.getStartNode());
+        }
+    }
+
+    private static IdentityHashMap<Node,String> numbers(List<Node> nodes) {
+        var ids = new IdentityHashMap<Node,String>();
+        int p = 0, t = 0;
+        for (Node node : nodes) {
+            if (node instanceof Place) ids.put(node, "p" + p++);
+            if (node instanceof Transition) ids.put(node, "t" + t++);
+        }
+        return ids;
+    }
+
+    // Shared by the preview and the final check. No indexes from a sorted JTable.
+    public static void validateLinks(List<Node> nodesA, List<Arc> arcsA, List<Node> nodesB, List<Arc> arcsB,
+                                     List<Link> links) {
+        require(links != null, "Missing planned pairs.");
+        if (links.isEmpty()) return;
+        var left = numbers(nodesA);
+        var right = numbers(nodesB);
+        var usedA = new IdentityHashMap<Node,Node>();
+        var mapped = new IdentityHashMap<Node,Node>();
+        for (Link link : links) {
+            require(link != null && left.containsKey(link.a) && right.containsKey(link.b)
+                    && link.a != link.b, "A planned node is no longer available. Review the pairs.");
+            require((link.a instanceof Place) == (link.b instanceof Place),
+                    "Pair a place with a place or a transition with a transition.");
+            require(usedA.put(link.a, link.b) == null, "A." + left.get(link.a) + " is already paired. Remove its pair first.");
+            require(mapped.put(link.b, link.a) == null, "B." + right.get(link.b) + " is already paired. Remove its pair first.");
+        }
+        // Even two ordinary arcs in opposite directions are ambiguous if they
+        // would meet via different locations. Never invent a READARC on reload.
+        var existing = new HashMap<Ends,Arc>();
+        for (Arc arc : arcsA) existing.putIfAbsent(Ends.of(arc), arc);
+        for (Arc arc : arcsB) {
+            Ends inB = Ends.of(arc);
+            Node p = mapped.get(inB.place), t = mapped.get(inB.transition);
+            if (p == null || t == null) continue;
+            Arc other = existing.get(new Ends(p, t));
+            if (other != null) {
+                String type = other.getArcType() == Arc.TypeOfArc.READARC ? "a READARC"
+                        : other.isDoubleArc() ? "a DOUBLE ARC" : "an arc";
+                throw new IllegalArgumentException("A." + left.get(p) + " and A." + left.get(t)
+                        + " already have " + type + ". Conflict with B." + right.get(inB.place)
+                        + " and B." + right.get(inB.transition) + ". Remove one pair.");
+            }
+        }
+    }
+
+    /** Legacy Snoopy already owns its import lists. Consume only the paired B nodes. */
+    public static void attachSnoopyPairs(PetriNet a, ArrayList<Node> nodes, List<Arc> arcs, List<Link> pairs, int dy) {
+        validateLinks(a.getNodes(), a.getArcs(), nodes, arcs, pairs);
+        if (pairs.isEmpty()) return;
+        var attached = new ArrayList<Portal>();
+        try {
+            for (Link link : pairs) {
+                for (ElementLocation el : link.b.getElementLocations()) {
+                    Point p = el.getPosition();
+                    el.forceSetPosition(new Point(p.x, Math.addExact(p.y, dy)));
+                    el.setSheetID(0);
+                }
+                var portal = new Portal(link);
+                attached.add(portal);
+                portal.attach();
+                nodes.remove(link.b);
+            }
+        } catch (RuntimeException ex) {
+            for (Portal portal : attached) portal.restore();
+            throw ex;
+        }
+    }
+
+    /** Record original list sizes so the live node can be restored even after a partial transfer. */
+    private static final class Portal {
+        private static final GUIManager.locationMoveType[] LABELS = {
+                GUIManager.locationMoveType.NAME, GUIManager.locationMoveType.ALPHA,
+                GUIManager.locationMoveType.BETA, GUIManager.locationMoveType.GAMMA, GUIManager.locationMoveType.TAU
+        };
+        private final Node keep, incoming;
+        private final int locations;
+        private final boolean wasPortal;
+        private final int[] offsets = new int[LABELS.length];
+
+        Portal(Link link) {
+            keep = link.a;
+            incoming = link.b;
+            locations = keep.getElementLocations().size();
+            wasPortal = keep.isPortal();
+            for (int i = 0; i < LABELS.length; i++) offsets[i] = keep.getTextsLocations(LABELS[i]).size();
+        }
+
+        void attach() {
+            // Arc endpoints reference ElementLocation directly. Preserve the actual locations,
+            // partner links, bends and local adjacency lists, including B's existing portals.
+            for (ElementLocation el : incoming.getElementLocations()) {
+                keep.getElementLocations().add(el);
+                el.setParentNode(keep);
+            }
+            keep.setPortal(true);
+            for (var label : LABELS) {
+                var target = keep.getTextsLocations(label);
+                var from = incoming.getTextsLocations(label);
+                if (target.isEmpty() && from.isEmpty()) continue;
+                // Unused offsets may be sparse in legacy PN projects.
+                while (target.size() < locations) target.add(new ElementLocation(0, new Point(), keep));
+                for (int i = 0; i < incoming.getElementLocations().size(); i++) {
+                    var offset = i < from.size() ? from.get(i) : null;
+                    Point point = offset == null || offset.getPosition() == null ? new Point() : new Point(offset.getPosition());
+                    target.add(new ElementLocation(0, point, keep));
+                }
+            }
+        }
+
+        void restore() {
+            var list = keep.getElementLocations();
+            for (int i = locations; i < list.size(); i++) list.get(i).setParentNode(incoming);
+            list.subList(locations, list.size()).clear();
+            keep.setPortal(wasPortal);
+            for (int i = 0; i < LABELS.length; i++) {
+                var target = keep.getTextsLocations(LABELS[i]);
+                target.subList(offsets[i], target.size()).clear();
+            }
+        }
+    }
+
+    private static <T> void appendUnpaired(List<T> target, List<T> source, boolean[] paired) {
+        for (int i = 0; i < paired.length; i++) if (!paired[i]) target.add(source.get(i));
+    }
+
     private static StatePlacesVector join(StatePlacesVector left, StatePlacesVector right,
-                                          String type, String description) {
+                                          String type, String description, boolean[] paired) {
         StatePlacesVector row = new StatePlacesVector();
         row.accessVector().addAll(left.accessVector());
-        row.accessVector().addAll(right.accessVector());
+        appendUnpaired(row.accessVector(), right.accessVector(), paired);
         row.setStateType(type);
         row.setDescription(description);
         return row;
     }
 
     /** Keep X(A)'s index. The two selected rows meet exactly once. Never restore a row on the drawing. */
-    private static ArrayList<StatePlacesVector> markings(P_StateManager a, P_StateManager b) {
+    private static ArrayList<StatePlacesVector> markings(P_StateManager a, P_StateManager b, boolean[] paired) {
         StatePlacesVector xa = a.getStatePN(a.selectedStatePN), xb = b.getStatePN(b.selectedStatePN);
         var result = new ArrayList<StatePlacesVector>();
         for (var row : a.accessStateMatrix()) {
@@ -173,13 +316,13 @@ public final class ProjectAppend {
                 String suffix = "\n[B] " + xb.getDescription();
                 if (!description.endsWith(suffix)) description += suffix;
             }
-            result.add(join(row, xb, row.getStateType(), description));
+            result.add(join(row, xb, row.getStateType(), description, paired));
         }
         for (int i = 0; i < b.accessStateMatrix().size(); i++) {
             if (i == b.selectedStatePN) continue;
             var row = b.getStatePN(i);
             String description = row.getDescription();
-            result.add(join(xa, row, row.getStateType(), description.startsWith("[B] ") ? description : "[B] " + description));
+            result.add(join(xa, row, row.getStateType(), description.startsWith("[B] ") ? description : "[B] " + description, paired));
         }
         return result;
     }
@@ -195,10 +338,10 @@ public final class ProjectAppend {
             bottom = Math.max(bottom, y);
         }
 
-        Bounds(PetriNet net) {
+        Bounds(PetriNet net, IdentityHashMap<Node,Node> mapped) {
             for (Node node : net.getNodes()) {
                 var labels = node.getTextsLocations(GUIManager.locationMoveType.NAME);
-                long halfName = Math.max(20, node.getName().length() * 5L);
+                long halfName = Math.max(20, mapped.getOrDefault(node, node).getName().length() * 5L);
                 for (int i = 0; i < node.getElementLocations().size(); i++) {
                     Point p = node.getElementLocations().get(i).getPosition();
                     Point label = labels.get(i).getPosition();
@@ -214,8 +357,8 @@ public final class ProjectAppend {
     }
 
     private record Layout(int dx, int dy, Dimension canvas) {
-        private static Layout plan(PetriNet a, PetriNet b, boolean right) {
-            Bounds base = new Bounds(a), incoming = new Bounds(b);
+        private static Layout plan(PetriNet a, PetriNet b, boolean right, IdentityHashMap<Node,Node> mapped) {
+            Bounds base = new Bounds(a, mapped), incoming = new Bounds(b, mapped);
             long dx = right ? base.right + 120 - incoming.left : Math.max(0, 40 - incoming.left);
             long dy = right ? Math.max(0, 40 - incoming.top) : base.bottom + 120 - incoming.top;
             dx = Math.floorDiv(dx + 19, 20) * 20;
@@ -246,13 +389,13 @@ public final class ProjectAppend {
             IdGenerator.setTransitionId(transition);
         }
 
-        Counters updated(PetriNet a, PetriNet b) {
+        Counters updated(PetriNet a, PetriNet b, int addP, int addT) {
             long start = next;
             for (Node node : a.getNodes()) start = Math.max(start, 1L + node.getID());
             for (Arc arc : a.getArcs()) start = Math.max(start, 1L + arc.getID());
-            long g = start + b.getNodes().size() + b.getArcs().size();
-            long p = Math.max(place, a.getPlaces().size()) + (long)b.getPlaces().size();
-            long t = Math.max(transition, a.getTransitions().size()) + (long)b.getTransitions().size();
+            long g = start + addP + addT + b.getArcs().size();
+            long p = Math.max(place, a.getPlaces().size()) + (long)addP;
+            long t = Math.max(transition, a.getTransitions().size()) + (long)addT;
             require(g < Integer.MAX_VALUE && p < Integer.MAX_VALUE && t < Integer.MAX_VALUE,
                     "The project has no free identifiers.");
             return new Counters((int)g, (int)p, (int)t);
@@ -260,10 +403,10 @@ public final class ProjectAppend {
     }
 
     /** Only the disposable B is edited. Labels are offsets, not absolute positions. */
-    private static void prepare(PetriNet b, Layout layout, int firstId) {
+    private static void prepare(PetriNet b, Layout layout, int firstId, IdentityHashMap<Node,Node> mapped) {
         int id = firstId;
         for (Node node : b.getNodes()) {
-            node.importOnlySetID(id++);
+            if (!mapped.containsKey(node)) node.importOnlySetID(id++);
             for (ElementLocation el : node.getElementLocations()) {
                 Point p = el.getPosition();
                 el.forceSetPosition(new Point(p.x + layout.dx, p.y + layout.dy));
@@ -283,24 +426,48 @@ public final class ProjectAppend {
      * dialogs or file operations while they are being updated.
      */
     public static Dimension append(PetriNet a, PetriNet b, boolean right) {
+        return append(a, b, right, List.of());
+    }
+
+    public static Dimension append(PetriNet a, PetriNet b, boolean right, List<Link> links) {
         validate(a, b);
-        Layout layout = Layout.plan(a, b, right);
+        validateLinks(a, b, links);
+        var mapped = new IdentityHashMap<Node,Node>();
+        var portals = new ArrayList<Portal>();
+        for (Link link : links) {
+            mapped.put(link.b, link.a);
+            portals.add(new Portal(link));
+        }
+        var places = b.getPlaces();
+        var transitions = b.getTransitions();
+        boolean[] pairedP = new boolean[places.size()], pairedT = new boolean[transitions.size()];
+        int addP = 0, addT = 0;
+        for (int i = 0; i < pairedP.length; i++) {
+            pairedP[i] = mapped.containsKey(places.get(i));
+            if (!pairedP[i]) addP++;
+        }
+        for (int i = 0; i < pairedT.length; i++) {
+            pairedT[i] = mapped.containsKey(transitions.get(i));
+            if (!pairedT[i]) addT++;
+        }
+        Layout layout = Layout.plan(a, b, right, mapped);
         var before = Counters.current();
-        var after = before.updated(a, b);
+        var after = before.updated(a, b, addP, addT);
         var states = a.accessStatesManager().accessStateMatrix();
         var oldRows = new ArrayList<>(states);
-        var rows = markings(a.accessStatesManager(), b.accessStatesManager());
+        var rows = markings(a.accessStatesManager(), b.accessStatesManager(), pairedP);
         var rates = a.accessFiringRatesManager().getSPNdataVector(0).accessVector();
         var ssa = a.accessSSAmanager().getSSAvector(0).accessVector();
         var nodes = a.getNodes();
         var arcs = a.getArcs();
         int n = nodes.size(), e = arcs.size(), p = ssa.size(), t = rates.size();
-        prepare(b, layout, after.next - b.getNodes().size() - b.getArcs().size());
+        prepare(b, layout, after.next - addP - addT - b.getArcs().size(), mapped);
         try {
-            nodes.addAll(b.getNodes());
+            for (Portal portal : portals) portal.attach();
+            for (Node node : b.getNodes()) if (!mapped.containsKey(node)) nodes.add(node);
             arcs.addAll(b.getArcs());
-            rates.addAll(b.accessFiringRatesManager().getSPNdataVector(0).accessVector());
-            ssa.addAll(b.accessSSAmanager().getSSAvector(0).accessVector());
+            appendUnpaired(rates, b.accessFiringRatesManager().getSPNdataVector(0).accessVector(), pairedT);
+            appendUnpaired(ssa, b.accessSSAmanager().getSSAvector(0).accessVector(), pairedP);
             states.clear();
             states.addAll(rows);
             after.install();
@@ -308,6 +475,7 @@ public final class ProjectAppend {
             return layout.canvas;
         } catch (RuntimeException | Error failure) {
             before.install();
+            for (Portal portal : portals) portal.restore();
             nodes.subList(n, nodes.size()).clear();
             arcs.subList(e, arcs.size()).clear();
             rates.subList(t, rates.size()).clear();

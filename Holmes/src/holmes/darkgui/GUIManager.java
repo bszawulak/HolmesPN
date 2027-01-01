@@ -108,6 +108,8 @@ public class GUIManager extends JPanel implements ComponentListener {
 	// okna niezależne:
 	private HolmesClusters windowClusters; //okno tabeli
 	private HolmesConsole windowConsole; //konsola logów
+	private volatile int consolePopupDepth;
+	private boolean restoreConsole;
 	private HolmesNetProperties windowNetProperties; //okno właściwości sieci
 	private HolmesAbout windowAbout; //okno About...
 	private HolmesSearch windowSearch; //okno wyszukiwania elementów sieci
@@ -1318,8 +1320,30 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 * Metoda służy do pokazywania lub chowania okna konsoli.
 	 */
 	public void showConsole(boolean value) {
-		if(windowConsole != null) {
+		if (windowConsole != null && (!value || consolePopupDepth == 0)) {
 			windowConsole.setVisible(value);
+		}
+	}
+
+	/** Scope a modal dialog on the EDT. Continue recording errors even while the console is hidden. */
+	public ConsoleScope suppressConsolePopups() {
+		return new ConsoleScope();
+	}
+
+	public final class ConsoleScope implements AutoCloseable {
+		private boolean closed;
+
+		private ConsoleScope() {
+			if (consolePopupDepth++ == 0) {
+				restoreConsole = windowConsole != null && windowConsole.isVisible();
+				if (restoreConsole) showConsole(false);
+			}
+		}
+
+		@Override public void close() {
+			if (closed) return;
+			closed = true;
+			if (--consolePopupDepth == 0 && restoreConsole) showConsole(true);
 		}
 	}
 	
@@ -1555,7 +1579,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	public void log(String text, String mode, boolean time) {
 		windowConsole.addText(text, mode, time, true);
 		if(mode.equals("error"))
-			windowConsole.setVisible(true);
+			showConsole(true);
 	}
 	
 	/**
@@ -1567,7 +1591,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 	public void logNoEnter(String text, String mode, boolean time) {
 		windowConsole.addText(text, mode, time, false);
 		if(mode.equals("error"))
-			windowConsole.setVisible(true);
+			showConsole(true);
 	}
 	
 	/**

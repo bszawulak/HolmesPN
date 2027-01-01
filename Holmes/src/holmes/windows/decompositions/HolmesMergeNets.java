@@ -6,7 +6,7 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.Insets;
+import javax.swing.JLabel;
 import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
@@ -16,6 +16,7 @@ import java.io.Serial;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import java.util.ArrayList;
 
 import javax.swing.AbstractAction;
@@ -41,6 +42,7 @@ import javax.swing.table.TableModel;
 import javax.swing.table.TableRowSorter;
 
 import holmes.darkgui.GUIManager;
+import holmes.darkgui.GUIOperations;
 import holmes.darkgui.StateAccess;
 import holmes.files.io.ProjectReader;
 import holmes.files.io.snoopy.SnoopyReader;
@@ -87,16 +89,8 @@ public class HolmesMergeNets extends JDialog {
 	
 	private boolean transitionView = true;
 	
-	private static class DataTuple{
-		int n_org;
-		int n_imp;
-		public DataTuple(int x, int y) {
-			n_org = x;
-			n_imp = y;
-		}
-	}
-
-	private final JButton merge = button("Merge nets", "mergeNet.png");
+	private final ArrayList<ProjectAppend.Link> snoopyPairs = new ArrayList<>();
+	private final JButton merge = button("Merge nets…", "mergeNet.png");
 	private final JPanel body = new JPanel(new CardLayout());
 	private ProjectMergePreview preview;
 	private Source source;
@@ -139,7 +133,9 @@ public class HolmesMergeNets extends JDialog {
 		setMinimumSize(new Dimension(Math.min(width, 800), Math.min(height, 520)));
 		setSize(width, height);
 		setLocationRelativeTo(getOwner());
-		setVisible(true);
+		try (var quiet = overlord.suppressConsolePopups()) {
+			setVisible(true);
+		}
 	}
 
 	private static JButton button(String label, String icon) {
@@ -153,25 +149,14 @@ public class HolmesMergeNets extends JDialog {
 		holmes.addActionListener(e -> chooseProject());
 		inputs.add(holmes);
 		JButton snoopy = button("Load Snoopy file", "importFromSnoopy.png");
-		snoopy.addActionListener(e -> {
-			discardSource();
-			handleSnoopyImport();
-			if (newNodes != null && !newNodes.isEmpty() && newArcs != null && !newArcs.isEmpty()) {
-				importTableModel.fireTableDataChanged();
-				((CardLayout) body.getLayout()).show(body, "Snoopy");
-				merge.setEnabled(true);
-			}
-		});
+		snoopy.addActionListener(e -> chooseSnoopy());
 		inputs.add(snoopy);
 		bar.add(inputs, BorderLayout.WEST);
 		JPanel actions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 5, 0));
 		merge.setEnabled(false);
 		merge.addActionListener(e -> {
 			if (source != null) appendProject();
-			else {
-				mergeNets();
-				if (newNodes.isEmpty()) dispose();
-			}
+			else confirmSnoopy();
 		});
 		actions.add(merge);
 		JButton close = new JButton("Close");
@@ -188,6 +173,7 @@ public class HolmesMergeNets extends JDialog {
 		newArcs = new ArrayList<>();
 		newPlaces = new ArrayList<>();
 		newTransitions = new ArrayList<>();
+		snoopyPairs.clear();
 		mergeTableModel.clearModel();
 		mergeTableModel.fireTableDataChanged();
 		importTableModel.clearModel();
@@ -227,7 +213,7 @@ public class HolmesMergeNets extends JDialog {
 				return;
 			}
 			phase = "read_source";
-			Path path = chooser.getSelectedFile().toPath();
+			Path path = GUIOperations.resolveOpenFile(chooser.getSelectedFile(), ".project").toPath();
 			if (!chooser.getFileFilter().accept(path.toFile()) || !Files.isRegularFile(path))
 				throw new IOException("Choose a .project file.");
 			checkTarget();
@@ -257,17 +243,22 @@ public class HolmesMergeNets extends JDialog {
 				"Cannot merge projects", JOptionPane.WARNING_MESSAGE);
 	}
 
+	private boolean confirmed(String message) {
+		return JOptionPane.showOptionDialog(this, message, "Confirm merge", JOptionPane.YES_NO_OPTION,
+				JOptionPane.QUESTION_MESSAGE, null, new Object[]{"Yes", "No"}, "No") == 0;
+	}
+
 	private void appendProject() {
 		boolean right = preview.toRight();
-		var trace = DiagnosticLog.start("merge.append", "position=" + (right ? "right" : "below"));
-		String message = "Add B " + (right ? "to the right of" : "below") + " A as a separate network?\n"
-				+ preview.totals() + "\n\n"
-				+ "The drawing keeps the tokens from both networks. X combines their selected markings.\n"
-				+ "All nodes remain separate, even when their names match.\n\n"
+		var pairs = preview.links();
+		var trace = DiagnosticLog.start("merge.append", "position=" + (right ? "right" : "below")
+				+ " pairs=" + pairs.size());
+		String message = "Add B " + (right ? "to the right of" : "below") + " A"
+				+ (pairs.isEmpty() ? " as a separate network?" : " using the planned portals?") + "\n"
+				+ preview.totals() + "\n\n" + preview.pairSummary() + "\n\n"
 				+ "Previous analysis results (invariants, MCT, MCS, clusters, Knockout) and simulation\n"
 				+ "history will be cleared. Neither file will be written. Save the result under a new name.";
-		if (JOptionPane.showOptionDialog(this, message, "Confirm merge", JOptionPane.DEFAULT_OPTION,
-				JOptionPane.QUESTION_MESSAGE, null, new Object[]{"Merge nets", "Cancel"}, "Cancel") != 0) {
+		if (!confirmed(message)) {
 			trace.cancel("reason=confirmation");
 			return;
 		}
@@ -281,7 +272,7 @@ public class HolmesMergeNets extends JDialog {
 					|| !Arrays.equals(source.bytes(), Files.readAllBytes(source.path())))
 				throw new IOException("The second file changed. Load it again to review the new version.");
 			phase = "append";
-			size = ProjectAppend.append(pn, source.net(), right);
+			size = ProjectAppend.append(pn, source.net(), right, pairs);
 		} catch (IOException | RuntimeException ex) {
 			trace.fail("phase=" + phase, ex);
 			failed(ex);
@@ -323,17 +314,17 @@ public class HolmesMergeNets extends JDialog {
 		tablesPanel.setLayout(boxLayout);
 
 		JPanel leftTablePanel = new JPanel(new BorderLayout());
-		leftTablePanel.setBorder(BorderFactory.createTitledBorder("Active project net"));
+		leftTablePanel.setBorder(BorderFactory.createTitledBorder("A · Active project"));
 		leftTablePanel.setPreferredSize(new Dimension(440, 800));
 		
 		JPanel middleTablePanel = new JPanel(new BorderLayout());
-		middleTablePanel.setBorder(BorderFactory.createTitledBorder("Interface elements"));
+		middleTablePanel.setBorder(BorderFactory.createTitledBorder("Planned pairs"));
 		middleTablePanel.setPreferredSize(new Dimension(150, 800));
 		middleTablePanel.setMinimumSize(new Dimension(150, 800));
 		middleTablePanel.setMaximumSize(new Dimension(150, 800));
 		
 		JPanel rightTablePanel = new JPanel(new BorderLayout());
-		rightTablePanel.setBorder(BorderFactory.createTitledBorder("Loaded net"));
+		rightTablePanel.setBorder(BorderFactory.createTitledBorder("B · Snoopy"));
 		rightTablePanel.setPreferredSize(new Dimension(440, 800));
 		
 
@@ -365,7 +356,7 @@ public class HolmesMergeNets extends JDialog {
 		mergeTableModel = new MergeNodesTableModel();
 		mergeTable = new JTable(mergeTableModel);
 
-		mergeTable.getColumnModel().getColumn(1).setHeaderValue("Merge:");
+		mergeTable.getColumnModel().getColumn(1).setHeaderValue("A  ←  B");
 		mergeTable.getColumnModel().getColumn(1).setPreferredWidth(130);
 		
 		mergeTable.removeColumn(mergeTable.getColumnModel().getColumn(3));
@@ -385,12 +376,7 @@ public class HolmesMergeNets extends JDialog {
 			private static final long serialVersionUID = 7224127781074461772L;
 
 			public void actionPerformed(ActionEvent e) {
-		        int row = mergeTable.getSelectedRow();
-		        if (row > -1) {
-		        	String value = (String) mergeTable.getValueAt(row, 0);
-		            ((MergeNodesTableModel) mergeTable.getModel()).removeRow(value);
-		        }
-		        ((MergeNodesTableModel) mergeTable.getModel()).fireTableDataChanged();
+				removeSnoopyPair();
 		    }
 		});
 		
@@ -429,13 +415,11 @@ public class HolmesMergeNets extends JDialog {
 		importTable.setRowSorter(importSorter);
 		
 		
-		//top panel button:
-		JPanel topPanel = new JPanel(null);
-		topPanel.setBorder(BorderFactory.createTitledBorder("Options"));
-		topPanel.setPreferredSize(new Dimension(1000, 60));
-		
+		for (JTable table : List.of(projectTable, mergeTable, importTable))
+			table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+		JPanel topPanel = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 3));
+		topPanel.setBorder(BorderFactory.createTitledBorder("Snoopy · Only Merge nets… changes the project"));
 		JCheckBox placesViewCheckBox = new JCheckBox("Transition view");
-		placesViewCheckBox.setBounds(10, 15, 150, 20);
 		placesViewCheckBox.setSelected(true);
 		placesViewCheckBox.addActionListener(actionEvent -> {
 			AbstractButton abstractButton = (AbstractButton) actionEvent.getSource();
@@ -448,35 +432,14 @@ public class HolmesMergeNets extends JDialog {
 		});
 		topPanel.add(placesViewCheckBox);
 		
-		JButton mergeButton = new JButton("<html>Merge nodes</html>");
-		mergeButton.setBounds(160, 15, 150, 36);
-		mergeButton.setMargin(new Insets(0, 0, 0, 0));
-		mergeButton.setFocusPainted(false);
-		mergeButton.setIcon(Tools.getResIcon32("/icons/mergeWindow/mergeNodes.png"));
-		mergeButton.setToolTipText("Set nodes for joining (imported net node will become another\ngraphical element location of a node from the project)");
+		JButton mergeButton = button("Add pair", "mergeNodes.png");
+		mergeButton.setToolTipText("Plan a portal. The node in A keeps its name, settings and tokens.");
 		mergeButton.addActionListener(actionEvent -> addMergeLine());
 		topPanel.add(mergeButton);
-		
-		
-		JButton removeButton = new JButton("<html>Remove merge</html>");
-		removeButton.setBounds(320, 15, 150, 36);
-		removeButton.setMargin(new Insets(0, 0, 0, 0));
-		removeButton.setFocusPainted(false);
-		removeButton.setIcon(Tools.getResIcon32("/icons/mergeWindow/removeMergeLine.png"));
-		removeButton.setToolTipText("Remove merge line");
-		removeButton.addActionListener(actionEvent -> {
-			int row = mergeTable.getSelectedRow();
-			if (row > -1) {
-				String value = (String) mergeTable.getValueAt(row, 0);
-				((MergeNodesTableModel) mergeTable.getModel()).removeRow(value);
-			}
-			((MergeNodesTableModel) mergeTable.getModel()).fireTableDataChanged();
-		});
+		JButton removeButton = button("Remove pair", "removeMergeLine.png");
+		removeButton.addActionListener(actionEvent -> removeSnoopyPair());
 		topPanel.add(removeButton);
-		
-		
-		
-		
+		topPanel.add(new JLabel("A keeps its data and tokens."));
 		results.add(topPanel, BorderLayout.NORTH);
 		results.add(tablesPanel, BorderLayout.CENTER);
 		
@@ -487,128 +450,68 @@ public class HolmesMergeNets extends JDialog {
 	    return results;
 	}
 	
-	/**
-	 * Przeprowadza procedurę łączenia sieci.
-	 */
-	private void mergeNets() {
-		if (newNodes == null || newNodes.size() == 0) {
-			//pokaż komunikat o błędzie
-			JOptionPane.showMessageDialog(ego, "No imported net to merge with the project net.\nPlease load a net first.", 
+	private void chooseSnoopy() {
+		discardSource();
+		var trace = DiagnosticLog.start("merge.snoopy.preview", "nodesA=" + nodes.size());
+		try {
+			if (!handleSnoopyImport()) {
+				trace.cancel("reason=file_chooser");
+				return;
+			}
+			importTableModel.fireTableDataChanged();
+			((CardLayout) body.getLayout()).show(body, "Snoopy");
+			merge.setEnabled(true);
+			trace.success("nodesB=" + newNodes.size() + " arcsB=" + newArcs.size());
+		} catch (RuntimeException ex) {
+			trace.fail(ex);
+			failed(ex);
+		}
+	}
+
+	private void confirmSnoopy() {
+		var trace = DiagnosticLog.start("merge.snoopy.append", "pairs=" + snoopyPairs.size());
+		String message = "Merge the Snoopy network below the active project?\n"
+				+ "Planned pairs: " + snoopyPairs.size() + ". "
+				+ (snoopyPairs.isEmpty() ? "All nodes will stay separate."
+				: "A keeps its names, settings and tokens at shared nodes.")
+				+ "\nPrevious analyses will be cleared. Save the result under a new name.";
+		if (!confirmed(message)) {
+			trace.cancel("reason=confirmation");
+			return;
+		}
+		try {
+			checkTarget();
+			if (newNodes.isEmpty() || newArcs.isEmpty())
+				throw new IllegalStateException("Load a Snoopy network first.");
+			ProjectAppend.validateLinks(nodes, arcs, newNodes, newArcs, snoopyPairs);
+		} catch (RuntimeException ex) {
+			trace.fail("phase=validate", ex);
+			failed(ex);
+			return;
+		}
+		merge.setEnabled(false);
+		try {
+			mergeNets();
+			trace.success("view=refreshed");
+		} catch (RuntimeException ex) {
+			trace.fail("phase=legacy_import", ex);
+			overlord.markNetChange();
+			pn.setFileName("");
+			overlord.log("Snoopy merge failed: " + ex, "error", true);
+			JOptionPane.showMessageDialog(this, "Snoopy import stopped. The project may be partially changed.\n"
+					+ "Do not overwrite your original. Check the log and reopen a safe copy.",
 					"Merge nets", JOptionPane.ERROR_MESSAGE);
-			return;
+		} finally {
+			dispose();
 		}
-		// Import z programu Snoopy dostarcza zwykłe miejsca i tranzycje.
-		if (StateAccess.busy()) {
-			StateAccess.warnBusy(ego);
-			return;
-		}
-		if (pn != overlord.getWorkspace().getProject() || nodes != pn.getNodes()
-				|| !places.equals(pn.getPlaces()) || !transitions.equals(pn.getTransitions())
-				|| !pn.canInsertNode(false) || !pn.accessStatesManager().canChangePlaces()) {
-			JOptionPane.showMessageDialog(ego, "Cannot merge. Check the target network type, places and states.",
-					"Merge nets", JOptionPane.WARNING_MESSAGE);
-			return;
-		}
+	}
+
+	private void mergeNets() {
 		Dimension dimSheet0 = getSheet0NetSize(); //maksymalne rozmiary oryginalnej sieci
 		Dimension dimImportedNet = getImportedNetSize(); //maksymalne rozmiary wczytanej sieci
 
-		ArrayList<ArrayList<DataTuple>> vectors = getNodesMerge(); //pobierz dane o łączeniach
-		ArrayList<DataTuple> dataTrans = vectors.get(0);
-		ArrayList<DataTuple> dataPlaces = vectors.get(1);
-		
-		//zmień dane sieci importowanej
-		ArrayList<Place> importedPlacesToRemove = new ArrayList<Place>();
-		ArrayList<Transition> importedTransitionsToRemove = new ArrayList<Transition>();
-		
-		for(DataTuple pData : dataPlaces) {
-			Place projectPlace = places.get(pData.n_org);
-			Place importedPlace = newPlaces.get(pData.n_imp);
-			importedPlacesToRemove.add(importedPlace);
-			
-			projectPlace.setPortal(true);
-			for(ElementLocation el : importedPlace.getElementLocations()) {
-				projectPlace.getElementLocations().add(el);
-				el.setParentNode(projectPlace);
-				Point oldPos = el.getPosition();
-				oldPos.setLocation(oldPos.x, oldPos.y + dimSheet0.height);
-				//oldPos = el.getPosition(); //check
-				el.setSheetID(0);
-			}
-			for(ElementLocation el : importedPlace.getTextsLocations(GUIManager.locationMoveType.NAME)) {
-				projectPlace.getTextsLocations(GUIManager.locationMoveType.NAME).add(el);
-				el.setParentNode(projectPlace);
-				el.setSheetID(0);
-			}
-			//XTPN Cthulhu fhtagn!
-			for(ElementLocation el : importedPlace.getTextsLocations(GUIManager.locationMoveType.ALPHA)) {
-				projectPlace.getTextsLocations(GUIManager.locationMoveType.ALPHA).add(el);
-				el.setParentNode(projectPlace);
-				el.setSheetID(0);
-			}
-			for(ElementLocation el : importedPlace.getTextsLocations(GUIManager.locationMoveType.BETA)) {
-				projectPlace.getTextsLocations(GUIManager.locationMoveType.BETA).add(el);
-				el.setParentNode(projectPlace);
-				el.setSheetID(0);
-			}
-			for(ElementLocation el : importedPlace.getTextsLocations(GUIManager.locationMoveType.GAMMA)) {
-				projectPlace.getTextsLocations(GUIManager.locationMoveType.GAMMA).add(el);
-				el.setParentNode(projectPlace);
-				el.setSheetID(0);
-			}
-			for(ElementLocation el : importedPlace.getTextsLocations(GUIManager.locationMoveType.TAU)) {
-				projectPlace.getTextsLocations(GUIManager.locationMoveType.TAU).add(el);
-				el.setParentNode(projectPlace);
-				el.setSheetID(0);
-			}
-		}
-		for(DataTuple tData : dataTrans) {
-			Transition projectTrans = transitions.get(tData.n_org);
-			Transition importedTrans = newTransitions.get(tData.n_imp);
-			importedTransitionsToRemove.add(importedTrans);
-			
-			projectTrans.setPortal(true);
-			for(ElementLocation el : importedTrans.getElementLocations()) {
-				projectTrans.getElementLocations().add(el);
-				el.setParentNode(projectTrans);
-				Point oldPos = el.getPosition();
-				oldPos.setLocation(oldPos.x, oldPos.y + dimSheet0.height);
-				//oldPos = el.getPosition(); //check
-				el.setSheetID(0);
-			}
-			for(ElementLocation el : importedTrans.getTextsLocations(GUIManager.locationMoveType.NAME)) {
-				projectTrans.getTextsLocations(GUIManager.locationMoveType.NAME).add(el);
-				el.setParentNode(projectTrans);
-				el.setSheetID(0);
-			}
-			//XTPN Cthulhu fhtagn!
-			for(ElementLocation el : importedTrans.getTextsLocations(GUIManager.locationMoveType.ALPHA)) {
-				projectTrans.getTextsLocations(GUIManager.locationMoveType.ALPHA).add(el);
-				el.setParentNode(projectTrans);
-				el.setSheetID(0);
-			}
-			for(ElementLocation el : importedTrans.getTextsLocations(GUIManager.locationMoveType.BETA)) {
-				projectTrans.getTextsLocations(GUIManager.locationMoveType.BETA).add(el);
-				el.setParentNode(projectTrans);
-				el.setSheetID(0);
-			}
-			for(ElementLocation el : importedTrans.getTextsLocations(GUIManager.locationMoveType.GAMMA)) {
-				projectTrans.getTextsLocations(GUIManager.locationMoveType.GAMMA).add(el);
-				el.setParentNode(projectTrans);
-				el.setSheetID(0);
-			}
-			for(ElementLocation el : importedTrans.getTextsLocations(GUIManager.locationMoveType.TAU)) {
-				projectTrans.getTextsLocations(GUIManager.locationMoveType.TAU).add(el);
-				el.setParentNode(projectTrans);
-				el.setSheetID(0);
-			}
-		}
-		for(Place place : importedPlacesToRemove) {
-			newNodes.remove(place);
-		}
-		for(Transition trans : importedTransitionsToRemove) {
-			newNodes.remove(trans);
-		}
-		
+		ProjectAppend.attachSnoopyPairs(pn, newNodes, newArcs, snoopyPairs, dimSheet0.height);
+
 		//dodaj siec importowaną do głownej:
 		if (pn.getProjectType() == PetriNet.GlobalNetType.XTPN)
 			pn.setProjectType(PetriNet.GlobalNetType.PN);
@@ -621,10 +524,13 @@ public class HolmesMergeNets extends JDialog {
 			if (n instanceof Place place) {
 				if (!pn.appendPlace(place))
 					throw new IllegalStateException("Cannot append imported place " + place.getName());
+				IdGenerator.getNextPlaceId();
 			} else {
 				nodes.add(n);
-				if (n instanceof Transition)
+				if (n instanceof Transition) {
+					IdGenerator.getNextTransitionId();
 					pn.accessFiringRatesManager().addTrans();
+				}
 			}
 		}
 		
@@ -653,55 +559,12 @@ public class HolmesMergeNets extends JDialog {
 		pn.selectProperSimulatorBox(false);
 		overlord.reset.reset2ndOrderData(true);
 		overlord.markNetChange();
+		pn.setFileName("");
 		
 		pn.repaintAllGraphPanels();
 		
-		//pokaż messagebox z informacją o zakończeniu
-		JOptionPane.showMessageDialog(ego, "Nets merged successfully.\nPlease check the result in the main window.", 
+		JOptionPane.showMessageDialog(ego, "Merged. Save the combined project under a new name.",
 				"Merge nets", JOptionPane.INFORMATION_MESSAGE);
-		
-		newNodes.clear();
-		newArcs.clear();
-		newTransitions.clear();
-		newPlaces.clear();
-		places = pn.getPlaces();
-		transitions = pn.getTransitions();
-		fillProjectTable();
-		projectTableModel.fireTableDataChanged();
-		importTableModel.clearModel();
-		importTableModel.fireTableDataChanged();
-		mergeTableModel.clearModel();
-		mergeTableModel.fireTableDataChanged();
-	}
-	
-	/**
-	 * Zwraca 2 wektory danych liczowych: t_x <== t_y; p_x <== p_y
-	 * @return ArrayList[ArrayList[DataTuple]] - wektory
-	 */
-	private ArrayList<ArrayList<DataTuple>> getNodesMerge() {
-		try {
-			ArrayList<ArrayList<DataTuple>> result = new ArrayList<>();
-			ArrayList<String> tableData = mergeTableModel.getMergeVector();
-			ArrayList<DataTuple> dataPlaces = new ArrayList<DataTuple>();
-			ArrayList<DataTuple> dataTrans = new ArrayList<DataTuple>();
-			
-			for(String str : tableData) {
-				String firstInt = str.substring(1, str.indexOf(" "));
-				String secondInt = str.substring(str.indexOf(" <== ")+6);
-				DataTuple newP = new DataTuple(Integer.parseInt(firstInt), Integer.parseInt(secondInt));
-				
-				if(str.charAt(0) == 'p') {
-					dataPlaces.add(newP);
-				} else {
-					dataTrans.add(newP);
-				}
-			}
-			result.add(dataTrans);
-			result.add(dataPlaces);
-			return result;
-		} catch (Exception e) {
-			return null;
-		}
 	}
 
 	/**
@@ -751,7 +614,7 @@ public class HolmesMergeNets extends JDialog {
 	/**
 	 * Wczytywanie pliku ze Snoopiego do importu.
 	 */
-	protected void handleSnoopyImport() {
+	private boolean handleSnoopyImport() {
 		String lastPath = overlord.getLastPath();
 		FileFilter[] filters = new FileFilter[5];
 		filters[0] = new ExtensionFileFilter("All supported Snoopy files", new String[] { "SPPED", "SPEPT", "SPTPT" });
@@ -760,18 +623,23 @@ public class HolmesMergeNets extends JDialog {
 		filters[3] = new ExtensionFileFilter("Snoopy Time PN file (.sptpt)", new String[] { "SPTPT" });
 		filters[4] = new ExtensionFileFilter(".pnt - INA PNT file (.pnt)", new String[] { "PNT" });
 		String selectedFile = Tools.selectFileDialog(lastPath, filters,  "Select PN", "Select petri net file", "");
-		if(selectedFile.equals(""))
-			return;
-		
+		if (selectedFile == null || selectedFile.isEmpty()) return false;
 		File file = new File(selectedFile);
-		if(!file.exists())
-			return;
+		if (!file.isFile()) throw new IllegalArgumentException("Select an existing Snoopy file.");
 		
 		String path = file.getPath();
 		if (path.endsWith(".spped") || path.endsWith(".spept") || path.endsWith(".colpn") || path.endsWith(".sptpt")) {
-			SnoopyReader reader = new SnoopyReader(0, path);
-			newNodes = reader.getNodesList();
-			newArcs = reader.getArcList();
+			// A preview must not consume global IDs. Assign final IDs only on confirmation.
+			String[] ids = IdGenerator.getCurrentValues().split(";");
+			try {
+				SnoopyReader reader = new SnoopyReader(0, path);
+				newNodes = reader.getNodesList();
+				newArcs = reader.getArcList();
+			} finally {
+				IdGenerator.setStartId(Integer.parseInt(ids[0]));
+				IdGenerator.setPlaceId(Integer.parseInt(ids[1]));
+				IdGenerator.setTransitionId(Integer.parseInt(ids[2]));
+			}
 		}
 		
 		newTransitions = new ArrayList<Transition>();
@@ -783,42 +651,52 @@ public class HolmesMergeNets extends JDialog {
 				newPlaces.add((Place) n);
 		}
 		
-		if(newNodes.size() > 0 && newArcs.size() > 0) {
-			fillImportTable(newNodes);
-			
-		} else {
-			JOptionPane.showMessageDialog(ego,"Unable to continue. Loaded nodes and/or arcs sets are empty.", 
-					"Error: no data", JOptionPane.ERROR_MESSAGE);
-		}
+		if (newNodes.isEmpty() || newArcs.isEmpty())
+			throw new IllegalArgumentException("Unable to continue. Loaded nodes or arcs are missing.");
+		fillImportTable(newNodes);
+		return true;
 	}
-	
-	/**
-	 * Dodaje linię łącząca miejsca i tranzycje
-	 */
-	protected void addMergeLine() {
-		int leftSelection = projectTable.getSelectedRow();
-		int rightSelection = importTable.getSelectedRow();
-		if(leftSelection < 0 || rightSelection < 0)
+
+	private void addMergeLine() {
+		int left = projectTable.getSelectedRow(), right = importTable.getSelectedRow();
+		if (left < 0 || right < 0) {
+			JOptionPane.showMessageDialog(this, "Select a node in both A and B.", "Add pair",
+					JOptionPane.INFORMATION_MESSAGE);
 			return;
-		
-		String leftTableValue = ""+ projectTable.getValueAt(leftSelection, 0);
-		String rightTableValue = ""+ importTable.getValueAt(rightSelection, 0);
-		
-		String prefix = "p";
-		if(transitionView)
-			prefix = "t";
-		
-		String rowString = prefix+leftTableValue + " <== " + prefix+rightTableValue;
-		
-		if(mergeTableModel.elementIndex(rowString) == -1) {
-			mergeTableModel.addNew(-1, rowString, 0, 0);
-			((MergeNodesTableModel) mergeTable.getModel()).fireTableDataChanged();
-		} else {
-			JOptionPane.showMessageDialog(ego, "Row already present in the merge table!", 
-					"Value present", JOptionPane.INFORMATION_MESSAGE);
 		}
+		int i = projectTable.convertRowIndexToModel(left), k = importTable.convertRowIndexToModel(right);
+		String kind = transitionView ? "t" : "p";
+		var trace = DiagnosticLog.start("merge.snoopy.pair.add", "A=" + kind + i + " B=" + kind + k);
+		var pair = new ProjectAppend.Link(transitionView ? transitions.get(i) : places.get(i),
+				transitionView ? newTransitions.get(k) : newPlaces.get(k));
+		var candidate = new ArrayList<>(snoopyPairs);
+		candidate.add(pair);
+		try {
+			ProjectAppend.validateLinks(nodes, arcs, newNodes, newArcs, candidate);
+		} catch (IllegalArgumentException ex) {
+			trace.fail(ex);
+			JOptionPane.showMessageDialog(this, ex.getMessage(), "Cannot add pair", JOptionPane.WARNING_MESSAGE);
+			return;
+		}
+		snoopyPairs.add(pair);
+		mergeTableModel.addNew(-1, "A." + kind + i + "  ←  B." + kind + k, 0, 0);
+		mergeTableModel.fireTableDataChanged();
+		int row = mergeTable.convertRowIndexToView(snoopyPairs.size() - 1);
+		mergeTable.setRowSelectionInterval(row, row);
+		trace.success("pairs=" + snoopyPairs.size());
 	}
-	
+
+	private void removeSnoopyPair() {
+		int row = mergeTable.getSelectedRow();
+		if (row < 0) return;
+		int index = mergeTable.convertRowIndexToModel(row);
+		var trace = DiagnosticLog.start("merge.snoopy.pair.remove", "index=" + index);
+		snoopyPairs.remove(index);
+		mergeTableModel.removeRow(index);
+		mergeTableModel.fireTableDataChanged();
+		trace.success("pairs=" + snoopyPairs.size());
+	}
+
 	/**
 	 * Wepełnia lewą tabelę projektu
 	 */

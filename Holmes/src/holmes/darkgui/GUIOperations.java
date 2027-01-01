@@ -8,6 +8,9 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.util.ArrayList;
 
 import javax.imageio.ImageIO;
@@ -116,6 +119,8 @@ public class GUIOperations {
 		File file = fc.getSelectedFile();
 		if (file == null || file.getPath().isBlank())
 			return;
+		if (fc.getFileFilter() == holmesProjFilter)
+			file = resolveOpenFile(file, ".project");
 		if (fc.getFileFilter() != abyssFilter || !file.getName().endsWith(".abyss")) {
 			openHolmesProject(file);
 		} else if (file.isFile() && overlord.getWorkspace().getProject().loadFromFile(file.getPath())) {
@@ -123,6 +128,28 @@ public class GUIOperations {
 			overlord.log(lang.getText("GUIO_openProject001"), "text", true);
 			setFileTitle(file.getName());
 		}
+	}
+
+	/** Use the literal selection unless it is missing and a regular .project file exists.
+	 * Dots can be part of a name (e.g. experiment_v2.5). Never retry a failed read
+	 * with a different file or reinterpret a request for a legacy project.
+	 */
+	public static File resolveOpenFile(File selected, String extension) {
+		if (selected == null || selected.getName().isBlank() || !".project".equals(extension))
+			return selected;
+		String name = selected.getName().toLowerCase(java.util.Locale.ROOT);
+		if (name.endsWith(extension) || name.endsWith(".apf") || name.endsWith(".abyss"))
+			return selected;
+		try {
+			if (Files.notExists(selected.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+				File candidate = new File(selected.getPath() + extension);
+				if (Files.isRegularFile(candidate.toPath()))
+					return candidate;
+			}
+		} catch (InvalidPathException | SecurityException ignored) {
+			// Leave error reporting for the original selection to the normal reader.
+		}
+		return selected;
 	}
 
 	private boolean graphicalSimulationBusy() {
