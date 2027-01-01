@@ -67,6 +67,7 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	private NetSimulationDataCore simData;
 	private MCSDataMatrix mcsData;
 	private P_StateManager statesManager;
+	private TransitionProfiles transitionProfiles = new TransitionProfiles(this);
 	private SPNdataVectorManager firingRatesManager;
 	private SSAplacesManager ssaManager;
 	private ArrayList<String> subNetNames;
@@ -160,6 +161,7 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	 */
 	public void resetData() {
 		overlord.log(lang.getText("LOGentry00347"), "text", true);
+		transitionProfiles = new TransitionProfiles(this);
 		getDataCore().nodes.clear();
 		getDataCore().arcs.clear();
 		getDataCore().netName = "default";
@@ -569,6 +571,7 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	 * @param data PetriNetData - wierzchołki i łuki sieci
 	 */
 	public void setData(PetriNetData data) {
+		if (this.dataCore != data) transitionProfiles = new TransitionProfiles(this);
 		this.dataCore = data;
 	}
 	
@@ -936,6 +939,10 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	 */
 	public P_StateManager accessStatesManager() {
 		return this.statesManager;
+	}
+
+	public TransitionProfiles accessTransitionProfiles() {
+		return transitionProfiles;
 	}
 	
 	/**
@@ -1799,6 +1806,8 @@ public class PetriNet implements SelectionActionListener, Cloneable {
 	 * @param projectType (<b>GlobalNetType</b>) - PN, timePN, <b>ext</b>PN, funcPN, timeFuncPN, time<b>Ext</b>PN, func<b>Ext</b>PN, timeFunc<b>Ext</b>PN, stochasticPN, stochasticFuncPN, XTPN
 	 */
 	public void setProjectType(GlobalNetType projectType) {
+		if ((this.projectType == GlobalNetType.XTPN) != (projectType == GlobalNetType.XTPN))
+			transitionProfiles = new TransitionProfiles(this);
 		this.projectType = projectType;
 		if (workspace != null && workspace == overlord.getWorkspace() && workspace.getProject() == this)
 			GUIController.access().setCurrentNetType(projectType);

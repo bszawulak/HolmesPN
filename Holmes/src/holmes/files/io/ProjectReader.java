@@ -142,6 +142,7 @@ public class ProjectReader {
                 parsed = new ProjectReader(true);
                 parsed.parseNetwork(file);
                 new ProjectStateIO(parsed.projectCore).read(file);
+                ProjectProfileIO.read(file, parsed.projectCore);
                 parsed.parseAnalysis(file);
                 next = IdGenerator.getCurrentValues();
             } finally {
@@ -256,6 +257,12 @@ public class ProjectReader {
         projectCore.setMCTMatrix(parsed.getMCTMatrix(), false);
         if (parsed.getMCTMatrix() != null) projectCore.setMCTNames(parsed.accessMCTnames());
         projectCore.setProjectType(parsed.getProjectType());
+        if (parsed.getProjectType() == PetriNet.GlobalNetType.XTPN) {
+            var profiles = parsed.accessTransitionProfiles().snapshot();
+            projectCore.accessTransitionProfiles().install(profiles.profiles(), profiles.selected());
+        } else {
+            projectCore.accessTransitionProfiles().reset();
+        }
     }
 
     private void refreshWindows() {

@@ -41,6 +41,8 @@ public class HolmesStatesManager extends JDialog {
 	private static final int SCREEN_MARGIN = 20;
 	private final boolean xtpn;
 	private boolean loadingDescription;
+	private JTabbedPane tabbedPane;
+	private TransitionProfilesPanel profilePanel;
 	private static final GUIManager overlord = GUIManager.getDefaultGUIManager();
 	private static final LanguageManager lang = GUIManager.getLanguageManager();
 	private StatesPlacesTableModel tableModelPN;
@@ -62,17 +64,27 @@ public class HolmesStatesManager extends JDialog {
 	
 	/** Jedno okno modalne także przy wejściu z symulatora stanów. Nie zmieniamy ręcznie stanu okien właścicieli. */
 	public static void open(Window owner) {
+		open(owner, false);
+	}
+
+	public static void openProfiles(Window owner) {
+		open(owner, true);
+	}
+
+	private static void open(Window owner, boolean profiles) {
 		if (!SwingUtilities.isEventDispatchThread()) {
-			SwingUtilities.invokeLater(() -> open(owner));
+			SwingUtilities.invokeLater(() -> open(owner, profiles));
 			return;
 		}
 		if (current != null) {
+			if (profiles && current.canEdit(true)) current.tabbedPane.setSelectedIndex(2);
 			current.toFront();
 			return;
 		}
 		Window parent = owner == null ? overlord.getFrame() : owner;
 		PetriNet net = overlord.getWorkspace().getProject();
 		boolean xtpn = GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN;
+		if (profiles && !xtpn) return;
 		if (!net.acceptsSimulatorFamily(xtpn)) {
 			JOptionPane.showMessageDialog(parent, lang.getText(xtpn ? "HSMwin_entry004" : "HSMwin_entry005"),
 					lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
@@ -84,6 +96,7 @@ public class HolmesStatesManager extends JDialog {
 		HolmesStatesManager manager = new HolmesStatesManager(parent, net, xtpn);
 		current = manager;
 		try {
+			if (profiles) manager.tabbedPane.setSelectedIndex(2);
 			manager.setVisible(true);
 			// Okno modalne wraca tu po zamknięciu. Zapamiętujemy również ręczną zmianę rozmiaru.
 			sessionBounds = manager.getBounds();
@@ -281,6 +294,8 @@ public class HolmesStatesManager extends JDialog {
 
 	private void fitWidth() {
 		JTable table = xtpn ? statesTableXTPN : statesTablePN;
+		if (profilePanel != null && tabbedPane.getSelectedIndex() == 2)
+			table = profilePanel.detailsTable();
 		JViewport viewport = (JViewport) table.getParent();
 		Rectangle area = workArea();
 		int limit = Math.max(1, area.width - 2 * SCREEN_MARGIN);
@@ -293,7 +308,7 @@ public class HolmesStatesManager extends JDialog {
 		viewport.setViewPosition(new Point(0, viewport.getViewPosition().y));
 	}
 
-	private JButton fitWidthButton() {
+	JButton fitWidthButton() {
 		String name = lang.getText("SM7_fitWidth");
 		JButton button = xtpn ? pearlButton(name) : new JButton(name);
 		button.setName("States.fitWidth");
@@ -324,7 +339,7 @@ public class HolmesStatesManager extends JDialog {
 		side.add(sizing, BorderLayout.SOUTH);
 		main.add(side, BorderLayout.EAST);
 
-		JTabbedPane tabbedPane = new JTabbedPane();
+		tabbedPane = new JTabbedPane();
 		tabbedPane.setUI(new javax.swing.plaf.basic.BasicTabbedPaneUI() {
 			@Override protected int calculateTabHeight(int tabPlacement, int tabIndex, int fontHeight) {
 				return 32;
@@ -334,10 +349,35 @@ public class HolmesStatesManager extends JDialog {
 				xtpn ? new JPanel() : main, lang.getText("HSMwin_entry002t"));
 		tabbedPane.addTab(lang.getText("HSMwin_entry003"), Tools.getResIcon22("/icons/stateManager/XTPNtab.png"),
 				xtpn ? main : new JPanel(), lang.getText("HSMwin_entry003t"));
+		JPanel profiles = new JPanel(new BorderLayout());
+		tabbedPane.addTab(lang.getText("SM9_tab"), Tools.getResIcon22("/icons/stateManager/XTPNtab.png"),
+				profiles, lang.getText("SM9_tabTip"));
+		tabbedPane.setEnabledAt(2, xtpn);
 		tabbedPane.setEnabledAt(0, !xtpn);
 		tabbedPane.setEnabledAt(1, xtpn);
 		tabbedPane.setSelectedIndex(xtpn ? 1 : 0);
 		tabbedPane.setMnemonicAt(xtpn ? 1 : 0, xtpn ? KeyEvent.VK_2 : KeyEvent.VK_1);
+		if (xtpn) {
+			tabbedPane.setMnemonicAt(2, KeyEvent.VK_3);
+			// Defer the per-transition tables until the profile tab is actually requested.
+			tabbedPane.addChangeListener(e -> {
+				if (tabbedPane.getSelectedIndex() == 2) {
+					if (profilePanel == null && canEdit(true)) {
+						profilePanel = new TransitionProfilesPanel(this, pn);
+						profiles.add(profilePanel, BorderLayout.CENTER);
+						profiles.revalidate();
+					}
+				} else if (profilePanel != null && !profilePanel.finishEditing()) {
+					tabbedPane.setSelectedIndex(2);
+				}
+			});
+			setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+			addWindowListener(new WindowAdapter() {
+				@Override public void windowClosing(WindowEvent e) {
+					if (profilePanel == null || profilePanel.finishEditing()) dispose();
+				}
+			});
+		}
 		add(tabbedPane, BorderLayout.CENTER);
 	}
 	

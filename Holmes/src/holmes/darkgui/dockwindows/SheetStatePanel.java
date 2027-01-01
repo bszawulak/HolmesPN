@@ -10,6 +10,8 @@ import holmes.petrinet.data.P_StateManager;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.elements.Place;
 import holmes.petrinet.elements.PlaceXTPN;
+import holmes.petrinet.elements.TransitionXTPN.Interval;
+import holmes.petrinet.elements.TransitionXTPN.Timing;
 import holmes.windows.HolmesNotepad;
 import holmes.windows.managers.HolmesStatesManager;
 
@@ -32,9 +34,15 @@ final class SheetStatePanel extends JPanel {
     private final Runnable refreshHeader;
     private final JLabel title = new JLabel(), status = new JLabel(), detail = new JLabel();
     private final JButton differences = button("SM7_show"), manager = button("SM7_manager");
+    private final JPanel info = new JPanel(new GridLayout(0, 1, 0, 4));
+    private final JPanel profileBlock = new JPanel(new GridLayout(3, 1));
+    private final JLabel profileTitle = new JLabel(), profileStatus = new JLabel(), profileDetail = new JLabel();
+    private final JButton profiles = new JButton(lang.getText("SM9_sheetProfiles"));
     private long revision = -1;
     private PetriNet lastProject;
+    private PetriNet.GlobalNetType lastType;
     private boolean busy;
+    private double accuracy;
 
     private enum Tone {
         NONE(0xEEF2F6, 0x3B4D60), SAME(0xDBF3E4, 0x125738),
@@ -47,24 +55,51 @@ final class SheetStatePanel extends JPanel {
         }
     }
 
-    private record Summary(String title, String status, String detail, Tone tone, boolean canOpen) {}
+    private record Summary(String title, String status, String detail, Tone tone, boolean canOpen) {
+        boolean hasDetails() { return tone == Tone.CHANGED || tone == Tone.CONFLICT; }
+    }
 
     SheetStatePanel(Runnable refreshHeader) {
-        super(new BorderLayout(0, 6));
+        super(new BorderLayout(0, 4));
         this.refreshHeader = refreshHeader;
         setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1, 0, 0, 0,
-                new Color(0xA6B4C0)), BorderFactory.createEmptyBorder(5, 0, 2, 0)));
-        title.setFont(title.getFont().deriveFont(Font.BOLD));
-        status.setFont(status.getFont().deriveFont(Font.BOLD));
-        JPanel info = new JPanel(new GridLayout(3, 1));
-        for (JLabel label : new JLabel[]{title, status, detail}) {
+                new Color(0xA6B4C0)), BorderFactory.createEmptyBorder(4, 0, 1, 0)));
+        JPanel heading = new JPanel(new BorderLayout());
+        heading.add(profileTitle, BorderLayout.CENTER);
+        profiles.setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 7));
+        profiles.setContentAreaFilled(false);
+        profiles.setOpaque(true);
+        profiles.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        profiles.setToolTipText(lang.getText("SM9_sheetOpen"));
+        profiles.addActionListener(e -> {
+            HolmesStatesManager.openProfiles(SwingUtilities.getWindowAncestor(this));
+            refresh(true, null);
+        });
+        heading.add(profiles, BorderLayout.EAST);
+        for (JLabel label : new JLabel[]{title, status, profileTitle, profileStatus})
+            label.setFont(label.getFont().deriveFont(Font.BOLD));
+        for (JLabel label : new JLabel[]{title, status, detail, profileTitle, profileStatus, profileDetail}) {
             label.setBorder(BorderFactory.createEmptyBorder(0, 7, 0, 5));
             label.setOpaque(true);
-            info.add(label);
         }
+        // Keep both blocks inside the sheet's fixed area at the default divider position.
+        for (JComponent line : new JComponent[]{title, status, detail, profileTitle, profileStatus, profileDetail, profiles}) {
+            Font font = line.getFont();
+            while (line.getFontMetrics(font).getHeight() > 16 && font.getSize() > 10)
+                font = font.deriveFont(font.getSize2D() - 0.5f);
+            line.setFont(font);
+        }
+        JPanel places = new JPanel(new GridLayout(3, 1));
+        places.add(title);
+        places.add(status);
+        places.add(detail);
+        info.add(places);
+        profileBlock.add(heading);
+        profileBlock.add(profileStatus);
+        profileBlock.add(profileDetail);
         add(info, BorderLayout.CENTER);
         JPanel actions = new JPanel(new GridLayout(1, 2, 6, 0));
-        actions.setPreferredSize(new Dimension(290, 33));
+        actions.setPreferredSize(new Dimension(290, 31));
         actions.add(differences);
         actions.add(manager);
         add(actions, BorderLayout.SOUTH);
@@ -100,17 +135,65 @@ final class SheetStatePanel extends JPanel {
     private void refresh(boolean force, StringBuilder report) {
         var gui = GUIManager.getDefaultGUIManager();
         var project = gui.getWorkspace().getProject();
+        var type = GUIController.access().getCurrentNetType();
         long next = StateAccess.comparisonRevision();
         boolean running = StateAccess.busy();
-        if (!force && next == revision && project == lastProject && running == busy) return;
+        double precision = gui.simSettings.getCalculationsAccuracy();
+        if (!force && next == revision && project == lastProject && type == lastType
+                && running == busy && precision == accuracy) return;
+        lastType = type;
+        accuracy = precision;
         busy = running;
         lastProject = project;
         revision = next;
         if (!running) refreshHeader.run();
+        boolean xtpn = type == PetriNet.GlobalNetType.XTPN;
+        StringBuilder places = report == null ? null : new StringBuilder();
         Summary result = running
                 ? new Summary(lang.getText("SM7_compare"), lang.getText("SM7_busy"),
                               lang.getText("SM7_wait"), Tone.NONE, false)
-                : compare(project, report);
+                : comparePlaces(project, xtpn, places);
+        display(result, title, status, detail);
+        manager.setEnabled(result.canOpen);
+
+        boolean includeProfiles = xtpn && result.canOpen;
+        if (includeProfiles != (profileBlock.getParent() == info)) {
+            if (includeProfiles) info.add(profileBlock);
+            else info.remove(profileBlock);
+            info.revalidate();
+            info.repaint();
+        }
+        profiles.setEnabled(includeProfiles);
+        StringBuilder transitions = report == null ? null : new StringBuilder();
+        Summary timing = includeProfiles ? compareProfiles(project, transitions) : null;
+        if (timing != null) {
+            display(timing, profileTitle, profileStatus, profileDetail);
+            profiles.setBackground(timing.tone.background);
+            profiles.setForeground(timing.tone.foreground);
+        }
+        differences.setEnabled(result.hasDetails() || (timing != null && timing.hasDetails()));
+        if (report != null && differences.isEnabled()) {
+            report.append(reportTitle()).append("   ·   ")
+                    .append(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
+                    .append('\n').append(singleLine(project.getName())).append("   ·   ")
+                    .append(result.title).append('\n').append(result.status).append('\n');
+            if (!places.isEmpty()) {
+                report.append(lang.getText("SM7_legend")).append('\n');
+                if (xtpn) report.append(lang.getText("SM7_ages")).append('\n');
+                report.append(places);
+            }
+            if (timing != null) {
+                report.append('\n').append(timing.title).append('\n').append(timing.status).append('\n')
+                        .append(lang.getText("SM9_sheetLegend")).append('\n').append(transitions);
+            }
+        }
+    }
+
+    private String reportTitle() {
+        return lang.getText(profiles.isEnabled() ? "SM9_sheetReport" : "SM7_report");
+    }
+
+    private static void display(Summary result, JLabel title, JLabel status, JLabel detail) {
         title.setText(result.title);
         title.setToolTipText(result.title);
         status.setText(result.status);
@@ -121,8 +204,6 @@ final class SheetStatePanel extends JPanel {
             label.setForeground(result.tone.foreground);
             label.setBackground(result.tone.background);
         }
-        differences.setEnabled(result.tone == Tone.CHANGED || result.tone == Tone.CONFLICT);
-        manager.setEnabled(result.canOpen);
     }
 
     private void showReport() {
@@ -131,7 +212,7 @@ final class SheetStatePanel extends JPanel {
         refresh(true, text);
         if (!differences.isEnabled() || text.isEmpty()) return;
         var note = new HolmesNotepad(820, 560, true);
-        note.setTitle(lang.getText("SM7_report"));
+        note.setTitle(reportTitle());
         note.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         note.addTextLine(text.toString(), "regular");
         note.setCaretFirstLine();
@@ -139,8 +220,7 @@ final class SheetStatePanel extends JPanel {
         note.setVisible(true);
     }
 
-    private static Summary compare(PetriNet project, StringBuilder report) {
-        boolean xtpn = GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN;
+    private static Summary comparePlaces(PetriNet project, boolean xtpn, StringBuilder rows) {
         String heading = lang.getText(xtpn ? "SM7_pState" : "SM7_marking");
         if (!project.acceptsSimulatorFamily(xtpn))
             return new Summary(heading, lang.getText("SM7_badType"), "", Tone.NONE, false);
@@ -164,7 +244,6 @@ final class SheetStatePanel extends JPanel {
         int changed = 0, conflicts = 0;
         boolean blocked = false;
         StringJoiner ids = new StringJoiner(", ");
-        StringBuilder rows = report == null ? null : new StringBuilder();
         for (int p = 0; p < total; p++) {
             Place place = places.get(p);
             var result = xtpn ? P_StateManager.comparePlace(saved, (PlaceXTPN) place, p)
@@ -186,21 +265,74 @@ final class SheetStatePanel extends JPanel {
                     : lang.getText("SM35_conflict").formatted(conflicts);
         }
         state += "   ·   " + counts;
-        if (report != null && changed > 0) {
-            report.append(lang.getText("SM7_report")).append("   ·   ")
-                    .append(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
-                    .append('\n').append(singleLine(project.getName())).append("   ·   ").append(heading)
-                    .append('\n').append(state).append('\n');
-            if (!hint.isEmpty()) report.append(hint).append('\n');
-            report.append(lang.getText("SM7_legend")).append('\n');
-            if (xtpn) report.append(lang.getText("SM7_ages")).append('\n');
-            report.append(rows);
-        }
+        if (rows != null && !hint.isEmpty()) rows.insert(0, hint + "\n");
         if (changed > 0 && changed <= 3)
             hint = ids + (hint.isEmpty() ? "" : "   ·   " + hint);
         if (hint.isEmpty()) hint = lang.getText(changed == 0 ? "SM7_equal" : "SM7_all");
         return new Summary(heading, state, hint,
                 conflicts > 0 ? Tone.CONFLICT : changed == 0 ? Tone.SAME : Tone.CHANGED, true);
+    }
+
+    /** Ref belongs to the transition profiles. Reset (X) never applies it. */
+    private static Summary compareProfiles(PetriNet project, StringBuilder rows) {
+        var manager = project.accessTransitionProfiles();
+        var snapshot = manager.snapshot();
+        int total = snapshot.transitions().size();
+        int index = snapshot.selected();
+        String heading = "α/β";
+        if (index < 0 || index >= snapshot.profiles().size())
+            return new Summary(heading, lang.getText("SM9_sheetNoRef"), "", Tone.NONE, true);
+
+        var profile = snapshot.profiles().get(index);
+        heading += "   ·   Ref = I(" + (index + 1) + ")";
+        String description = singleLine(profile.description());
+        if (!description.isEmpty()) heading += "   ·   " + description;
+        if (total == 0)
+            return new Summary(heading, lang.getText("SM9_sheetNoT"), "", Tone.NONE, true);
+        if (profile.timings().size() != total)
+            return new Summary(heading, lang.getText("SM9_sheetSize"),
+                    lang.getText("SM9_sheetBlocked"), Tone.CONFLICT, true);
+
+        boolean blocked = false;
+        int changed = 0;
+        var ids = new StringJoiner(", ");
+        for (int i = 0; i < total; i++) {
+            var transition = snapshot.transitions().get(i);
+            Timing net = transition.timing(), ref = profile.timings().get(i);
+            String problem = manager.problem(i, ref);
+            boolean same = net.equals(ref);
+            if (same && problem.isEmpty()) continue;
+            if (!same && ++changed <= 3) ids.add("t" + i);
+            blocked |= !problem.isEmpty();
+            if (rows != null) {
+                rows.append("\nt").append(i).append("   ").append(singleLine(transition.getName()))
+                        .append("\n    Net   ").append(describe(net))
+                        .append("\n    Ref   ").append(describe(ref)).append('\n');
+                if (!problem.isEmpty())
+                    rows.append("    ! ").append(lang.getText("SM9_sheetBlocked")).append("   ").append(problem).append('\n');
+            }
+        }
+        String counts = lang.getText("SM7_counts").formatted(changed, total, percent(changed, total));
+        String state = (changed == 0 ? "Net = Ref" : "Net ≠ Ref") + "   ·   " + counts;
+        String hint = changed > 0 && changed <= 3 ? ids.toString() : "";
+        if (blocked)
+            hint += (hint.isEmpty() ? "" : "   ·   ") + lang.getText("SM9_sheetBlocked");
+        if (hint.isEmpty()) hint = lang.getText(changed == 0 ? "SM9_sheetEqual" : "SM7_all");
+        return new Summary(heading, state, hint,
+                blocked ? Tone.CONFLICT : changed == 0 ? Tone.SAME : Tone.CHANGED, true);
+    }
+
+    private static String describe(Timing timing) {
+        return "α " + describe(timing.alpha()) + "    β " + describe(timing.beta());
+    }
+
+    private static String describe(Interval interval) {
+        return (interval.enabled() ? "ON" : "OFF") + " [" + number(interval.min()) + ", " + number(interval.max()) + "]";
+    }
+
+    private static String number(double value) {
+        String text = Double.toString(value);
+        return text.endsWith(".0") ? text.substring(0, text.length() - 2) : text;
     }
 
     private static P_StateManager.PlaceComparison compareCounts(Place place, Double saved, int p) {
@@ -254,8 +386,7 @@ final class SheetStatePanel extends JPanel {
         for (int i = 0; i < sorted.size();) {
             int end = i + 1;
             while (end < sorted.size() && sorted.get(i).equals(sorted.get(end))) end++;
-            String value = sorted.get(i).toString();
-            if (value.endsWith(".0")) value = value.substring(0, value.length() - 2);
+            String value = number(sorted.get(i));
             values.add(end - i == 1 ? value : (end - i) + " × " + value);
             i = end;
         }

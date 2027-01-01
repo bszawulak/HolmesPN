@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 final class ProjectDocument {
     static final String PN = "States data", XTPN = "States XTPN data", META = "State manager data";
     private static final Set<String> SECTIONS = Set.of("Net data", "Invariants data", "PlaceInv data",
-            "MCT data", PN, XTPN, "Firing rates data", "SSA vectors data", META);
+            "MCT data", PN, XTPN, "Firing rates data", "SSA vectors data", META, ProjectProfileIO.SECTION);
     private final Map<String, List<String>> sections = new HashMap<>();
     private final List<String> problems = new ArrayList<>();
     private final List<String> header;
@@ -49,6 +49,8 @@ final class ProjectDocument {
                 explicitType = line.substring(9).trim();
             }
         }
+        if (header.stream().filter(line -> line.trim().equalsIgnoreCase("<" + ProjectProfileIO.HEADER + ">")).count() > 1)
+            throw new IOException("Duplicate transition profile declaration.");
         String block = null;
         int from = -1;
         for (int i = close + 1; i < lines.size(); i++) {
@@ -63,6 +65,8 @@ final class ProjectDocument {
             } else if (block != null && name.equals(block + " end")) {
                 sections.put(block, lines.subList(from, i));
                 block = null;
+            } else if (name.equals(ProjectProfileIO.SECTION + " end")) {
+                throw new IOException("Unexpected transition profile end marker.");
             }
         }
         if (block != null) incomplete(block, lines.subList(from, lines.size()));

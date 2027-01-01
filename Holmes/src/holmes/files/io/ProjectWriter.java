@@ -89,6 +89,7 @@ public class ProjectWriter {
             }
 			XTPNdataMode = projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN;
 
+            var profiles = XTPNdataMode ? ProjectProfileIO.forSave(projectCore, transitions) : null;
 			Path target = Path.of(filepath).toAbsolutePath();
 			if (Files.exists(target)) {
 				target = target.toRealPath();
@@ -98,7 +99,7 @@ public class ProjectWriter {
 
 			// Nie otwieraj ostatniej dobrej kopii do zapisu, dopóki nie mamy kompletnego projektu.
 			temporary = Files.createTempFile(target.getParent(), ".holmes-", ".tmp");
-			if (!writeContents(temporary))
+			if (!writeContents(temporary, profiles))
 				throw new IOException("Incomplete project. The file was not saved: " + target);
 			try {
 				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -122,7 +123,7 @@ public class ProjectWriter {
 		}
 	}
 
-	private boolean writeContents(Path file) throws IOException {
+	private boolean writeContents(Path file, TransitionProfiles.Snapshot profiles) throws IOException {
         try (BufferedWriter bw = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
 			String projName = projectCore.getName();
 			DateFormat dateFormat = new SimpleDateFormat("yyyy/MM/dd HH:mm:ss");
@@ -139,6 +140,7 @@ public class ProjectWriter {
 			bw.write("  <StatesMatrix>"+newline);
             if (XTPNdataMode) bw.write("  <StatesXTPNMatrix>" + newline);
             bw.write("  <StateManagerSelection>" + newline);
+            if (profiles != null) bw.write("  <" + ProjectProfileIO.HEADER + ">" + newline);
 			bw.write("  <FunctionsData>"+newline);
 			bw.write("  <FiringRatesData>"+newline);
 			bw.write("  <SSAmatrix>"+newline);
@@ -172,6 +174,7 @@ public class ProjectWriter {
 			boolean statusSSA = saveSSAvectors(bw);
 			bw.write("<SSA vectors data end>"+newline);
             stateIO.writeSelection(bw);
+            if (profiles != null) ProjectProfileIO.write(bw, profiles);
 
 			overlord.log("*******************************************************","text", true);
 			overlord.log(lang.getText("PW_entry001")+" "+statusNet, "text", true);

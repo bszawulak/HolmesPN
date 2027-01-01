@@ -5722,7 +5722,7 @@ public class HolmesDockWindowsTable extends JPanel {
             if (!netNameField.isFocusOwner() && !Objects.equals(netNameField.getText(), name))
                 netNameField.setText(name);
         });
-        statePanel.setBounds(columnA_posX, columnA_Y + 28, 290, 138);
+        statePanel.setBounds(columnA_posX, columnA_Y + 28, 290, 144);
         components.add(statePanel);
 
         panel.setLayout(null);
@@ -8996,9 +8996,18 @@ public class HolmesDockWindowsTable extends JPanel {
 
     /** Po podmianie M wyświetl aktualne tokeny i tryb γ, bez zmiany zaznaczenia. */
     public void refreshXTPNPlace(PetriNet project) {
-        if (mode != XTPN_PLACE || !(element instanceof PlaceXTPN p) || elementLocation == null
-                || !elementLocation.isSelected() || !project.getPlaces().contains(p)
-                || !p.getElementLocations().contains(elementLocation))
+        if (mode == XTPN_PLACE && element instanceof PlaceXTPN p && project.getPlaces().contains(p))
+            refreshSingleNode(p);
+    }
+
+    public void refreshXTPNTransition(PetriNet project) {
+        if (mode == XTPN_TRANS && element instanceof TransitionXTPN t && project.getTransitions().contains(t))
+            refreshSingleNode(t);
+    }
+
+    private void refreshSingleNode(Node node) {
+        if (elementLocation == null || !elementLocation.isSelected()
+                || !node.getElementLocations().contains(elementLocation))
             return;
         int sheet = overlord.IDtoIndex(elementLocation.getSheetID());
         var sheets = overlord.getWorkspace().getSheets();

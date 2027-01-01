@@ -589,6 +589,8 @@ public class GraphPanel extends JComponent {
 				petriNet.setProjectType(xtpn ? PetriNet.GlobalNetType.XTPN : PetriNet.GlobalNetType.PN);
 			getNodes().add(node);
 			petriNet.accessFiringRatesManager().addTrans();
+			// Seed the new column before the first parameter edit, even if the manager is closed.
+			if (xtpn) petriNet.accessTransitionProfiles().snapshot();
 		}
 		petriNet.selectProperSimulatorBox(xtpn);
 		getSelectionManager().selectOneElementLocation(node.getLastLocation());

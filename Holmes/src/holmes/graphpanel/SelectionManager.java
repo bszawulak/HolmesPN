@@ -419,6 +419,7 @@ public class SelectionManager {
 				}
 
 				this.getGraphPanelNodes().remove(n);
+				if (n instanceof TransitionXTPN) pn.accessTransitionProfiles().snapshot();
 			}
 			
 			for(Arc arc : el.getInArcs()) {
@@ -543,6 +544,8 @@ public class SelectionManager {
 //		overlord.subnetsHQ.validateMetaArcs(sheetsModified, false, false);
 		
 		// Kasuj wszystko. I wszystkich. Wszędzie. Kill'em all:
+		if (pn.getProjectType() == PetriNet.GlobalNetType.XTPN)
+			pn.accessTransitionProfiles().snapshot();
 		this.getSelectedArcs().clear();
 		this.getSelectedElementLocations().clear();
 		this.getGraphPanel().repaint();
