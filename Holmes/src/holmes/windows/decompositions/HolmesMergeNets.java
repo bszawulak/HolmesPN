@@ -46,7 +46,6 @@ import holmes.darkgui.GUIOperations;
 import holmes.darkgui.StateAccess;
 import holmes.files.io.ProjectReader;
 import holmes.files.io.snoopy.SnoopyReader;
-import holmes.graphpanel.GraphPanel;
 import holmes.petrinet.data.IdGenerator;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.data.ProjectAppend;
@@ -69,7 +68,6 @@ public class HolmesMergeNets extends JDialog {
 	private static final long serialVersionUID = -1099324397672549971L;
 	private GUIManager overlord;
 	private PetriNet pn;
-	private JDialog ego;
 	private ArrayList<Transition> transitions;
 	private ArrayList<Place> places;
 	private ArrayList<Arc> arcs;
@@ -101,7 +99,6 @@ public class HolmesMergeNets extends JDialog {
 		super(GUIManager.getDefaultGUIManager().getFrame(), "Merge nets", true);
 		overlord = GUIManager.getDefaultGUIManager();
 		pn = overlord.getWorkspace().getProject();
-		ego = this;
 		places = pn.getPlaces();
 		transitions = pn.getTransitions();
 		arcs = pn.getArcs();
@@ -243,6 +240,10 @@ public class HolmesMergeNets extends JDialog {
 				"Cannot merge projects", JOptionPane.WARNING_MESSAGE);
 	}
 
+	private static final String MERGE_WARNING =
+			"Previous analysis results (invariants, MCT, MCS, clusters, Knockout) and simulation\n"
+			+ "history will be cleared. Neither file will be written. Save the result under a new name.";
+
 	private boolean confirmed(String message) {
 		return JOptionPane.showOptionDialog(this, message, "Confirm merge", JOptionPane.YES_NO_OPTION,
 				JOptionPane.QUESTION_MESSAGE, null, new Object[]{"Yes", "No"}, "No") == 0;
@@ -256,8 +257,7 @@ public class HolmesMergeNets extends JDialog {
 		String message = "Add B " + (right ? "to the right of" : "below") + " A"
 				+ (pairs.isEmpty() ? " as a separate network?" : " using the planned portals?") + "\n"
 				+ preview.totals() + "\n\n" + preview.pairSummary() + "\n\n"
-				+ "Previous analysis results (invariants, MCT, MCS, clusters, Knockout) and simulation\n"
-				+ "history will be cleared. Neither file will be written. Save the result under a new name.";
+				+ MERGE_WARNING;
 		if (!confirmed(message)) {
 			trace.cancel("reason=confirmation");
 			return;
@@ -279,7 +279,12 @@ public class HolmesMergeNets extends JDialog {
 			return;
 		}
 
-		// The model is committed. A display error must never offer to append B a second time.
+		finishMerge(size, trace);
+	}
+
+	// Both importers have committed the model at this point. Never offer a second append
+	// if refreshing the views fails.
+	private void finishMerge(Dimension size, DiagnosticLog.Operation trace) {
 		source = null;
 		merge.setEnabled(false);
 		overlord.markNetChange();
@@ -474,7 +479,7 @@ public class HolmesMergeNets extends JDialog {
 				+ "Planned pairs: " + snoopyPairs.size() + ". "
 				+ (snoopyPairs.isEmpty() ? "All nodes will stay separate."
 				: "A keeps its names, settings and tokens at shared nodes.")
-				+ "\nPrevious analyses will be cleared. Save the result under a new name.";
+				+ "\n\n" + MERGE_WARNING;
 		if (!confirmed(message)) {
 			trace.cancel("reason=confirmation");
 			return;
@@ -490,23 +495,27 @@ public class HolmesMergeNets extends JDialog {
 			return;
 		}
 		merge.setEnabled(false);
+		Dimension size;
 		try {
-			mergeNets();
-			trace.success("view=refreshed");
+			size = mergeNets();
 		} catch (RuntimeException ex) {
 			trace.fail("phase=legacy_import", ex);
 			overlord.markNetChange();
 			pn.setFileName("");
-			overlord.log("Snoopy merge failed: " + ex, "error", true);
-			JOptionPane.showMessageDialog(this, "Snoopy import stopped. The project may be partially changed.\n"
-					+ "Do not overwrite your original. Check the log and reopen a safe copy.",
-					"Merge nets", JOptionPane.ERROR_MESSAGE);
-		} finally {
-			dispose();
+			try {
+				overlord.log("Snoopy merge failed: " + ex, "error", true);
+				JOptionPane.showMessageDialog(this, "Snoopy import stopped. The project may be partially changed.\n"
+						+ "Do not overwrite your original. Check the log and reopen a safe copy.",
+						"Merge nets", JOptionPane.ERROR_MESSAGE);
+			} finally {
+				dispose();
+			}
+			return;
 		}
+		finishMerge(size, trace);
 	}
 
-	private void mergeNets() {
+	private Dimension mergeNets() {
 		Dimension dimSheet0 = getSheet0NetSize(); //maksymalne rozmiary oryginalnej sieci
 		Dimension dimImportedNet = getImportedNetSize(); //maksymalne rozmiary wczytanej sieci
 
@@ -542,29 +551,10 @@ public class HolmesMergeNets extends JDialog {
 			arcs.add(a);
 		}
 		
-		//powieksz panel:
-		try {
-			GraphPanel graphPanel = overlord.getWorkspace().getSheets().get(0).getGraphPanel();
-			int width = dimSheet0.width;
-			int height = dimSheet0.height;
-			int addW = dimImportedNet.width;
-			int addHeight = dimImportedNet.height;
-			graphPanel.setSize(new Dimension(width+addW+200, height+addHeight+100));
-			graphPanel.setOriginSize(new Dimension(width+addW+200, height+addHeight+100));
-			
-		} catch (Exception e) {
-			GUIManager.getDefaultGUIManager().log("Error: cannot resize sheets.", "error", true);	
-		}
-		
-		pn.selectProperSimulatorBox(false);
-		overlord.reset.reset2ndOrderData(true);
-		overlord.markNetChange();
-		pn.setFileName("");
-		
-		pn.repaintAllGraphPanels();
-		
-		JOptionPane.showMessageDialog(ego, "Merged. Save the combined project under a new name.",
-				"Merge nets", JOptionPane.INFORMATION_MESSAGE);
+		// Keep the legacy canvas margins in unscaled coordinates. The shared reset
+		// preserves a larger sheet and applies the current zoom exactly once.
+		return new Dimension(dimSheet0.width + dimImportedNet.width + 200,
+				dimSheet0.height + dimImportedNet.height + 100);
 	}
 
 	/**

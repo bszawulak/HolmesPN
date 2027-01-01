@@ -130,19 +130,35 @@ public class GUIOperations {
 		}
 	}
 
-	/** Use the literal selection unless it is missing and a regular .project file exists.
+	/** Prefer an exact selection. For a pasted name, tolerate trailing whitespace and a missing .project.
 	 * Dots can be part of a name (e.g. experiment_v2.5). Never retry a failed read
 	 * with a different file or reinterpret a request for a legacy project.
 	 */
 	public static File resolveOpenFile(File selected, String extension) {
 		if (selected == null || selected.getName().isBlank() || !".project".equals(extension))
 			return selected;
-		String name = selected.getName().toLowerCase(java.util.Locale.ROOT);
-		if (name.endsWith(extension) || name.endsWith(".apf") || name.endsWith(".abyss"))
+		String literal = selected.getName();
+		String clean = literal.stripTrailing();
+		String name = clean.toLowerCase(java.util.Locale.ROOT);
+		if (name.endsWith(".apf") || name.endsWith(".abyss"))
 			return selected;
 		try {
-			if (Files.notExists(selected.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-				File candidate = new File(selected.getPath() + extension);
+			File file = selected;
+			if (!clean.equals(literal)) {
+				// A pasted trailing space makes toPath() fail on Windows. On systems
+				// that allow such names, an existing literal selection still wins.
+				try {
+					if (!Files.notExists(selected.toPath(), LinkOption.NOFOLLOW_LINKS))
+						return selected;
+				} catch (InvalidPathException trailingSpace) {
+					// Validate the cleaned path below. Only the last component changes.
+				}
+				file = new File(selected.getParentFile(), clean);
+				if (Files.isRegularFile(file.toPath()))
+					return file;
+			}
+			if (!name.endsWith(extension) && Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+				File candidate = new File(file.getPath() + extension);
 				if (Files.isRegularFile(candidate.toPath()))
 					return candidate;
 			}
