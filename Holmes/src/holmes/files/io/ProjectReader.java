@@ -60,6 +60,7 @@ public class ProjectReader {
     private String readError = "";
     private int unreadableFunctions;
     private boolean recovered;
+    private boolean repairedArcPair;
 
     public String getReadError() { return readError; }
     public boolean wasRecovered() { return recovered; }
@@ -121,6 +122,47 @@ public class ProjectReader {
         return readProject(filepath, null);
     }
 
+    private record Prepared(PetriNet model, String counters, boolean repairedArcPair) {}
+
+    // Both Open and Merge build a complete, detached model. Only Open may install it.
+    private static Prepared prepare(ProjectDocument file) throws IOException {
+        String previous = IdGenerator.getCurrentValues();
+        try {
+            IdGenerator.resetIDgenerator();
+            ProjectReader parsed = new ProjectReader(true);
+            parsed.parseNetwork(file);
+            new ProjectStateIO(parsed.projectCore).read(file);
+            ProjectProfileIO.read(file, parsed.projectCore);
+            parsed.parseAnalysis(file);
+            return new Prepared(parsed.projectCore, IdGenerator.getCurrentValues(), parsed.repairedArcPair);
+        } finally {
+            restoreCounters(previous);
+        }
+    }
+
+    /** Run on the editor thread, like Open. Never prompt for recovery or replace the active project. */
+    public static PetriNet readForMerge(Path path) throws IOException {
+        return readForMerge(Files.readAllBytes(path));
+    }
+
+    /** The caller can keep the exact bytes used for the preview and recheck them before appending. */
+    public static PetriNet readForMerge(byte[] bytes) throws IOException {
+        try {
+            ProjectDocument file = new ProjectDocument(bytes);
+            int expectedArcs = MergeSource.check(file);
+            Prepared parsed = prepare(file);
+            if (parsed.model().getArcs().size() != expectedArcs)
+                throw new IOException("The project contains misplaced arc data.");
+            if (parsed.repairedArcPair())
+                throw new IOException("An arc pair needs repair. Check the directions, weights and portal locations in the source.");
+            if (!file.problems().isEmpty())
+                throw new IOException("Open this project separately and save a repaired copy first.\n" + file.summary());
+            return parsed.model();
+        } catch (RuntimeException ex) {
+            throw new IOException("Invalid project: " + ex.getMessage(), ex);
+        }
+    }
+
     public boolean readProject(String filepath, Predicate<String> acceptRecovery) {
         readError = "";
         recovered = false;
@@ -133,21 +175,7 @@ public class ProjectReader {
             if (file.legacyEncoding)
                 overlord.log("Legacy project decoded as Windows-1250.", "warning", true);
 
-            // No GUI reset or user prompt during parsing. The temporary model owns every node and row.
-            String previous = IdGenerator.getCurrentValues();
-            ProjectReader parsed;
-            String next;
-            try {
-                IdGenerator.resetIDgenerator();
-                parsed = new ProjectReader(true);
-                parsed.parseNetwork(file);
-                new ProjectStateIO(parsed.projectCore).read(file);
-                ProjectProfileIO.read(file, parsed.projectCore);
-                parsed.parseAnalysis(file);
-                next = IdGenerator.getCurrentValues();
-            } finally {
-                restoreCounters(previous);
-            }
+            Prepared parsed = prepare(file);
 
             boolean recovery = !file.problems().isEmpty();
             if (recovery) {
@@ -160,8 +188,8 @@ public class ProjectReader {
             }
             // Save and continue can replace the very file we have just inspected.
             if (!overlord.reset.newProjectInitiated(() -> unchanged(path, bytes))) return false;
-            restoreCounters(next);
-            install(parsed.projectCore);
+            restoreCounters(parsed.counters());
+            install(parsed.model());
             recovered = recovery;
             refreshWindows();
             return true;
@@ -1382,6 +1410,7 @@ public class ProjectReader {
 		for (ArrayList<Arc> group : groups.values()) {
 			Arc first = group.get(0);
 			if (group.size() != 2 || first.getStartNode() != group.get(1).getEndNode()) {
+				if (group.stream().anyMatch(directed::contains)) repairedArcPair = true;
 				for (Arc arc : group)
 					keepSingleArc(arc);
 				continue;
@@ -1392,6 +1421,8 @@ public class ProjectReader {
 			boolean readTag = first.getArcType() == TypeOfArc.READARC || second.getArcType() == TypeOfArc.READARC;
 			boolean asDouble = directed.contains(first) || directed.contains(second)
 					|| first.getWeight() != second.getWeight() || (split && !readTag);
+			if (split || (readTag && (asDouble || first.getArcType() != second.getArcType())))
+				repairedArcPair = true;
 			if (split)
 				alignReverseArc(first, second);
 			Arc.restorePair(first, second, asDouble);
@@ -1405,6 +1436,7 @@ public class ProjectReader {
 	/** Brak jednoznacznego partnera nie upoważnia do dodania ani usunięcia łuku. */
 	private void keepSingleArc(Arc arc) {
 		if (arc.getArcType() == TypeOfArc.READARC) {
+			repairedArcPair = true;
 			arc.setArcType(TypeOfArc.NORMAL);
 			overlord.log("No unique reverse arc for " + arc.getStartNode().getName() + " -> "
 					+ arc.getEndNode().getName() + ". Kept this arc as a normal arc.", "warning", true);

@@ -1,13 +1,19 @@
 package holmes.windows.decompositions;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Insets;
 import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.io.File;
+import java.io.IOException;
 import java.io.Serial;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.ArrayList;
 
 import javax.swing.AbstractAction;
@@ -18,7 +24,11 @@ import javax.swing.BoxLayout;
 import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
-import javax.swing.JFrame;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JFileChooser;
+import javax.swing.JTextArea;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -30,10 +40,12 @@ import javax.swing.table.TableRowSorter;
 
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.StateAccess;
+import holmes.files.io.ProjectReader;
 import holmes.files.io.snoopy.SnoopyReader;
 import holmes.graphpanel.GraphPanel;
 import holmes.petrinet.data.IdGenerator;
 import holmes.petrinet.data.PetriNet;
+import holmes.petrinet.data.ProjectAppend;
 import holmes.petrinet.elements.Arc;
 import holmes.petrinet.elements.ElementLocation;
 import holmes.petrinet.elements.Node;
@@ -48,12 +60,12 @@ import holmes.workspace.ExtensionFileFilter;
  * 
  * @author MR
  */
-public class HolmesMergeNets extends JFrame {
+public class HolmesMergeNets extends JDialog {
 	@Serial
 	private static final long serialVersionUID = -1099324397672549971L;
 	private GUIManager overlord;
 	private PetriNet pn;
-	private JFrame ego;
+	private JDialog ego;
 	private ArrayList<Transition> transitions;
 	private ArrayList<Place> places;
 	private ArrayList<Arc> arcs;
@@ -82,93 +94,198 @@ public class HolmesMergeNets extends JFrame {
 		}
 	}
 
-	/**
-	 * Konstruktor okna łączenia sieci
-	 */
+	private final JButton merge = button("Merge nets", "mergeNet.png");
+	private final JPanel body = new JPanel(new CardLayout());
+	private ProjectMergePreview preview;
+	private Source source;
+	private record Source(Path path, byte[] bytes, PetriNet net, long revision) {}
+
 	public HolmesMergeNets() {
-		this.overlord = GUIManager.getDefaultGUIManager();
-		this.pn = overlord.getWorkspace().getProject();
-		this.ego = this;
-		
+		// Keep the editor and its other modeless tools out of the preview and confirmation.
+		super(GUIManager.getDefaultGUIManager().getFrame(), "Merge nets", true);
+		overlord = GUIManager.getDefaultGUIManager();
+		pn = overlord.getWorkspace().getProject();
+		ego = this;
 		places = pn.getPlaces();
 		transitions = pn.getTransitions();
 		arcs = pn.getArcs();
 		nodes = pn.getNodes();
-		
-		initalizeComponents();
-    	initiateListeners();
-    	setVisible(true);
-    	
-    	fillProjectTable();
-    	
-    	overlord.getFrame().setEnabled(false);
-	}
-
-	/**
-	 * Główna metoda tworząca panele okna.
-	 */
-	private void initalizeComponents() {
-		try {
-			setIconImage(Tools.getImageFromIcon("/icons/holmesicon.png"));
-		} catch (Exception ex) {
-			GUIManager.getDefaultGUIManager().log("Error (482301297) | Exception:  "+ex.getMessage(), "error", true);
+		if (StateAccess.busy()) {
+			StateAccess.warnBusy(overlord.getFrame());
+			dispose();
+			return;
 		}
-		setLayout(new BorderLayout());
-		setSize(new Dimension(1024, 800));
-		setLocation(50, 50);
-		setResizable(true);
-		setTitle("Holmes net joining tool");
-		setLayout(new BorderLayout());
-		JPanel main = new JPanel(new BorderLayout());
-		main.add(getUpperPanel(), BorderLayout.NORTH);
-		main.add(getMainPanel(), BorderLayout.CENTER);
-		add(main, BorderLayout.CENTER);
+
+		preview = new ProjectMergePreview(pn);
+		body.add(preview, "Holmes");
+		body.add(getMainPanel(), "Snoopy");
+		fillProjectTable();
+		projectTableModel.fireTableDataChanged();
+		setDefaultCloseOperation(DISPOSE_ON_CLOSE);
+		JPanel content = new JPanel(new BorderLayout(0, 10));
+		content.setBorder(BorderFactory.createEmptyBorder(10, 12, 12, 12));
+		content.add(toolbar(), BorderLayout.NORTH);
+		content.add(body);
+		setContentPane(content);
+		getRootPane().registerKeyboardAction(e -> dispose(), KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+				JComponent.WHEN_IN_FOCUSED_WINDOW);
+		var screen = getGraphicsConfiguration();
+		var bounds = screen.getBounds();
+		var pad = getToolkit().getScreenInsets(screen);
+		int width = Math.min(1040, bounds.width - pad.left - pad.right - 20);
+		int height = Math.min(730, bounds.height - pad.top - pad.bottom - 20);
+		setMinimumSize(new Dimension(Math.min(width, 800), Math.min(height, 520)));
+		setSize(width, height);
+		setLocationRelativeTo(getOwner());
+		setVisible(true);
 	}
-	
-	/**
-	 * Tworzy panel przycisków górnych.
-	 * @return JPanel - panel
-	 */
-	public JPanel getUpperPanel() {
-		JPanel result = new JPanel(null);
-		result.setBorder(BorderFactory.createTitledBorder("Buttons"));
-		result.setPreferredSize(new Dimension(800, 80));
 
-		int posXda = 10;
-		int posYda = 25;
+	private static JButton button(String label, String icon) {
+		return new JButton(label, Tools.getResIcon32("/icons/mergeWindow/" + icon));
+	}
 
-		
-		JButton loadSnoopyButton = new JButton("<html>Load Snoopy<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;file&nbsp;&nbsp;&nbsp;&nbsp;</html>");
-		loadSnoopyButton.setBounds(posXda, posYda, 150, 36);
-		loadSnoopyButton.setMargin(new Insets(0, 0, 0, 0));
-		loadSnoopyButton.setFocusPainted(false);
-		loadSnoopyButton.setIcon(Tools.getResIcon32("/icons/mergeWindow/importFromSnoopy.png"));
-		loadSnoopyButton.setToolTipText("Load net from Snoopy file to merge with current one");
-		loadSnoopyButton.addActionListener(actionEvent -> handleSnoopyImport());
-		result.add(loadSnoopyButton);
-		
-		JButton loadHolmesButton = new JButton("<html>Load Holmes<br>&nbsp;&nbsp;&nbsp;project&nbsp;</html>");
-		loadHolmesButton.setBounds(posXda+160, posYda, 150, 36);
-		loadHolmesButton.setMargin(new Insets(0, 0, 0, 0));
-		loadHolmesButton.setFocusPainted(false);
-		loadHolmesButton.setIcon(Tools.getResIcon32("/icons/mergeWindow/importFromHolmes.png"));
-		loadHolmesButton.setToolTipText("Load net from Holmes project file to merge with current one");
-		loadHolmesButton.setEnabled(false);
-		loadHolmesButton.addActionListener(actionEvent -> {
-			;
+	private JPanel toolbar() {
+		JPanel bar = new JPanel(new BorderLayout());
+		JPanel inputs = new JPanel(new FlowLayout(FlowLayout.LEADING, 5, 0));
+		JButton holmes = button("Load Holmes project", "importFromHolmes.png");
+		holmes.addActionListener(e -> chooseProject());
+		inputs.add(holmes);
+		JButton snoopy = button("Load Snoopy file", "importFromSnoopy.png");
+		snoopy.addActionListener(e -> {
+			discardSource();
+			handleSnoopyImport();
+			if (newNodes != null && !newNodes.isEmpty() && newArcs != null && !newArcs.isEmpty()) {
+				importTableModel.fireTableDataChanged();
+				((CardLayout) body.getLayout()).show(body, "Snoopy");
+				merge.setEnabled(true);
+			}
 		});
-		result.add(loadHolmesButton);
-		
-		JButton mergeButton = new JButton("<html>Merge nets</html>");
-		mergeButton.setBounds(posXda+320, posYda, 150, 36);
-		mergeButton.setMargin(new Insets(0, 0, 0, 0));
-		mergeButton.setFocusPainted(false);
-		mergeButton.setIcon(Tools.getResIcon32("/icons/mergeWindow/mergeNet.png"));
-		mergeButton.setToolTipText("Integrate project net and imported net");
-		mergeButton.addActionListener(actionEvent -> mergeNets());
-		result.add(mergeButton);
+		inputs.add(snoopy);
+		bar.add(inputs, BorderLayout.WEST);
+		JPanel actions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 5, 0));
+		merge.setEnabled(false);
+		merge.addActionListener(e -> {
+			if (source != null) appendProject();
+			else {
+				mergeNets();
+				if (newNodes.isEmpty()) dispose();
+			}
+		});
+		actions.add(merge);
+		JButton close = new JButton("Close");
+		close.addActionListener(e -> dispose());
+		actions.add(close);
+		bar.add(actions, BorderLayout.EAST);
+		return bar;
+	}
 
-	    return result;
+	private void discardSource() {
+		merge.setEnabled(false);
+		source = null;
+		newNodes = new ArrayList<>();
+		newArcs = new ArrayList<>();
+		newPlaces = new ArrayList<>();
+		newTransitions = new ArrayList<>();
+		mergeTableModel.clearModel();
+		mergeTableModel.fireTableDataChanged();
+		importTableModel.clearModel();
+		importTableModel.fireTableDataChanged();
+		preview.clearSource();
+		((CardLayout) body.getLayout()).show(body, "Holmes");
+	}
+
+	private void checkTarget() {
+		if (pn != overlord.getWorkspace().getProject() || nodes != pn.getNodes()
+				|| !places.equals(pn.getPlaces()) || !transitions.equals(pn.getTransitions())
+				|| (source != null && source.revision() != StateAccess.comparisonRevision()))
+			throw new IllegalStateException("The active network changed. Close this window and start again.");
+		if (StateAccess.busy() || (overlord.accessInvariantsWindow() != null
+				&& overlord.accessInvariantsWindow().isGeneratorWorking)
+				|| (overlord.accessMCSWindow() != null && overlord.accessMCSWindow().getGeneratorStatus()))
+			throw new IllegalStateException("Stop simulations and analysis before merging.");
+		if (pn.getGraphPanel(0) == null || overlord.getWorkspace().getSheets().size() != 1)
+			throw new IllegalStateException("Use one sheet without subnets.");
+		if (!pn.canInsertNode(false) || !pn.accessStatesManager().canChangePlaces())
+			throw new IllegalStateException("Check the active project. Merge requires a classical PN with valid markings.");
+	}
+
+	private void chooseProject() {
+		discardSource();
+		try {
+			checkTarget();
+			ProjectAppend.validateInput(pn);
+			var chooser = new JFileChooser(overlord.getLastPath());
+			chooser.setDialogTitle("Load Holmes project");
+			chooser.setAcceptAllFileFilterUsed(false);
+			chooser.setFileFilter(new FileNameExtensionFilter("Holmes project (*.project)", "project"));
+			if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+			Path path = chooser.getSelectedFile().toPath();
+			if (!chooser.getFileFilter().accept(path.toFile()) || !Files.isRegularFile(path))
+				throw new IOException("Choose a .project file.");
+			checkTarget();
+			byte[] bytes = Files.readAllBytes(path);
+			PetriNet net = ProjectReader.readForMerge(bytes);
+			ProjectAppend.validate(pn, net);
+			preview.showSource(path.getFileName().toString(), net);
+			source = new Source(path, bytes, net, StateAccess.comparisonRevision());
+			merge.setEnabled(true);
+		} catch (IOException | RuntimeException ex) {
+			failed(ex);
+		}
+	}
+
+	private void failed(Exception ex) {
+		discardSource();
+		var reason = new JTextArea(ex.getMessage() == null ? ex.toString() : ex.getMessage(), 5, 48);
+		reason.setEditable(false);
+		reason.setLineWrap(true);
+		reason.setWrapStyleWord(true);
+		reason.setCaretPosition(0);
+		JOptionPane.showMessageDialog(this, new Object[]{"The current project was not changed.", new JScrollPane(reason)},
+				"Cannot merge projects", JOptionPane.WARNING_MESSAGE);
+	}
+
+	private void appendProject() {
+		boolean right = preview.toRight();
+		String message = "Add B " + (right ? "to the right of" : "below") + " A as a separate network?\n"
+				+ preview.totals() + "\n\n"
+				+ "The drawing keeps the tokens from both networks. X combines their selected markings.\n"
+				+ "All nodes remain separate, even when their names match.\n\n"
+				+ "Previous analysis results (invariants, MCT, MCS, clusters, Knockout) and simulation\n"
+				+ "history will be cleared. Neither file will be written. Save the result under a new name.";
+		if (JOptionPane.showOptionDialog(this, message, "Confirm merge", JOptionPane.DEFAULT_OPTION,
+				JOptionPane.QUESTION_MESSAGE, null, new Object[]{"Merge nets", "Cancel"}, "Cancel") != 0)
+			return;
+
+		Dimension size;
+		try {
+			checkTarget();
+			if (Files.size(source.path()) != source.bytes().length
+					|| !Arrays.equals(source.bytes(), Files.readAllBytes(source.path())))
+				throw new IOException("The second file changed. Load it again to review the new version.");
+			size = ProjectAppend.append(pn, source.net(), right);
+		} catch (IOException | RuntimeException ex) {
+			failed(ex);
+			return;
+		}
+
+		// The model is committed. A display error must never offer to append B a second time.
+		source = null;
+		merge.setEnabled(false);
+		overlord.markNetChange();
+		pn.setFileName("");
+		try {
+			overlord.reset.afterProjectAppend(size);
+			JOptionPane.showMessageDialog(this, "Merged. Save the combined project under a new name.",
+					"Merge nets", JOptionPane.INFORMATION_MESSAGE);
+		} catch (RuntimeException ex) {
+			overlord.log("Merge completed. View refresh failed: " + ex, "warning", true);
+			JOptionPane.showMessageDialog(this, "Merged, but some views could not be refreshed.\n"
+					+ "Save under a new name and reopen the result before running analyses.",
+					"Merge nets", JOptionPane.WARNING_MESSAGE);
+		} finally {
+			dispose();
+		}
 	}
 
 	/**
@@ -305,6 +422,8 @@ public class HolmesMergeNets extends JFrame {
 
 			fillProjectTable();
 			fillImportTable(newNodes);
+			projectTableModel.fireTableDataChanged();
+			importTableModel.fireTableDataChanged();
 		});
 		topPanel.add(placesViewCheckBox);
 		
@@ -732,16 +851,4 @@ public class HolmesMergeNets extends JFrame {
 		importTable.setFillsViewportHeight(true); //żadnych update cośtam i innych!
 		importTable.validate();
 	}
-	
-	/**
-	 * Inicjalizacja agentów nasłuchujących różnych zdarzeń dla okna poszukiwania.
-	 */
-    private void initiateListeners() { //HAIL SITHIS
-    	addWindowListener(new java.awt.event.WindowAdapter() {
-		    public void windowClosing(java.awt.event.WindowEvent windowEvent) {
-		    	setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-		    	overlord.getFrame().setEnabled(true);
-		    }
-		});
-    }
 }

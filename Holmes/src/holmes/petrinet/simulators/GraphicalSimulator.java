@@ -73,6 +73,17 @@ public class GraphicalSimulator {
 		engine = new SimulatorStandardPN();
 	}
 	
+	/** A structural edit invalidates Back and any queued single-transition choices.
+	 * Keep the user's simulation mode and options. The next Start binds the new topology. */
+	public void discardExecution() {
+		if (getSimulatorStatus() != SimulatorMode.STOPPED)
+			throw new IllegalStateException("Stop the simulator before editing the network.");
+		actionStack.clear();
+		launchingTransitions = new ArrayList<>();
+		timeCounter = -1;
+		previousSimStatus = SimulatorMode.STOPPED;
+	}
+
 	/**
 	 * Reset do ustawień domyślnych.
 	 */

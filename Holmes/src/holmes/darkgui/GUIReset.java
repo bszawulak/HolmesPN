@@ -145,6 +145,41 @@ public class GUIReset {
 		overlord.markNetSaved();
 	}
 	
+	/** A successful append keeps the drawing and the joined markings, but invalidates derived data. */
+	public void afterProjectAppend(java.awt.Dimension required) {
+		PetriNet net = overlord.getWorkspace().getProject();
+		// Invalidate results even if they came from a file and a window flag is stale.
+		t_invGenerated |= net.getT_InvMatrix() != null;
+		p_invGenerated |= net.getP_InvMatrix() != null;
+		mctGenerated |= net.getMCTMatrix() != null;
+		net.setT_InvMatrix(null, false);
+		net.setP_InvMatrix(null);
+		net.setMCTMatrix(null, false);
+		if (net.getMCTtransIndicesVector() != null) net.getMCTtransIndicesVector().clear();
+		net.setMCSdataCore(new MCSDataMatrix());
+		net.clearSimKnockoutData();
+		net.resetComm();
+		net.setMCTanalyzer(new MCTCalculator(net));
+		net.getSimulator().discardExecution();
+		overlord.simSettings.currentStep = 0;
+		overlord.simSettings.currentTime = 0;
+
+		overlord.getFrame().setTitle("Holmes " + overlord.getSettingsManager().getValue("holmes_version")
+				+ "  Merged project");
+		GraphPanel panel = net.getGraphPanel(0);
+		var old = panel.getOriginSize();
+		if (old == null) old = panel.getSize();
+		panel.setOriginSize(new java.awt.Dimension(Math.max(old.width, required.width),
+				Math.max(old.height, required.height)));
+		panel.setZoom(panel.getZoom(), panel.getZoom());
+		net.selectProperSimulatorBox(false);
+		overlord.getSimulatorBox().getCurrentDockWindow().timeStepLabelValue.setText("0");
+		clearGraphColors();
+		panel.getSelectionManager().deselectAllElements();
+		panel.getSelectionManager().selectSheet();
+		reset2ndOrderData(true);
+	}
+
 	/**
 	 * Kasowanie informacji o: inwariantanch, MCT, klastrach, przede wszystkim w kontekście
 	 * okien programu. Przy okazji reset protokołu I/O.
