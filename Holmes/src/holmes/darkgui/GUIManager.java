@@ -148,6 +148,10 @@ public class GUIManager extends JPanel implements ComponentListener {
 	 * @param frejm JFrame - główna ramka kontener programu
 	 */
 	public GUIManager(JFrame frejm) {
+		this(frejm, step -> {});
+	}
+
+	public GUIManager(JFrame frejm, java.util.function.Consumer<String> progress) {
 		super(new BorderLayout());
 		//JavaDocking wysypuje się jeśli numer wersji nie posiada przynajmniej jednej .
 		//Piękny był to fuckup, nie zapomnę go nigdy [MR].
@@ -156,9 +160,12 @@ public class GUIManager extends JPanel implements ComponentListener {
 		//	System.setProperty("java.version",System.getProperty("java.version")+".0");
 
 		guiManager = this;
+		progress.accept("CONSOLE");
 		createHiddenConsole(); // okno konsoli logowania zdarzeń
+		progress.accept("LANGUAGES");
 		lang = new LanguageManager();
 
+		progress.accept("SERVICES");
 		io = new GUIOperations(); //obiekt klasy operacji głównych
 		tex = new TexExporter(); //obiekt zarządzający eksportem tabel do formatu latex
 		reset = new GUIReset(); //obiekt odpowiadający za resetowanie danych / kasowanie / czyszczenie
@@ -176,9 +183,11 @@ public class GUIManager extends JPanel implements ComponentListener {
 		frame.addComponentListener(this);
 		getFrame().addComponentListener(this);
 
+		progress.accept("SETTINGS");
 		settingsManager = new SettingsManager();
 		settingsManager.loadSettings();
 		
+		progress.accept("LOOK_AND_FEEL");
 		setJavaUI(); 
 		
 		/*
@@ -192,8 +201,10 @@ public class GUIManager extends JPanel implements ComponentListener {
 		
 		
 		frame.setTitle("Holmes "+settingsManager.getValue("holmes_version"));
+		progress.accept("SELECTED_LANGUAGE");
 		lang.setLanguage(settingsManager.getValue("selected_language"), true);
 		
+		progress.accept("AUXILIARY_WINDOWS");
 		createClusterWindow(); // okno tabeli klastrów
 		createNetPropertiesWindow(); // okno właściwości sieci
 		createSearchWindow(); // okno wyszukiwania elementów sieci
@@ -202,9 +213,11 @@ public class GUIManager extends JPanel implements ComponentListener {
 		
 		
 		DiagnosticLog.beginSession();
+		progress.accept("ENVIRONMENT");
 		initializeEnvironment(); //wczytuje ustawienia, ustawia wewnętrzne zmienne programu
 		
 		// Set the frame properties and show it.
+		progress.accept("DISPLAY");
 		getFrame().setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 		screenSize = Toolkit.getDefaultToolkit().getScreenSize();
 
@@ -242,16 +255,19 @@ public class GUIManager extends JPanel implements ComponentListener {
 
 		// set docking listener
 		//setDockingListener(new DarkDockingListener());
+		progress.accept("TOOLBOX");
 		setToolBox(new PetriNetTools());
 
 		// create workspace
 		createSimLogWindow(); // okno logów symulatora
 
+		progress.accept("WORKSPACE");
 		setWorkspace(new Workspace());
 		getWorkspace().newTab(false, new Point(0,0), 1, MetaNode.MetaType.SUBNET);
 		getTabbedWorkspace().setPreferredSize(new Dimension(1300,400));
 
 		// create sub panels for main frame:
+		progress.accept("DOCK_PANELS");
 		setPropertiesBox(new HolmesDockWindow(DockWindowType.EDITOR));
 		setSimulatorBox(new HolmesDockWindow(DockWindowType.SIMULATOR));
 		setSelectionBox(new HolmesDockWindow(DockWindowType.SELECTOR));
@@ -266,6 +282,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 		//setDecompositionBox(new HolmesDockWindow(DockWindowType.DECOMPOSITION));
 
 		// create menu
+		progress.accept("MENU_AND_TOOLBAR");
 		setMenu(new DarkMenu());
 		getFrame().setJMenuBar(getMenu());
 
@@ -415,6 +432,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 		
 		//na samym końcu, gdy już wszystko 'działa'
 		//createPropertiesWindow();
+		progress.accept("SIMULATORS_AND_MCS");
 		createStateSimulatorWindow();
 		createStateSimulatorXTPNWindow();
 		createMCSWindow(); // okno generatora MCS

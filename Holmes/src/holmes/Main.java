@@ -22,18 +22,41 @@ import holmes.darkgui.GUIManager;
 public class Main {
     public static GUIManager guiManager;
 
-    /**
-     * Tej metody chyba nie trzeba przedstawiać.
-     * @param args (<b>String[]</b>) argumenty. Dla zasady, bo i tak nie będzie żadnych.
-     */
+    /** IDE entry. The distributed JAR starts with the independent Java 8 launcher. */
     public static void main(String[] args) {
-        Runnable fiatLux = () -> { //tylko po to żeby się NIE skompilowało jeżeli ktoś obniży wersję Javy poniżej sensownego poziomu.
-            try {
-                guiManager = new GUIManager(new JFrame("Holmes 2.0")); //and pray
-            } catch (Exception e) {
-                System.out.println(e.getMessage());
-            }
-        };
-        SwingUtilities.invokeLater(fiatLux);
+        try {
+            launch(step -> System.err.println("Holmes startup: " + step));
+        } catch (Throwable problem) {
+            // The IDE has a console. Never lose the cause in a message-only catch.
+            problem.printStackTrace(System.err);
+            System.exit(1);
+        }
+    }
+
+    /** Called reflectively by HolmesLauncher. Keep the signature independent of both modules. */
+    public static void launch(java.util.function.Consumer<String> progress) throws Throwable {
+        var trace = holmes.utilities.DiagnosticLog.start("app.start", "java=" + Runtime.version().feature());
+        try {
+            progress.accept("SWING_DISPATCH");
+            Runnable fiatLux = () -> {
+                progress.accept("SWING_EDT");
+                progress.accept("MAIN_FRAME");
+                JFrame frame = new JFrame("Holmes");
+                progress.accept("GUI_MANAGER");
+                guiManager = new GUIManager(frame, progress); // and pray
+                if (!frame.isShowing()) throw new IllegalStateException("Main window is not visible");
+                progress.accept("WINDOW_READY");
+            };
+            // Propagate the original failure to the launcher before reporting success.
+            if (SwingUtilities.isEventDispatchThread()) fiatLux.run();
+            else SwingUtilities.invokeAndWait(fiatLux);
+            trace.success("window=ready");
+        } catch (Throwable failure) {
+            Throwable cause = failure instanceof java.lang.reflect.InvocationTargetException && failure.getCause() != null
+                    ? failure.getCause() : failure;
+            trace.fail(cause);
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            throw cause;
+        }
     }
 }

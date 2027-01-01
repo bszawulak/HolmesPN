@@ -2,6 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
+      <module fileurl="file://$PROJECT_DIR$/HolmesLauncher/HolmesLauncher.iml" filepath="$PROJECT_DIR$/HolmesLauncher/HolmesLauncher.iml" />
       <module fileurl="file://$PROJECT_DIR$/Holmes/Holmes.iml" filepath="$PROJECT_DIR$/Holmes/Holmes.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/ipne.iml" filepath="$PROJECT_DIR$/.idea/ipne.iml" />
     </modules>
