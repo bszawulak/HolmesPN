@@ -12,12 +12,12 @@ import holmes.darkgui.GUIManager;
  * [2022-07-01] Jak sie nazywa szersza langusta? wangusta!
  * "Czy położyłby się Pan pod kroplówką obsługiwaną przez ten algorytm? -A co by w niej było? -Denaturat." A.D. circa 2001
  * [2024-02-06] rozwój trwa, tym razem z copilotem
- * [2026-02-25] do zapamiętania na przyszłość: Maven jest nam potrzebny do tego, aby dynamicznie móc dodawać 
- * nowe biblioteki których zupełnie nie potrzebujemy ale rzucamy się na nie bo są nowe. Nie wiemy jak działają
- * ale będą wymagać zmiany starego kodu. Ale przynajmniej dzięki temu będziemy mogli zmarnować kolejne miesiące
- * pisząc zupełnie niepotrzebne w tej chwili testy. Które teraz są nam chyba tylko po to potrzebne aby potwierdzić,
- * że jeden token plus drugi token to razem dwa tokeny. Dziękuję, postoję. Moje IQ, rozum i godność człowieka
- * i zasady religijne nie pozwalają brać udziału w tej farsie. [MR]
+ * [2026-02-25] Tu był złośliwy komentarz o wersjonowaniu i Mavenie. Opisze swoje opinię grzeczniej, znanym żartem:
+ * "Każda modlitwa jest wysłuchiwana. Odpowiedź niemal zawsze brzmi: 'Nie'."
+ * [2026-12-30 - 2027-styczeń aż powstanie Holmes 3.0]:
+ *    Moira: Pierwotnie miał to być audyt jednego okna
+ *    Sigma: A co się stało?
+ *    Moira: Otworzyliśmy je.
  */
 public class Main {
     public static GUIManager guiManager;
