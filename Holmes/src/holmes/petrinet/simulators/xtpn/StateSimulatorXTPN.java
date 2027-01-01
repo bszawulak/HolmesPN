@@ -1,5 +1,6 @@
 package holmes.petrinet.simulators.xtpn;
 
+import holmes.utilities.DiagnosticLog;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.petrinet.data.MultisetM;
@@ -178,13 +179,48 @@ public class StateSimulatorXTPN implements Runnable {
         progressBar = (JProgressBar) blackBox[2];
     }
 
+    private long executedSteps, startedReps, quiescentReps;
+    private boolean interruptedSeries;
+
+    /** One experiment, even for the paired knockout and reference in QuickSim. */
+    public DiagnosticLog.Operation startDiagnostics() {
+        executedSteps = startedReps = quiescentReps = 0;
+        interruptedSeries = false;
+        int reps = simulationType == 1 ? 1 : sg.getSimRepetitions_XTPN();
+        String limit = sg.isTimeSimulation_XTPN() ? " timeLimit=" + sg.getSimTime_XTPN()
+                : " stepLimit=" + sg.getSimSteps_XTPN();
+        return DiagnosticLog.start(simulationType == 4 ? "sim.state.xTPN" : "sim.quick.xTPN",
+                "source=Net timing=Net mode=" + (simulationType == 3 ? "knockout+reference" : "normal")
+                + limit + " repLimit=" + (simulationType == 3 ? 2L * reps : reps)
+                + " generator=" + engineOptions.getGeneratorType() + " accuracy=" + sg.getCalculationsAccuracy()
+                + " keepAge=" + engineOptions.isXTPNreadArcPreserveTokensLifetime()
+                + " keepToken=" + engineOptions.isXTPNreadArcDontTakeTokens());
+    }
+
+    public void finishDiagnostics(DiagnosticLog.Operation run, boolean cancelled) {
+        String counts = "steps=" + executedSteps + " repsStarted=" + startedReps
+                + " quiescentReps=" + quiescentReps;
+        if (cancelled || terminate) run.stop("reason=user " + counts);
+        else if (interruptedSeries) run.stop("reason=no_time_progress " + counts);
+        else if (quiescentReps > 0) run.success("reason=quiescence " + counts);
+        else run.success((sg.isTimeSimulation_XTPN() ? "reason=time_limit " : "reason=limit ") + counts);
+    }
+
     /**
      * Uruchamiania zdalnie, zakłada, że wszystko co potrzebne zostało już ustawione za pomocą setThreadDetails(...)
      */
     public void run() {
         // Stop może nadejść między start() wątku a wejściem do run().
         if (simulationType == 4) {
-            boss.completeSimulationProcedures_Mk1(simulateNet());
+            var run = startDiagnostics();
+            try {
+                var data = simulateNet();
+                finishDiagnostics(run, terminate);
+                boss.completeSimulationProcedures_Mk1(data);
+            } catch (RuntimeException | Error failure) {
+                run.fail(failure);
+                throw failure;
+            }
         } else if (simulationType == 3) {
             var results = quickSimKnockout();
             if (!terminate)
@@ -487,7 +523,12 @@ public class StateSimulatorXTPN implements Runnable {
     private StateSimDataContainer collect(XTPNStateSeries series, boolean byTime) {
         createBackupState();
         try {
-            return series.simulate(byTime);
+            var result = series.simulate(byTime);
+            executedSteps += series.totalSteps;
+            quiescentReps += series.quiescentReps;
+            startedReps += (long) result.simReps;
+            interruptedSeries |= series.interrupted;
+            return result;
         } finally {
             readyToSimulate = false;
             restoreInternalMarkingZero();

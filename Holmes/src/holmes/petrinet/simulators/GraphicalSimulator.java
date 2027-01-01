@@ -1,5 +1,6 @@
 package holmes.petrinet.simulators;
 
+import holmes.utilities.DiagnosticLog;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.util.ArrayList;
@@ -40,6 +41,9 @@ public class GraphicalSimulator {
 	private long timeCounter = -1;
 	private boolean simLogEnabled = true;
 	private GraphicalSimulatorLogger nsl = new GraphicalSimulatorLogger();
+	private DiagnosticLog.Operation diagnosticRun;
+	private long startCounter;
+	private boolean userStop;
 	
 	private SimulatorStandardPN engine;
 	private boolean emptySteps = false; 
@@ -88,6 +92,7 @@ public class GraphicalSimulator {
 	 * Reset do ustawień domyślnych.
 	 */
 	public void resetSimulator() {
+		if (diagnosticRun != null) finishDiagnostics("reset");
 		simulatorStatus = SimulatorMode.STOPPED;
 		previousSimStatus = SimulatorMode.STOPPED;
 		simulationActive = false;
@@ -117,6 +122,20 @@ public class GraphicalSimulator {
 			overlord.log("PN simulator cannot start. The current network requires a compatible simulator.", "warning", true);
 			return;
 		}
+		userStop = false;
+		startCounter = timeCounter;
+		diagnosticRun = DiagnosticLog.start("sim.graph.PN", "source=Net mode=" + simulatorMode
+				+ " net=" + netSimType + " max=" + isMaxMode() + " single=" + isSingleMode()
+				+ " emptySteps=" + emptySteps + " counter=" + startCounter);
+		try {
+			startGraphicalRun(simulatorMode);
+		} catch (RuntimeException | Error failure) {
+			diagnosticRun.fail(failure);
+			throw failure;
+		}
+	}
+
+	private void startGraphicalRun(SimulatorMode simulatorMode) {
 		ArrayList<Transition> transitions = petriNet.getTransitions();
 		ArrayList<Transition> time_transitions = petriNet.getTimeTransitions();
 		ArrayList<Place> places = petriNet.getPlaces();
@@ -659,6 +678,7 @@ public class GraphicalSimulator {
 	 * wszystkie odpalane w tym momencie tranzycje).
 	 */
 	public void stop() {
+		userStop = true;
 		((SimulationPerformer) getTimer().getActionListeners()[0]).scheduleStop();
 	}
 
@@ -683,7 +703,17 @@ public class GraphicalSimulator {
 	 * Metoda uruchamiana przez klasy pomocniczne dziedziczące z SimulationPerformer, odpowiedzialna
 	 * za zatrzymanie symulacji.
 	 */
-	private void stopSimulation() {
+	private void finishDiagnostics(String reason) {
+		if (diagnosticRun == null) return;
+		// In single-transition mode the net counter can stay unchanged.
+		String details = "reason=" + reason + " steps=" + Math.abs(timeCounter - startCounter)
+				+ " counter=" + timeCounter;
+		if (userStop || reason.equals("reset")) diagnosticRun.stop(details);
+		else diagnosticRun.success(details);
+		diagnosticRun = null;
+	}
+
+	private void stopSimulation(String reason) {
 		overlord.getSimulatorBox().getCurrentDockWindow().allowOnlySimulationInitiateButtons();
 		timer.stop();
 		previousSimStatus = simulatorStatus;
@@ -691,6 +721,7 @@ public class GraphicalSimulator {
 		setSimulationActive(false);
 		
 		nsl.logSimStopped(timeCounter);
+		finishDiagnostics(reason);
 	}
 
 	/**
@@ -912,7 +943,7 @@ public class GraphicalSimulator {
 		 * Metoda natychmiast zatrzymuje symulację.
 		 */
 		public void executeScheduledStop() {
-			stopSimulation();
+			stopSimulation(userStop ? "user" : "step");
 			scheduledStop = false;
 		}
 
@@ -922,7 +953,16 @@ public class GraphicalSimulator {
 		 * część symulacji na początku każdego kroku.
 		 * @param event ActionEvent - zdarzenie, które spowodowało wykonanie metody 
 		 */
-		public void actionPerformed(ActionEvent event) {
+		@Override public final void actionPerformed(ActionEvent event) {
+			try {
+				performTick(event);
+			} catch (RuntimeException | Error failure) {
+				if (diagnosticRun != null) diagnosticRun.fail(failure);
+				throw failure;
+			}
+		}
+
+		protected void performTick(ActionEvent event) {
 			updateStepCounter();
 		}
 	}
@@ -961,7 +1001,7 @@ public class GraphicalSimulator {
 		 * Metoda wykonywana jako kolejny krok przez symulator.
 		 * @param event ActionEvent - zdarzenie, które spowodowało wykonanie metody 
 		 */
-		public void actionPerformed(ActionEvent event) {
+		@Override protected void performTick(ActionEvent event) {
 			int DEFAULT_COUNTER = overlord.simSettings.getTransitionGraphicDelay();
 			updateStepCounter(); // rusz tokeny
 			if (transitionDelay >= DEFAULT_COUNTER && subtractPhase) { // jeśli trwa faza zabierania tokenów
@@ -1001,7 +1041,7 @@ public class GraphicalSimulator {
 				} else {
 					// simulation ends, no possible steps remaining
 					setSimulationActive(false);
-					stopSimulation();
+					stopSimulation("deadlock");
 					JOptionPane.showMessageDialog(null, lang.getText("GS_entry005"),
 							lang.getText("GS_entry005t"), JOptionPane.INFORMATION_MESSAGE);
 				}
@@ -1062,7 +1102,7 @@ public class GraphicalSimulator {
 		 * Metoda faktycznie wykonywana jako każdy kolejny krok przez symulator.
 		 * @param event ActionEvent - zdarzenie, które spowodowało wykonanie metody 
 		 */
-		public void actionPerformed(ActionEvent event) {
+		@Override protected void performTick(ActionEvent event) {
 			int DEFAULT_COUNTER = overlord.simSettings.getTransitionGraphicDelay();
 			updateStepCounter(); // update graphics
 			if (transitionDelay >= DEFAULT_COUNTER && subtractPhase) { // jeśli trwa faza zabierania tokenów
@@ -1098,7 +1138,7 @@ public class GraphicalSimulator {
 				} else {
 					// simulation ends, no possible steps remaining
 					setSimulationActive(false);
-					stopSimulation();
+					stopSimulation("deadlock");
 					JOptionPane.showMessageDialog(null, lang.getText("GS_entry005"),
 							lang.getText("GS_entry005t"),JOptionPane.INFORMATION_MESSAGE);
 					overlord.log(lang.getText("LOGentry00412"), "text", true);
@@ -1163,7 +1203,7 @@ public class GraphicalSimulator {
 		 * Metoda faktycznie wykonywana jako każdy kolejny krok przez symulator.
 		 * @param event ActionEvent - zdarzenie, które spowodowało wykonanie metody 
 		 */
-		public void actionPerformed(ActionEvent event) {
+		@Override protected void performTick(ActionEvent event) {
 			int DEFAULT_COUNTER = overlord.simSettings.getTransitionGraphicDelay();
 			updateStepCounter(); // update graphics
 			if (transitionDelay >= DEFAULT_COUNTER && subtractPhase) { // subtract phase
@@ -1185,7 +1225,7 @@ public class GraphicalSimulator {
 				} else {
 					// simulation ends, no possible steps remaining
 					setSimulationActive(false);
-					stopSimulation();
+					stopSimulation("history_empty");
 					JOptionPane.showMessageDialog(null, lang.getText("GS_entry006"),
 						lang.getText("GS_entry006t"), JOptionPane.INFORMATION_MESSAGE);
 				}

@@ -4,7 +4,7 @@ import holmes.analyse.XTPN.*;
 import holmes.darkgui.GUIManager;
 import holmes.darkgui.LanguageManager;
 import holmes.darkgui.dockwindows.SharedActionsXTPN;
-import holmes.darkgui.dockwindows.XTPNTimeFormatter;
+import holmes.darkgui.dockwindows.XTPNTimeSpinner;
 import holmes.darkgui.holmesInterface.HolmesRoundedButton;
 import holmes.petrinet.elements.*;
 import holmes.petrinet.simulators.GraphicalSimulator;
@@ -67,8 +67,8 @@ public class HolmesNodeInfoXTPN extends JFrame {
     private HolmesRoundedButton gammaVisibilityButton;
     private HolmesRoundedButton tokensWindowButton; //przycisk podokna tokenó XTPN
     private JFormattedTextField tokensTextBox; //liczba tokenów
-    private JFormattedTextField gammaMinTextField;
-    private JFormattedTextField gammaMaxTextField;
+    private XTPNTimeSpinner gammaMinTextField;
+    private XTPNTimeSpinner gammaMaxTextField;
 
     //SYMULACJE MIEJSCA:
     private HolmesRoundedButton acqDataButton;
@@ -83,10 +83,10 @@ public class HolmesNodeInfoXTPN extends JFrame {
     private HolmesRoundedButton alphaVisibilityButton;
     private HolmesRoundedButton betaVisibilityButton;
     private HolmesRoundedButton tauVisibilityButton;
-    private JFormattedTextField alphaMinTextField;
-    private JFormattedTextField alphaMaxTextField;
-    private JFormattedTextField betaMinTextField;
-    private JFormattedTextField betaMaxTextField;
+    private XTPNTimeSpinner alphaMinTextField;
+    private XTPNTimeSpinner alphaMaxTextField;
+    private XTPNTimeSpinner betaMinTextField;
+    private XTPNTimeSpinner betaMaxTextField;
 
     //SYMULACJE TRANZYCJI:
     private JLabel transStatsStepLabel;
@@ -264,16 +264,15 @@ public class HolmesNodeInfoXTPN extends JFrame {
         }
     }
 
-    private JFormattedTextField createTransitionField(double initial, java.util.function.DoublePredicate edit) {
-        JFormattedTextField field = new JFormattedTextField(initial);
-        field.setFormatterFactory(new javax.swing.text.DefaultFormatterFactory(new XTPNTimeFormatter(Double.MAX_VALUE)));
-        field.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate || !(e.getNewValue() instanceof Number value))
+    private XTPNTimeSpinner createTransitionField(double initial, java.util.function.DoublePredicate edit) {
+        XTPNTimeSpinner field = new XTPNTimeSpinner(initial);
+        field.onChange(value -> {
+            if (doNotUpdate)
                 return;
             doNotUpdate = true;
             boolean accepted;
             try {
-                accepted = edit.test(value.doubleValue());
+                accepted = edit.test(value);
             } finally {
                 doNotUpdate = false;
                 setFieldStatus(false);
@@ -285,25 +284,25 @@ public class HolmesNodeInfoXTPN extends JFrame {
     }
 
     /** Właściwości i panel arkusza edytują pełną wartość, niezależną od Fraction na rysunku. */
-    private JFormattedTextField createGammaField(double initial, boolean lower) {
-        JFormattedTextField field = new JFormattedTextField(initial);
-        field.setFormatterFactory(new javax.swing.text.DefaultFormatterFactory(new XTPNTimeFormatter(Integer.MAX_VALUE)));
-        field.addPropertyChangeListener("value", e -> {
-            if (doNotUpdate || !(e.getNewValue() instanceof Number value))
+    private XTPNTimeSpinner createGammaField(double initial, boolean lower) {
+        XTPNTimeSpinner field = new XTPNTimeSpinner(initial, Integer.MAX_VALUE);
+        field.onChange(value -> {
+            if (doNotUpdate)
                 return;
             doNotUpdate = true;
+            boolean accepted;
             try {
-                boolean accepted = lower
-                        ? SharedActionsXTPN.access().setGammaMinTime(value.doubleValue(), thePlace, eLocation, field)
-                        : SharedActionsXTPN.access().setGammaMaxTime(value.doubleValue(), thePlace, eLocation, field);
-                gammaMinTextField.setValue(thePlace.getGammaMinValue());
-                gammaMaxTextField.setValue(thePlace.getGammaMaxValue());
-                printTokenNumber();
-                if (accepted)
-                    action.reselectElement(eLocation);
+                accepted = lower
+                        ? SharedActionsXTPN.access().setGammaMinTime(value, thePlace, eLocation, field)
+                        : SharedActionsXTPN.access().setGammaMaxTime(value, thePlace, eLocation, field);
             } finally {
                 doNotUpdate = false;
+                gammaMinTextField.setSilently(thePlace.getGammaMinValue());
+                gammaMaxTextField.setSilently(thePlace.getGammaMaxValue());
+                printTokenNumber();
             }
+            if (accepted)
+                action.reselectElement(eLocation);
         });
         return field;
     }
@@ -498,15 +497,10 @@ public class HolmesNodeInfoXTPN extends JFrame {
         gammaMinTextField = createGammaField(thePlace.getGammaMinValue(), true);
         gammaMaxTextField = createGammaField(thePlace.getGammaMaxValue(), false);
 
-        if(!thePlace.isGammaModeActive()) {
-            gammaMinTextField.setEnabled(false);
-            gammaMaxTextField.setEnabled(false);
-        }
-
         gammaMinTextField.setBounds(infPanelX+80, infPanelY, 90, 20);
         infoPanel.add(gammaMinTextField);
         JLabel slash1 = new JLabel(" / ", JLabel.LEFT);
-        slash1.setBounds(infPanelX+170, infPanelY, 15, 20);
+        slash1.setBounds(infPanelX+175, infPanelY, 10, 20);
         infoPanel.add(slash1);
         gammaMaxTextField.setBounds(infPanelX+190, infPanelY, 90, 20);
         infoPanel.add(gammaMaxTextField);
@@ -2028,7 +2022,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         alphaMinTextField.setBounds(infPanelX+80, infPanelY, 90, 20);
         infoPanel.add(alphaMinTextField);
         JLabel slash1 = new JLabel(" / ", JLabel.LEFT);
-        slash1.setBounds(infPanelX+170, infPanelY, 15, 20);
+        slash1.setBounds(infPanelX+175, infPanelY, 10, 20);
         infoPanel.add(slash1);
         alphaMaxTextField.setBounds(infPanelX+190, infPanelY, 90, 20);
         infoPanel.add(alphaMaxTextField);
@@ -2050,7 +2044,7 @@ public class HolmesNodeInfoXTPN extends JFrame {
         betaMinTextField.setBounds(infPanelX+80, infPanelY, 90, 20);
         infoPanel.add(betaMinTextField);
         JLabel slash3 = new JLabel(" / ", JLabel.LEFT);
-        slash3.setBounds(infPanelX+170, infPanelY, 15, 20);
+        slash3.setBounds(infPanelX+175, infPanelY, 10, 20);
         infoPanel.add(slash3);
         betaMaxTextField.setBounds(infPanelX+190, infPanelY, 90, 20);
         infoPanel.add(betaMaxTextField);
@@ -2457,8 +2451,6 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 buttonGammaMode.repaintBackground("jade_bH1_neutr.png", "amber_bH2_hover.png", "amber_bH3_press.png");
 
                 gammaVisibilityButton.setEnabled(true);
-                gammaMinTextField.setEnabled(true);
-                gammaMaxTextField.setEnabled(true);
 
                 if(thePlace.isGammaRangeVisible()) {
                     gammaVisibilityButton.setNewText(lang.getText("HNXTPN_entry078vis")); //Gamma: visible
@@ -2472,16 +2464,11 @@ public class HolmesNodeInfoXTPN extends JFrame {
                 buttonGammaMode.repaintBackground("pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
 
                 gammaVisibilityButton.setEnabled(false);
-
-                gammaMinTextField.setEnabled(false);
-                gammaMaxTextField.setEnabled(false);
             }
 
-            doNotUpdate = true;
-            gammaMinTextField.setValue(thePlace.getGammaMinValue());
-            gammaMaxTextField.setValue(thePlace.getGammaMaxValue());
-            doNotUpdate = false;
-
+            SharedActionsXTPN.TimeView.DETAILS.place(gammaMinTextField, gammaMaxTextField, thePlace.isGammaModeActive());
+            gammaMinTextField.setSilently(thePlace.getGammaMinValue());
+            gammaMaxTextField.setSilently(thePlace.getGammaMaxValue());
         } else {
             boolean alpha = theTransition.isAlphaModeActive(), beta = theTransition.isBetaModeActive();
             timingButton(buttonAlphaMode, alpha, "HNXTPN_entry042on", "HNXTPN_entry042off");
@@ -2496,14 +2483,12 @@ public class HolmesNodeInfoXTPN extends JFrame {
             betaVisibilityButton.setEnabled(beta);
             tauVisibilityButton.setEnabled(alpha || beta);
 
-            doNotUpdate = true;
-            SharedActionsXTPN.access().describeInterval(alphaMinTextField, alphaMaxTextField, alpha);
-            alphaMinTextField.setValue(theTransition.getAlphaMinValue());
-            alphaMaxTextField.setValue(theTransition.getAlphaMaxValue());
-            SharedActionsXTPN.access().describeInterval(betaMinTextField, betaMaxTextField, beta);
-            betaMinTextField.setValue(theTransition.getBetaMinValue());
-            betaMaxTextField.setValue(theTransition.getBetaMaxValue());
-            doNotUpdate = false;
+            SharedActionsXTPN.TimeView.DETAILS.transition(alphaMinTextField, alphaMaxTextField, alpha);
+            alphaMinTextField.setSilently(theTransition.getAlphaMinValue());
+            alphaMaxTextField.setSilently(theTransition.getAlphaMaxValue());
+            SharedActionsXTPN.TimeView.DETAILS.transition(betaMinTextField, betaMaxTextField, beta);
+            betaMinTextField.setSilently(theTransition.getBetaMinValue());
+            betaMaxTextField.setSilently(theTransition.getBetaMaxValue());
         }
     }
 

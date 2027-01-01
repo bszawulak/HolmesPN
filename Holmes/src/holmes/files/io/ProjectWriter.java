@@ -1,5 +1,7 @@
 package holmes.files.io;
 
+import holmes.utilities.DiagnosticLog;
+
 import java.awt.Point;
 import java.io.BufferedWriter;
 import java.nio.charset.StandardCharsets;
@@ -77,7 +79,10 @@ public class ProjectWriter {
 	 * @return true po zapisie i zamknięciu wszystkich bloków oraz podmianie pliku.
 	 */
 	public boolean writeProject(String filepath) {
-        writeError = "";
+		var trace = DiagnosticLog.start("project.save", "type=" + projectCore.getProjectType()
+				+ " places=" + places.size() + " transitions=" + transitions.size() + " arcs=" + arcs.size());
+		String phase = "validation";
+		writeError = "";
         Path temporary = null;
 		try {
             if (!places.equals(projectCore.getPlaces()) || !transitions.equals(projectCore.getTransitions()))
@@ -90,6 +95,7 @@ public class ProjectWriter {
 			XTPNdataMode = projectCore.getProjectType() == PetriNet.GlobalNetType.XTPN;
 
             var profiles = XTPNdataMode ? ProjectProfileIO.forSave(projectCore, transitions) : null;
+			phase = "target";
 			Path target = Path.of(filepath).toAbsolutePath();
 			if (Files.exists(target)) {
 				target = target.toRealPath();
@@ -99,16 +105,20 @@ public class ProjectWriter {
 
 			// Nie otwieraj ostatniej dobrej kopii do zapisu, dopóki nie mamy kompletnego projektu.
 			temporary = Files.createTempFile(target.getParent(), ".holmes-", ".tmp");
+			phase = "write";
 			if (!writeContents(temporary, profiles))
 				throw new IOException("Incomplete project. The file was not saved: " + target);
+			phase = "replace";
 			try {
 				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
 			} catch (AtomicMoveNotSupportedException ex) {
 				Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
 			}
 			temporary = null;
+			trace.success("");
 			return true;
 		} catch (Exception e) {
+			trace.fail("phase=" + phase, e);
             writeError = e.getMessage() == null ? e.toString() : e.getMessage();
             overlord.log(lang.getText("LOGentry00226exception") + "\n" + writeError, "error", true);
 			return false;

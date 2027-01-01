@@ -1,5 +1,6 @@
 package holmes.petrinet.simulators.xtpn;
 
+import holmes.utilities.DiagnosticLog;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.util.ArrayList;
@@ -41,6 +42,8 @@ public class GraphicalSimulatorXTPN {
     ArrayList<ArrayList<TransitionXTPN>> transitionsAfterSubtracting;
     private long stepCounter = 0;
     private double simTotalTime = 0.0;
+    private DiagnosticLog.Operation diagnosticRun;
+    private long startCounter;
     ArrayList<ArrayList<SimulatorEngineXTPN.NextXTPNstep>> nextXTPNsteps;
     SimulatorEngineXTPN.NextXTPNstep infoNode;
 
@@ -180,6 +183,7 @@ public class GraphicalSimulatorXTPN {
 
     /** Kasuje przebieg, nie podmienia M i nie wyznacza kroku (zwłaszcza na granicy γU). */
     public void resetSimulator() {
+        if (diagnosticRun != null) finishDiagnostics("reset");
         if (timer != null)
             timer.stop();
         timer = null;
@@ -227,6 +231,24 @@ public class GraphicalSimulatorXTPN {
                 return;
             }
             resetSimulator();
+        }
+        startCounter = stepCounter;
+        diagnosticRun = DiagnosticLog.start("sim.graph.xTPN", "source=Net mode=" + simulatorMode
+                + " resume=" + resume + " counter=" + stepCounter + " time=" + simTotalTime
+                + " generator=" + options.generator() + " accuracy=" + options.accuracy()
+                + " keepAge=" + options.keepAge() + " keepToken=" + options.keepToken()
+                + " massAction=" + options.massAction());
+        try {
+            startGraphicalRun(simulatorMode, resume, options, places);
+        } catch (RuntimeException | Error failure) {
+            diagnosticRun.fail(failure);
+            throw failure;
+        }
+    }
+
+    private void startGraphicalRun(SimulatorModeXTPN simulatorMode, boolean resume,
+                                   Options options, ArrayList<Place> places) {
+        if (!resume) {
             engineXTPN.setEngine(SimulatorGlobals.SimNetType.XTPN,
                     convertTransitionsToXTPN(petriNet.getTransitions()), convertPlacesToXTPN(places));
             engineXTPN.setGraphicalSimulation(true);
@@ -263,7 +285,7 @@ public class GraphicalSimulatorXTPN {
             return;
         var performer = (SimulationPerformer) timer.getActionListeners()[0];
         if (performer.newStateChangeStarts) {
-            stopSimulation();
+            stopSimulation("user");
             return;
         }
         performer.scheduleStop();
@@ -290,11 +312,20 @@ public class GraphicalSimulatorXTPN {
         }
     }
 
+    private void finishDiagnostics(String reason) {
+        if (diagnosticRun == null) return;
+        String details = "reason=" + reason + " steps=" + (stepCounter - startCounter)
+                + " counter=" + stepCounter + " time=" + simTotalTime;
+        if (reason.equals("user") || reason.equals("reset")) diagnosticRun.stop(details);
+        else diagnosticRun.success(details);
+        diagnosticRun = null;
+    }
+
     /**
      * Metoda uruchamiana przez klasy pomocniczne dziedziczące z SimulationPerformer, odpowiedzialna
      * za zatrzymanie symulacji.
      */
-    private void stopSimulation() {
+    private void stopSimulation(String reason) {
         timer.stop();
         timer = null;
         clearPhases();
@@ -305,6 +336,7 @@ public class GraphicalSimulatorXTPN {
         overlord.getSimulatorBox().getCurrentDockWindow().allowOnlySimulationInitiateButtonsXTPN();
         StateAccess.refreshXTPNPlace(petriNet);
         petriNet.repaintAllGraphPanels();
+        finishDiagnostics(reason);
     }
 
     /**
@@ -434,7 +466,7 @@ public class GraphicalSimulatorXTPN {
          * na true. Na przykład przycisk okna interfejsu.
          */
         public void executeScheduledStop() {
-            stopSimulation();
+            stopSimulation("user");
             scheduledStop = false;
         }
 
@@ -444,7 +476,16 @@ public class GraphicalSimulatorXTPN {
          * część symulacji na początku każdego kroku.
          * @param event ActionEvent - zdarzenie, które spowodowało wykonanie metody
          */
-        public void actionPerformed(ActionEvent event) {
+        @Override public final void actionPerformed(ActionEvent event) {
+            try {
+                performTick(event);
+            } catch (RuntimeException | Error failure) {
+                if (diagnosticRun != null) diagnosticRun.fail(failure);
+                throw failure;
+            }
+        }
+
+        protected void performTick(ActionEvent event) {
             petriNet.incrementGraphicalSimulationStep();
         }
     }
@@ -508,7 +549,7 @@ public class GraphicalSimulatorXTPN {
          * Metoda wykonywana jako kolejny krok przez symulator. Straszy.
          * @param event (<b>ActionEvent</b>) zdarzenie, które spowodowało wykonanie metody. Nie ma przypadków. Są tylko znaki.
          */
-        public void actionPerformed(ActionEvent event) {
+        @Override protected void performTick(ActionEvent event) {
             if (timer == null || event.getSource() != timer || simulatorStatusXTPN == SimulatorModeXTPN.PAUSED)
                 return;
             int DEFAULT_COUNTER = overlord.simSettings.getTransitionGraphicDelay(); //def: 25
@@ -525,7 +566,7 @@ public class GraphicalSimulatorXTPN {
                 infoNode = nextXTPNsteps.get(6).get(0); //7-ta lista, pierwszy obiekt (8 wrota...)
                 if(infoNode.changeType == 0) {
                     engineXTPN.resetStep();
-                    stopSimulation();
+                    stopSimulation("deadlock");
                     JOptionPane.showMessageDialog(null, lang.getText("GSXTPN_entry002"),
                             lang.getText("GSXTPN_entry002t"), JOptionPane.INFORMATION_MESSAGE);
                     return;
@@ -604,7 +645,7 @@ public class GraphicalSimulatorXTPN {
             newStateChangeStarts = true;
             clearPhases();
             if (!loop || scheduledStop)
-                stopSimulation();
+                stopSimulation(scheduledStop ? "user" : "step");
         }
 
         /**

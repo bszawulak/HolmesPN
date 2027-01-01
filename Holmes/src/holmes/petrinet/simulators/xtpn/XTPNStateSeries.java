@@ -34,6 +34,11 @@ final class XTPNStateSeries {
     private final ArrayList<Integer> samplesInRow = new ArrayList<>();
     private long allSamples = 0;
     private int lastProgress = -1;
+    // Retain totals before normalize() turns simSteps into a per-run average.
+    long totalSteps;
+    boolean interrupted;
+    int quiescentReps;
+
 
     private boolean summary;
     private Node observed;
@@ -85,7 +90,7 @@ final class XTPNStateSeries {
         }
 
         progress(0);
-        boolean interrupted = false;
+        interrupted = false;
         for(int rep=0; rep<repetitions && !cancelled.getAsBoolean(); rep++) {
             if(rep > 0)
                 state.restoreInternalMarkingZero();
@@ -104,8 +109,10 @@ final class XTPNStateSeries {
 
                 // W tej metodzie tylko oglądamy plan. processSimStep pobierze TEN SAM plan.
                 SimulatorEngineXTPN.NextXTPNstep info = engine.nextStep().get(6).get(0);
-                if(info.changeType == 0 && (step > 0 || summary || observed != null))
+                if(info.changeType == 0 && (step > 0 || summary || observed != null)) {
+                    quiescentReps++;
                     break; // koniec TEGO powtórzenia. Nie doliczamy pustego kroku do średniej.
+                }
 
                 if(byTime) {
                     if(state.simTimeCounter >= horizon && info.timeToChange > 0)
@@ -144,8 +151,10 @@ final class XTPNStateSeries {
                 ArrayList<ArrayList<Double>> values = state.processSimStep();
                 if(step % interval == 0)
                     addSample(row++, values.get(0));
-                if(info.changeType == 0)
+                if(info.changeType == 0) {
+                    quiescentReps++;
                     break; // S5: jedna obserwacja stanu stałego, zero wykonanych zmian
+                }
                 step++;
 
                 double fraction = byTime ? (horizon > 0 ? state.simTimeCounter / horizon : 0)
@@ -169,6 +178,7 @@ final class XTPNStateSeries {
         // Okno HolmesSimXTPN odczytuje ostatni wiersz także przy bardzo wczesnym Stop.
         if(allSamples == 0)
             initialSample();
+        totalSteps = (long) result.simSteps;
         normalize();
         if (!cancelled.getAsBoolean())
             progress(100);

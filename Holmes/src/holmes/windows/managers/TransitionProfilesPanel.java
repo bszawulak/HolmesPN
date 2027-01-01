@@ -13,6 +13,7 @@ import holmes.petrinet.elements.TransitionXTPN;
 import holmes.petrinet.elements.TransitionXTPN.Interval;
 import holmes.petrinet.elements.TransitionXTPN.Timing;
 import holmes.tables.managers.StatesPlacesTableRendererXTPN.Tone;
+import holmes.windows.managers.HolmesStatesManager.Result;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -23,11 +24,12 @@ import java.awt.*;
 import java.awt.event.*;
 import java.text.ParseException;
 import java.util.List;
-import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 
 /** Selection drives only the preview. The sheet reference and live transition data are independent. */
 @SuppressWarnings("serial")
 final class TransitionProfilesPanel extends JPanel {
+    private static final int INTERVAL_WIDTH = 142;
     private static final LanguageManager lang = GUIManager.getLanguageManager();
     private final HolmesStatesManager owner;
     private final PetriNet project;
@@ -125,7 +127,7 @@ final class TransitionProfilesPanel extends JPanel {
         return panel;
     }
 
-    private HolmesRoundedButton pearl(String key, IntConsumer action) {
+    private HolmesRoundedButton pearl(String key, IntFunction<Result> action) {
         var button = new HolmesRoundedButton(text(key), "pearl_bH1_neutr.png", "pearl_bH2_hover.png", "pearl_bH3_press.png");
         button.setName("Profiles." + key);
         button.setPreferredSize(new Dimension(174, 42));
@@ -133,9 +135,10 @@ final class TransitionProfilesPanel extends JPanel {
         button.setMargin(new Insets(0, 0, 0, 0));
         button.setToolTipText(text(key + "Tip"));
         button.getAccessibleContext().setAccessibleName(text(key));
-        button.addActionListener(event -> {
-            if (row >= 0 && current(view, row)) action.accept(row);
-        });
+        button.addActionListener(event -> HolmesStatesManager.runAction("xtpn.profile." + key,
+                () -> "row=" + (row + 1) + " Ref=" + (view.selected() + 1)
+                        + ("edit".equals(key) ? " transition=" + details.getSelectedRow() : ""),
+                () -> row >= 0 && current(view, row) ? action.apply(row) : Result.STALE));
         return button;
     }
 
@@ -213,6 +216,17 @@ final class TransitionProfilesPanel extends JPanel {
                 col.setMinWidth(width);
                 col.setMaxWidth(width);
             }
+        } else {
+            // Reserve the spare width for transition names. Keep the four interval columns aligned.
+            var columns = table.getColumnModel();
+            columns.getColumn(0).setMinWidth(110);
+            columns.getColumn(0).setPreferredWidth(160);
+            for (int i = 1; i < columns.getColumnCount(); i++) {
+                var column = columns.getColumn(i);
+                column.setMinWidth(INTERVAL_WIDTH);
+                column.setMaxWidth(INTERVAL_WIDTH);
+                column.setPreferredWidth(INTERVAL_WIDTH);
+            }
         }
         JScrollPane pane = new JScrollPane(table);
         pane.setMinimumSize(new Dimension(90, 58));
@@ -232,7 +246,7 @@ final class TransitionProfilesPanel extends JPanel {
             }
             profilesModel.fireTableDataChanged();
             if (profileCount() > 0) {
-                index = Math.clamp(index, 0, profileCount() - 1);
+                index = Math.max(0, Math.min(index, profileCount() - 1));
                 profiles.setRowSelectionInterval(index, index);
                 profiles.scrollRectToVisible(profiles.getCellRect(index, 0, true));
             }
@@ -275,12 +289,10 @@ final class TransitionProfilesPanel extends JPanel {
             for (int col = 0; col < details.getColumnCount(); col++) {
                 var column = details.getColumnModel().getColumn(col);
                 column.setHeaderValue(detailsModel.getColumnName(col));
-                column.setMinWidth(col == 0 ? 110 : 90);
-                column.setPreferredWidth(col == 0 ? 160 : 136);
             }
             details.getTableHeader().repaint();
             if (row >= 0 && !live.isEmpty()) {
-                active = Math.clamp(active, 0, live.size() - 1);
+                active = Math.max(0, Math.min(active, live.size() - 1));
                 details.setRowSelectionInterval(active, active);
                 details.scrollRectToVisible(details.getCellRect(active, 0, true));
             }
@@ -340,20 +352,22 @@ final class TransitionProfilesPanel extends JPanel {
         return valid;
     }
 
-    private void complete(boolean success, int index) {
+    private Result complete(boolean success, int index) {
         reload(index);
         if (!success) StateAccess.showProblem(this, text("failure"));
+        return success ? Result.OK : Result.REJECTED;
     }
 
-    private void append(boolean success) {
-        complete(success, success ? profileCount() : row);
+    private Result append(boolean success) {
+        Result result = complete(success, success ? profileCount() : row);
         if (success) {
             description.requestFocusInWindow();
             description.selectAll();
         }
+        return result;
     }
 
-    private boolean confirm(String key, String question, String hint) {
+    private Result confirm(String key, String question, String hint) {
         Snapshot before = view;
         int target = row;
         String details = selected().description();
@@ -366,17 +380,19 @@ final class TransitionProfilesPanel extends JPanel {
             copy.setCaretPosition(0);
             message = new Object[]{question, new JScrollPane(copy), hint};
         }
-        String[] choices = {text(key), lang.getText("cancel")};
-        int answer = JOptionPane.showOptionDialog(this, message, text(key), JOptionPane.YES_NO_OPTION,
+        String action = HolmesStatesManager.confirmationLabel(text(key));
+        String[] choices = {action, lang.getText("cancel")};
+        int answer = JOptionPane.showOptionDialog(this, message, action, JOptionPane.YES_NO_OPTION,
                 JOptionPane.QUESTION_MESSAGE, null, choices, choices[1]);
-        return answer == 0 && current(before, target);
+        if (answer != 0) return Result.CANCELLED;
+        return current(before, target) ? Result.OK : Result.STALE;
     }
 
-    private void applyProfile(int index) {
+    private Result applyProfile(int index) {
         String problem = manager.problem(index);
         if (!problem.isEmpty()) {
             StateAccess.showProblem(this, problem);
-            return;
+            return Result.BLOCKED;
         }
         int count = differences[index];
         String question = count == 0 ? text("referenceOnly").formatted(id(index))
@@ -384,27 +400,28 @@ final class TransitionProfilesPanel extends JPanel {
         var sim = project.getSimulatorXTPN();
         String hint = sim != null && sim.getStepsCounterXTPN() > 0 && manager.affectsTiming(index)
                 ? lang.getText("SM6_runWarn") : "";
-        if (confirm("apply", question, hint)) complete(manager.apply(index), index);
+        Result answer = confirm("apply", question, hint);
+        return answer == Result.OK ? complete(manager.apply(index), index) : answer;
     }
 
-    private void overwriteProfile(int index) {
-        if (confirm("overwrite", text("overwriteAsk").formatted(id(index)), ""))
-            complete(manager.overwrite(index), index);
+    private Result overwriteProfile(int index) {
+        Result answer = confirm("overwrite", text("overwriteAsk").formatted(id(index)), "");
+        return answer == Result.OK ? complete(manager.overwrite(index), index) : answer;
     }
 
-    private void deleteProfile(int index) {
+    private Result deleteProfile(int index) {
         int ref = view.selected();
         String hint = index == ref ? text("deleteRef").formatted(id(index == 0 ? 1 : 0))
                 : text("deleteKeep").formatted(id(ref > index ? ref - 1 : ref));
-        if (confirm("delete", text("deleteAsk").formatted(id(index)), hint)) {
-            boolean ok = manager.delete(index);
-            complete(ok, ok && ref == index ? 0 : index);
-        }
+        Result answer = confirm("delete", text("deleteAsk").formatted(id(index)), hint);
+        if (answer != Result.OK) return answer;
+        boolean ok = manager.delete(index);
+        return complete(ok, ok && ref == index ? 0 : index);
     }
 
-    private void editTransition(int index) {
+    private Result editTransition(int index) {
         int t = details.getSelectedRow();
-        if (t < 0) return;
+        if (t < 0) return Result.BLOCKED;
         Snapshot before = view;
         Timing old = selected().timings().get(t);
         var editor = new JPanel(new GridLayout(3, 3, 5, 6));
@@ -418,14 +435,14 @@ final class TransitionProfilesPanel extends JPanel {
         while (true) {
             int answer = JOptionPane.showOptionDialog(this, message, text("edit") + "   " + id(index),
                     JOptionPane.YES_NO_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[1]);
-            if (answer != 0 || !current(before, index) || details.getSelectedRow() != t) return;
+            if (answer != 0) return Result.CANCELLED;
+            if (!current(before, index) || details.getSelectedRow() != t) return Result.STALE;
             try {
                 Timing value = new Timing(alpha.read(), beta.read());
-                if (value.equals(old)) return;
+                if (value.equals(old)) return Result.UNCHANGED;
                 String problem = manager.problem(t, value);
                 if (problem.isEmpty()) {
-                    complete(manager.edit(index, t, value), index);
-                    return;
+                    return complete(manager.edit(index, t, value), index);
                 }
                 StateAccess.showProblem(this, problem);
             } catch (ParseException ex) {
@@ -433,7 +450,7 @@ final class TransitionProfilesPanel extends JPanel {
             } catch (IllegalArgumentException ex) {
                 StateAccess.showProblem(this, ex.getMessage());
             }
-            if (!current(before, index) || details.getSelectedRow() != t) return;
+            if (!current(before, index) || details.getSelectedRow() != t) return Result.STALE;
         }
     }
 

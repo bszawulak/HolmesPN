@@ -81,13 +81,50 @@ public class SharedActionsXTPN {
                 .getSelectionManager().selectOneElementLocation(location);
     }
 
-    /** Bounds can be prepared while OFF. Keep the two editors visually consistent. */
-    public void describeInterval(JFormattedTextField lower, JFormattedTextField upper, boolean enabled) {
-        String hint = lang.getText(enabled ? "SM8_onTip" : "SM8_offTip");
-        for (JFormattedTextField field : new JFormattedTextField[] {lower, upper}) {
-            field.setToolTipText(hint);
-            field.setBackground(enabled ? UIManager.getColor("FormattedTextField.background") : new Color(255, 242, 213));
-            field.setForeground(enabled ? UIManager.getColor("FormattedTextField.foreground") : new Color(92, 54, 7));
+    /** Kolor OFF zależy od widoku. W trybie ON wracamy do kolorów bieżącego motywu. */
+    public enum TimeView {
+        PANEL(0xB77E1D, 0x191207),
+        DETAILS(0xFFF2D5, 0x5C3607);
+
+        private final Color background, foreground;
+
+        TimeView(int background, int foreground) {
+            this.background = new Color(background);
+            this.foreground = new Color(foreground);
+        }
+
+        public void transition(XTPNTimeSpinner lower, XTPNTimeSpinner upper, boolean active) {
+            // Także przy OFF użytkownik może przygotować granice na później.
+            String hint = lang.getText(active ? "SM8_onTip" : "SM8_offTip");
+            for (XTPNTimeSpinner spinner : new XTPNTimeSpinner[] {lower, upper}) {
+                spinner.field().setToolTipText(hint);
+                style(spinner.field(), active);
+            }
+        }
+
+        public void place(XTPNTimeSpinner lower, XTPNTimeSpinner upper, boolean active) {
+            for (XTPNTimeSpinner spinner : new XTPNTimeSpinner[] {lower, upper}) {
+                spinner.setEnabled(active);
+                style(spinner.field(), active);
+            }
+        }
+
+        private void style(JFormattedTextField field, boolean active) {
+            // Nimbus maluje nieaktywną γ na szaro pomimo setBackground. Tylko dla tych dwóch pól
+            // zastępujemy malowanie wyłączonego edytora, bez zmiany globalnego motywu.
+            if (!field.isEnabled() && UIManager.getLookAndFeel() instanceof javax.swing.plaf.nimbus.NimbusLookAndFeel
+                    && field.getClientProperty("Nimbus.Overrides") == null) {
+                UIDefaults colors = new UIDefaults();
+                Painter<JComponent> fill = (g, c, w, h) -> {
+                    g.setColor(c.getBackground());
+                    g.fillRect(0, 0, w, h);
+                };
+                colors.put("Spinner:Panel:\"Spinner.formattedTextField\"[Disabled].backgroundPainter", fill);
+                field.putClientProperty("Nimbus.Overrides", colors);
+            }
+            field.setBackground(active ? UIManager.getColor("FormattedTextField.background") : background);
+            field.setForeground(active ? UIManager.getColor("FormattedTextField.foreground") : foreground);
+            field.setDisabledTextColor(active ? UIManager.getColor("FormattedTextField.inactiveForeground") : foreground);
         }
     }
 

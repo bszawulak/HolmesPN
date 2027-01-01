@@ -1,5 +1,7 @@
 package holmes.darkgui.dockwindows;
 
+import holmes.utilities.DiagnosticLog;
+
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.image.BufferedImage;
@@ -562,6 +564,7 @@ public class HolmesDockWindowsTable extends JPanel {
                         || !StateAccess.allow(project, false, saveButton))
                     return;
 
+                var trace = DiagnosticLog.start("pn.state.store", "from=simulator");
                 Object[] options = {lang.getText("HDWT_entry010op1"), lang.getText("cancel"),};
                 int n = JOptionPane.showOptionDialog(null,
                         lang.getText("HDWT_entry010msg1"),
@@ -569,10 +572,15 @@ public class HolmesDockWindowsTable extends JPanel {
                         JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
                 if (n == 0 && components.contains(saveButton) && !GUIManager.isXTPN_simMode()
                         && StateAccess.allow(project, false, saveButton)) {
-                    if (project.accessStatesManager().addCurrentStatePN())
+                    if (project.accessStatesManager().addCurrentStatePN()) {
+                        trace.success("");
                         overlord.markNetChange();
-                    else
+                    } else {
+                        trace.fail("reason=invalid_marking");
                         StateAccess.showProblem(saveButton, project.accessStatesManager().captureProblem(false));
+                    }
+                } else {
+                    trace.cancel(n == 0 ? "reason=stale" : "reason=confirmation");
                 }
             });
             components.add(saveButton);
@@ -924,6 +932,7 @@ public class HolmesDockWindowsTable extends JPanel {
                 if (!components.contains(storeButton) || !canUseXTPNControls()
                         || !StateAccess.allow(project, true, storeButton))
                     return;
+                var trace = DiagnosticLog.start("xtpn.state.overwrite", "from=simulator target=1");
                 Object[] options = {lang.getText("HDWT_entry028XTPNsim_op1"), lang.getText("cancel"),};
                 int n = JOptionPane.showOptionDialog(null,
                         lang.getText("HDWT_entry028XTPNsim_1"), lang.getText("HDWT_entry028XTPNsim_1t"), JOptionPane.YES_NO_OPTION,
@@ -931,10 +940,15 @@ public class HolmesDockWindowsTable extends JPanel {
                 if (n == 0 && components.contains(storeButton) && canUseXTPNControls()
                         && StateAccess.allow(project, true, storeButton)) {
                     // Skrót Store dotyczy zawsze pierwszego zapisu. Reset korzysta z wybranego.
-                    if (project.accessStatesManager().replaceStoredMultiset_M_withCurrentNetState(0))
+                    if (project.accessStatesManager().replaceStoredMultiset_M_withCurrentNetState(0)) {
+                        trace.success("");
                         overlord.markNetChange();
-                    else
+                    } else {
+                        trace.fail("reason=invalid_marking");
                         StateAccess.showProblem(storeButton, project.accessStatesManager().captureProblem(true));
+                    }
+                } else {
+                    trace.cancel(n == 0 ? "reason=stale" : "reason=confirmation");
                 }
             });
             components.add(storeButton);
@@ -2020,6 +2034,7 @@ public class HolmesDockWindowsTable extends JPanel {
                     return accepted;
                 },
                 place::isGammaModeActive, location);
+        SharedActionsXTPN.TimeView.PANEL.place(gammaMinTextField, gammaMaxTextField, place.isGammaModeActive());
 
         gammaMinTextField.setBounds(columnB_posX, columnB_Y += 41, 90, 20);
         components.add(gammaMinTextField);
@@ -4463,7 +4478,7 @@ public class HolmesDockWindowsTable extends JPanel {
                 value -> SharedActionsXTPN.access().setAlfaMinTime(value, transition, location),
                 value -> SharedActionsXTPN.access().setAlfaMaxTime(value, transition, location),
                 () -> true, location);
-        SharedActionsXTPN.access().describeInterval(alphaMinTextField.field(), alphaMaxTextField.field(),
+        SharedActionsXTPN.TimeView.PANEL.transition(alphaMinTextField, alphaMaxTextField,
                 transition.isAlphaModeActive());
 
         alphaMinTextField.setBounds(columnB_posX, columnB_Y += 36, 90, 20);
@@ -4483,7 +4498,7 @@ public class HolmesDockWindowsTable extends JPanel {
                 value -> SharedActionsXTPN.access().setBetaMinTime(value, transition, location),
                 value -> SharedActionsXTPN.access().setBetaMaxTime(value, transition, location),
                 () -> true, location);
-        SharedActionsXTPN.access().describeInterval(betaMinTextField.field(), betaMaxTextField.field(),
+        SharedActionsXTPN.TimeView.PANEL.transition(betaMinTextField, betaMaxTextField,
                 transition.isBetaModeActive());
 
         betaMinTextField.setBounds(columnB_posX, columnB_Y += 20, 90, 20);

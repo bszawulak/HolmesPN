@@ -1,5 +1,7 @@
 package holmes.files.io;
 
+import holmes.utilities.DiagnosticLog;
+
 import java.awt.Dimension;
 import java.awt.Point;
 import java.io.*;
@@ -122,7 +124,8 @@ public class ProjectReader {
         return readProject(filepath, null);
     }
 
-    private record Prepared(PetriNet model, String counters, boolean repairedArcPair) {}
+    private record Prepared(PetriNet model, String counters, boolean repairedArcPair,
+                            int places, int transitions, int arcs) {}
 
     // Both Open and Merge build a complete, detached model. Only Open may install it.
     private static Prepared prepare(ProjectDocument file) throws IOException {
@@ -134,7 +137,8 @@ public class ProjectReader {
             new ProjectStateIO(parsed.projectCore).read(file);
             ProjectProfileIO.read(file, parsed.projectCore);
             parsed.parseAnalysis(file);
-            return new Prepared(parsed.projectCore, IdGenerator.getCurrentValues(), parsed.repairedArcPair);
+            return new Prepared(parsed.projectCore, IdGenerator.getCurrentValues(), parsed.repairedArcPair,
+                    parsed.placesProcessed, parsed.transitionsProcessed, parsed.arcsProcessed);
         } finally {
             restoreCounters(previous);
         }
@@ -166,10 +170,16 @@ public class ProjectReader {
     public boolean readProject(String filepath, Predicate<String> acceptRecovery) {
         readError = "";
         recovered = false;
-        if (projectCore != overlord.getWorkspace().getProject()) return false;
+        var trace = DiagnosticLog.start("project.open", "interactive=" + (acceptRecovery != null));
+        if (projectCore != overlord.getWorkspace().getProject()) {
+            trace.cancel("reason=stale_project");
+            return false;
+        }
+        String phase = "read";
         try {
             Path path = Path.of(filepath);
             byte[] bytes = Files.readAllBytes(path);
+            phase = "parse";
             ProjectDocument file = new ProjectDocument(bytes);
             overlord.log(lang.getText("LOGentry00241") + " " + filepath, "text", true);
             if (file.legacyEncoding)
@@ -177,23 +187,39 @@ public class ProjectReader {
 
             Prepared parsed = prepare(file);
 
+            phase = "recovery";
             boolean recovery = !file.problems().isEmpty();
             if (recovery) {
                 for (String issue : file.problems()) overlord.log(issue, "warning", true);
                 if (acceptRecovery == null) {
+                    trace.fail("reason=recovery_required issues=" + file.problems().size());
                     readError = file.summary();
                     return false;
                 }
-                if (!acceptRecovery.test(file.summary())) return false;
+                if (!acceptRecovery.test(file.summary())) {
+                    trace.cancel("reason=recovery_declined issues=" + file.problems().size());
+                    return false;
+                }
             }
             // Save and continue can replace the very file we have just inspected.
-            if (!overlord.reset.newProjectInitiated(() -> unchanged(path, bytes))) return false;
+            phase = "replace";
+            if (!overlord.reset.newProjectInitiated(() -> unchanged(path, bytes))) {
+                if (readError.isBlank()) trace.cancel("reason=replace_cancelled");
+                else trace.fail("reason=source_recheck");
+                return false;
+            }
+            phase = "install";
             restoreCounters(parsed.counters());
             install(parsed.model());
             recovered = recovery;
+            phase = "refresh";
             refreshWindows();
+            trace.success("type=" + projectCore.getProjectType() + " places=" + parsed.places()
+                    + " transitions=" + parsed.transitions() + " arcs=" + parsed.arcs()
+                    + " recovered=" + recovered + " issues=" + file.problems().size());
             return true;
         } catch (Exception ex) {
+            trace.fail("phase=" + phase, ex);
             return failed(ex);
         }
     }

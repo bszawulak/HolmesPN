@@ -1,5 +1,7 @@
 package holmes.windows.decompositions;
 
+import holmes.utilities.DiagnosticLog;
+
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
@@ -211,6 +213,8 @@ public class HolmesMergeNets extends JDialog {
 
 	private void chooseProject() {
 		discardSource();
+		var trace = DiagnosticLog.start("merge.preview", "placesA=" + places.size() + " transitionsA=" + transitions.size());
+		String phase = "check_target";
 		try {
 			checkTarget();
 			ProjectAppend.validateInput(pn);
@@ -218,18 +222,26 @@ public class HolmesMergeNets extends JDialog {
 			chooser.setDialogTitle("Load Holmes project");
 			chooser.setAcceptAllFileFilterUsed(false);
 			chooser.setFileFilter(new FileNameExtensionFilter("Holmes project (*.project)", "project"));
-			if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+			if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+				trace.cancel("reason=file_chooser");
+				return;
+			}
+			phase = "read_source";
 			Path path = chooser.getSelectedFile().toPath();
 			if (!chooser.getFileFilter().accept(path.toFile()) || !Files.isRegularFile(path))
 				throw new IOException("Choose a .project file.");
 			checkTarget();
 			byte[] bytes = Files.readAllBytes(path);
 			PetriNet net = ProjectReader.readForMerge(bytes);
+			phase = "validate";
 			ProjectAppend.validate(pn, net);
+			phase = "preview";
 			preview.showSource(path.getFileName().toString(), net);
 			source = new Source(path, bytes, net, StateAccess.comparisonRevision());
 			merge.setEnabled(true);
+			trace.success("placesB=" + net.getPlaces().size() + " transitionsB=" + net.getTransitions().size());
 		} catch (IOException | RuntimeException ex) {
+			trace.fail("phase=" + phase, ex);
 			failed(ex);
 		}
 	}
@@ -247,6 +259,7 @@ public class HolmesMergeNets extends JDialog {
 
 	private void appendProject() {
 		boolean right = preview.toRight();
+		var trace = DiagnosticLog.start("merge.append", "position=" + (right ? "right" : "below"));
 		String message = "Add B " + (right ? "to the right of" : "below") + " A as a separate network?\n"
 				+ preview.totals() + "\n\n"
 				+ "The drawing keeps the tokens from both networks. X combines their selected markings.\n"
@@ -254,17 +267,23 @@ public class HolmesMergeNets extends JDialog {
 				+ "Previous analysis results (invariants, MCT, MCS, clusters, Knockout) and simulation\n"
 				+ "history will be cleared. Neither file will be written. Save the result under a new name.";
 		if (JOptionPane.showOptionDialog(this, message, "Confirm merge", JOptionPane.DEFAULT_OPTION,
-				JOptionPane.QUESTION_MESSAGE, null, new Object[]{"Merge nets", "Cancel"}, "Cancel") != 0)
+				JOptionPane.QUESTION_MESSAGE, null, new Object[]{"Merge nets", "Cancel"}, "Cancel") != 0) {
+			trace.cancel("reason=confirmation");
 			return;
+		}
 
 		Dimension size;
+		String phase = "check_target";
 		try {
 			checkTarget();
+			phase = "recheck_source";
 			if (Files.size(source.path()) != source.bytes().length
 					|| !Arrays.equals(source.bytes(), Files.readAllBytes(source.path())))
 				throw new IOException("The second file changed. Load it again to review the new version.");
+			phase = "append";
 			size = ProjectAppend.append(pn, source.net(), right);
 		} catch (IOException | RuntimeException ex) {
+			trace.fail("phase=" + phase, ex);
 			failed(ex);
 			return;
 		}
@@ -276,9 +295,11 @@ public class HolmesMergeNets extends JDialog {
 		pn.setFileName("");
 		try {
 			overlord.reset.afterProjectAppend(size);
+			trace.success("view=refreshed");
 			JOptionPane.showMessageDialog(this, "Merged. Save the combined project under a new name.",
 					"Merge nets", JOptionPane.INFORMATION_MESSAGE);
 		} catch (RuntimeException ex) {
+			trace.success("view=refresh_failed cause=" + ex.getClass().getName());
 			overlord.log("Merge completed. View refresh failed: " + ex, "warning", true);
 			JOptionPane.showMessageDialog(this, "Merged, but some views could not be refreshed.\n"
 					+ "Save under a new name and reopen the result before running analyses.",

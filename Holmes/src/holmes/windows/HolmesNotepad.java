@@ -351,6 +351,14 @@ public class HolmesNotepad extends JFrame {
 		}
 	}
 	
+	/** Optional visual wrapping for prose. Existing reports keep their fixed-column layout. */
+	public void wrapPlainText() {
+		if (simpleMode) {
+			textArea.setWrapStyleWord(true);
+			textArea.setLineWrap(true);
+		}
+	}
+
 	/**
 	 * Metoda ustawia kursor na pierszą linię.
 	 */

@@ -1,5 +1,7 @@
 package holmes.darkgui;
 
+import holmes.utilities.DiagnosticLog;
+
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
@@ -129,8 +131,10 @@ public class GUIOperations {
 	}
 
 	private void openHolmesProject(File file) {
-		if (graphicalSimulationBusy())
+		if (graphicalSimulationBusy()) {
+			DiagnosticLog.start("project.open", "interactive=true").cancel("reason=simulation_active");
 			return;
+		}
 		GUIController controller = GUIController.access();
 		boolean refresh = controller.canRefresh();
 		ProjectReader reader = new ProjectReader();
@@ -405,11 +409,15 @@ public class GUIOperations {
 	
 	/** Wspólna ścieżka zapisu projektu, także z opcji Save and continue. */
 	boolean saveHolmesProject(File file, String extension) {
-		if (graphicalSimulationBusy())
+		if (graphicalSimulationBusy()) {
+			DiagnosticLog.start("project.save", "").cancel("reason=simulation_active");
 			return false;
+		}
 		File target = withExtension(file, extension);
-		if (!Tools.overwriteDecision(target.getPath()))
+		if (!Tools.overwriteDecision(target.getPath())) {
+			DiagnosticLog.start("project.save", "").cancel("reason=overwrite_declined");
 			return false;
+		}
 		ProjectWriter writer = new ProjectWriter();
 		if (!writer.writeProject(target.getPath())) {
 			showProjectError("SM5_saveFailed", target, writer.getWriteError());

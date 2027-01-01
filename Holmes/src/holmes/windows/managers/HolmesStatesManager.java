@@ -4,6 +4,7 @@ import java.awt.*;
 import java.awt.event.*;
 import java.io.Serial;
 import java.util.ArrayList;
+import java.util.function.Supplier;
 
 import javax.swing.*;
 import javax.swing.event.DocumentEvent;
@@ -27,6 +28,7 @@ import holmes.tables.managers.StatesPlacesTableRenderer;
 import holmes.tables.managers.StatesPlacesTableRendererXTPN;
 import holmes.tables.managers.StatesPlacesTableModelXTPN.NetPreview;
 import holmes.tables.managers.StatesPlacesTableRendererXTPN.Tone;
+import holmes.utilities.DiagnosticLog;
 import holmes.utilities.Tools;
 import holmes.windows.xtpn.managers.HolmesStatesEditorXTPN;
 
@@ -84,15 +86,20 @@ public class HolmesStatesManager extends JDialog {
 		Window parent = owner == null ? overlord.getFrame() : owner;
 		PetriNet net = overlord.getWorkspace().getProject();
 		boolean xtpn = GUIController.access().getCurrentNetType() == PetriNet.GlobalNetType.XTPN;
-		if (profiles && !xtpn) return;
+		runAction("state.manager.open", () -> "family=" + (xtpn ? "xtpn" : "pn") + " profiles=" + profiles,
+				() -> showManager(parent, net, xtpn, profiles));
+	}
+
+	private static Result showManager(Window parent, PetriNet net, boolean xtpn, boolean profiles) {
+		if (profiles && !xtpn) return Result.BLOCKED;
 		if (!net.acceptsSimulatorFamily(xtpn)) {
 			JOptionPane.showMessageDialog(parent, lang.getText(xtpn ? "HSMwin_entry004" : "HSMwin_entry005"),
 					lang.getText("problem"), JOptionPane.WARNING_MESSAGE);
-			return;
+			return Result.BLOCKED;
 		}
 
 		if (!StateAccess.allow(net, xtpn, parent))
-			return;
+			return Result.BLOCKED;
 		HolmesStatesManager manager = new HolmesStatesManager(parent, net, xtpn);
 		current = manager;
 		try {
@@ -100,6 +107,7 @@ public class HolmesStatesManager extends JDialog {
 			manager.setVisible(true);
 			// Okno modalne wraca tu po zamknięciu. Zapamiętujemy również ręczną zmianę rozmiaru.
 			sessionBounds = manager.getBounds();
+			return Result.OK;
 		} finally {
 			current = null;
 			manager.dispose();
@@ -168,8 +176,49 @@ public class HolmesStatesManager extends JDialog {
 		return false;
 	}
 
-	private boolean confirmed(int answer, boolean forXTPN) {
-		return answer == JOptionPane.YES_OPTION && canEdit(forXTPN);
+	/** The ellipsis belongs to the command opening a dialog, not to the final confirmation. */
+	static String confirmationLabel(String caption) {
+		return caption.replaceFirst("(?:…|\\.\\.\\.)\\s*$", "").stripTrailing();
+	}
+
+	enum Result { OK, EDITOR_CLOSED, UNCHANGED, CANCELLED, BLOCKED, STALE, REJECTED }
+
+	/** One pair per command. Snapshot only numeric IDs, never user descriptions or cell contents. */
+	static void runAction(String operation, Supplier<String> context, Supplier<Result> action) {
+		if (!DiagnosticLog.isEnabled()) {
+			action.get();
+			return;
+		}
+		var log = DiagnosticLog.start(operation, context.get());
+		try {
+			Result result = action.get();
+			switch (result) {
+				case CANCELLED -> log.cancel("reason=dialog");
+				case BLOCKED -> log.cancel("reason=blocked");
+				case STALE -> log.cancel("reason=stale");
+				case REJECTED -> log.fail("reason=rejected");
+				case OK, EDITOR_CLOSED, UNCHANGED -> log.success("result=" + result + " " + context.get());
+			}
+		} catch (RuntimeException | Error ex) {
+			log.fail(ex);
+			throw ex;
+		}
+	}
+
+	private String stateContext() {
+		int row = (xtpn ? statesTableXTPN : statesTablePN).getSelectedRow();
+		int reset = xtpn ? statesManager.selectedStateXTPN : statesManager.selectedStatePN;
+		return "row=" + (row + 1) + " X=" + (reset + 1);
+	}
+
+	private ActionListener stateAction(boolean forXTPN, String name, Supplier<Result> action) {
+		return event -> runAction((xtpn ? "xtpn.state." : "pn.state.") + name, this::stateContext,
+				() -> beginAction(forXTPN) ? action.get() : Result.BLOCKED);
+	}
+
+	private Result confirmed(int answer, boolean forXTPN) {
+		if (answer != JOptionPane.YES_OPTION) return Result.CANCELLED;
+		return canEdit(forXTPN) ? Result.OK : Result.STALE;
 	}
 
 	private boolean validRow(int row) {
@@ -448,14 +497,12 @@ public class HolmesStatesManager extends JDialog {
 		selectStateButton.setFocusPainted(false);
 		selectStateButton.setToolTipText(lang.getText("HSMwin_entry008t"));
 		selectStateButton.setIcon(Tools.getResIcon16("/icons/stateManager/selectStateIcon.png"));
-		selectStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(false))
-				return;
+		selectStateButton.addActionListener(stateAction(false, "restore", () -> {
 			int selected = statesTablePN.getSelectedRow();
 			if(!validRow(selected)) {
 				JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry009")
 						, lang.getText("problem"), JOptionPane.INFORMATION_MESSAGE);
-				return;
+				return Result.BLOCKED;
 			}
 
 			Object[] options = {lang.getText("HSMwin_entry010op1"), lang.getText("HSMwin_entry010op2"),}; //Set new state, Keep current state
@@ -466,17 +513,21 @@ public class HolmesStatesManager extends JDialog {
 				overlord.log(lang.getText("LOGentryLNGexc")+" "+"HSMwin_entry010", "error", true);
 			}
 			if (!canApply(selected))
-				return;
+				return Result.BLOCKED;
 			int n = JOptionPane.showOptionDialog(this,
 					strB, lang.getText("HSMwin_entry010t"), JOptionPane.YES_NO_OPTION,
 							JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, false) && statesManager.setNetworkStatePN(selected)) {
+			Result answer = confirmed(n, false);
+			if (answer != Result.OK) return answer;
+			if (statesManager.setNetworkStatePN(selected)) {
 				tableModelPN.setSelected(selected);
 				pn.repaintAllGraphPanels();
 				tableModelPN.fireTableRowsUpdated(0, tableModelPN.getRowCount() - 1);
 				overlord.markNetChange();
+				return Result.OK;
 			}
-		});
+			return Result.REJECTED;
+		}));
 		result.add(selectStateButton);
 		
 		JButton addNewStateButton = new JButton(lang.getText("HSMwin_entry011")); //Add new state
@@ -485,19 +536,21 @@ public class HolmesStatesManager extends JDialog {
 		addNewStateButton.setFocusPainted(false);
 		addNewStateButton.setToolTipText(lang.getText("HSMwin_entry011t"));
 		addNewStateButton.setIcon(Tools.getResIcon16("/icons/stateManager/addStateIcon.png"));
-		addNewStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(false))
-				return;
+		addNewStateButton.addActionListener(stateAction(false, "store", () -> {
 			Object[] options = {lang.getText("HSMwin_entry012op1"), lang.getText("HSMwin_entry012op2"),}; //Add new state, Cancel
 			int n = JOptionPane.showOptionDialog(this,
 							lang.getText("HSMwin_entry012"),
 							lang.getText("HSMwin_entry012t"), JOptionPane.YES_NO_OPTION,
 							JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, false) && saved(statesManager.addCurrentStatePN())) {
+			Result answer = confirmed(n, false);
+			if (answer != Result.OK) return answer;
+			if (saved(statesManager.addCurrentStatePN())) {
 				reload(statesManager.accessStateMatrix().size() - 1);
 				overlord.markNetChange();
+				return Result.OK;
 			}
-		});
+			return Result.REJECTED;
+		}));
 		result.add(addNewStateButton);
 		
 		JButton addNewCleanStateButton = new JButton(lang.getText("HSMwin_entry013")); //Create new state vector
@@ -506,19 +559,21 @@ public class HolmesStatesManager extends JDialog {
 		addNewCleanStateButton.setFocusPainted(false);
 		addNewCleanStateButton.setToolTipText(lang.getText("HSMwin_entry013t"));
 		addNewCleanStateButton.setIcon(Tools.getResIcon16("/icons/stateManager/addCleanState.png"));
-		addNewCleanStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(false))
-				return;
+		addNewCleanStateButton.addActionListener(stateAction(false, "empty", () -> {
 			Object[] options = {lang.getText("HSMwin_entry014op1"), lang.getText("HSMwin_entry014op2"),}; //Add new state, Cancel
 			int n = JOptionPane.showOptionDialog(this,
 							lang.getText("HSMwin_entry014"),
 							lang.getText("HSMwin_entry014t"), JOptionPane.YES_NO_OPTION,
 							JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-			if (confirmed(n, false) && saved(statesManager.addNewCleanStatePN())) {
+			Result answer = confirmed(n, false);
+			if (answer != Result.OK) return answer;
+			if (saved(statesManager.addNewCleanStatePN())) {
 				reload(statesManager.accessStateMatrix().size() - 1);
 				overlord.markNetChange();
+				return Result.OK;
 			}
-		});
+			return Result.REJECTED;
+		}));
 		result.add(addNewCleanStateButton);
 		
 		JButton replaceStateButton = new JButton(lang.getText("HSMwin_entry015")); //Replace state
@@ -527,17 +582,15 @@ public class HolmesStatesManager extends JDialog {
 		replaceStateButton.setFocusPainted(false);
 		replaceStateButton.setToolTipText(lang.getText("HSMwin_entry015t"));
 		replaceStateButton.setIcon(Tools.getResIcon16("/icons/stateManager/replaceStateIcon.png"));
-		replaceStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(false))
-				return;
+		replaceStateButton.addActionListener(stateAction(false, "overwrite", () -> {
 			int selected = statesTablePN.getSelectedRow();
 			if(!validRow(selected)) {
 				JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry016"), lang.getText("problem"),
 						JOptionPane.INFORMATION_MESSAGE);
-				return;
+				return Result.BLOCKED;
 			}
-			replaceStateAction();
-		});
+			return replaceStateAction();
+		}));
 		result.add(replaceStateButton);
 		
 		JButton removeStateButton = new JButton(lang.getText("HSMwin_entry017")); //Remove state
@@ -546,17 +599,15 @@ public class HolmesStatesManager extends JDialog {
 		removeStateButton.setFocusPainted(false);
 		removeStateButton.setToolTipText(lang.getText("HSMwin_entry017t"));
 		removeStateButton.setIcon(Tools.getResIcon16("/icons/stateManager/removeStateIcon.png"));
-		removeStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(false))
-				return;
+		removeStateButton.addActionListener(stateAction(false, "delete", () -> {
 			int selected = statesTablePN.getSelectedRow();
 			if(!validRow(selected)) {
 				JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry018"), lang.getText("problem"),
 						JOptionPane.INFORMATION_MESSAGE);
-				return;
+				return Result.BLOCKED;
 			}
-			removeStateAction();
-		});
+			return removeStateAction();
+		}));
 		result.add(removeStateButton);
 		
 		JButton editStateButton = new JButton(lang.getText("HSMwin_entry019")); //Edit state
@@ -564,18 +615,18 @@ public class HolmesStatesManager extends JDialog {
 		editStateButton.setMargin(new Insets(0, 0, 0, 0));
 		editStateButton.setFocusPainted(false);
 		editStateButton.setIcon(Tools.getResIcon32("/icons/stateManager/stateEdit.png"));
-		editStateButton.addActionListener(actionEvent -> {
-			if (!beginAction(false))
-				return;
+		editStateButton.addActionListener(stateAction(false, "edit", () -> {
 			int selected = statesTablePN.getSelectedRow();
 			if(validRow(selected)) {
-				if (checkState(selected))
-					new HolmesStatesEditor(this, statesManager.getStatePN(selected), selected);
+				if (!checkState(selected)) return Result.BLOCKED;
+				new HolmesStatesEditor(this, statesManager.getStatePN(selected), selected);
+				return Result.EDITOR_CLOSED;
 			} else {
 				JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry020"), lang.getText("problem"),
 						JOptionPane.INFORMATION_MESSAGE);
+				return Result.BLOCKED;
 			}
-		});
+		}));
 		result.add(editStateButton);
 		
 	    return result;
@@ -584,13 +635,13 @@ public class HolmesStatesManager extends JDialog {
 	/**
 	 * Obsługa usuwania stanu sieci.
 	 */
-	private void removeStateAction() {
+	private Result removeStateAction() {
 		int selected = statesTablePN.getSelectedRow();
 		int states = statesManager.accessStateMatrix().size();
 		if(states == 1) {
 			JOptionPane.showMessageDialog(this, lang.getText("HSMwin_entry022"),
 					lang.getText("warning"),JOptionPane.WARNING_MESSAGE);
-			return;
+			return Result.BLOCKED;
 		}
 		
 		Object[] options = {lang.getText("HSMwin_entry023op1"), lang.getText("HSMwin_entry023op2"),}; //Remove state, Cancel
@@ -602,19 +653,21 @@ public class HolmesStatesManager extends JDialog {
 		}
 		int n = JOptionPane.showOptionDialog(this,
 				strB, lang.getText("HSMwin_entry023t"), JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-		if (!confirmed(n, false) || !validRow(selected))
-			return;
+		Result answer = confirmed(n, false);
+		if (answer != Result.OK) return answer;
+		if (!validRow(selected)) return Result.STALE;
 
 		if (!statesManager.removeStatePN(selected))
-			return;
+			return Result.REJECTED;
 		reload(statesManager.selectedStatePN);
 		overlord.markNetChange();
+		return Result.OK;
 	}
 	
 	/**
 	 * Zastępowanie stanu z tabeli, aktualnym stanem sieci.
 	 */
-	private void replaceStateAction() {
+	private Result replaceStateAction() {
 		int selected = statesTablePN.getSelectedRow();
 		Object[] options = {lang.getText("HSMwin_entry024op1"), lang.getText("HSMwin_entry024op2"),}; //Replace state, Cancel
 		String strB = "err.";
@@ -626,11 +679,15 @@ public class HolmesStatesManager extends JDialog {
 		int n = JOptionPane.showOptionDialog(this,
 				strB, lang.getText("HSMwin_entry024t"), JOptionPane.YES_NO_OPTION,
 						JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-		if (!confirmed(n, false) || !validRow(selected) || !saved(statesManager.replaceStoredStateWithNetStatePN(selected)))
-			return;
+		Result answer = confirmed(n, false);
+		if (answer != Result.OK) return answer;
+		if (!validRow(selected)) return Result.STALE;
+		if (!saved(statesManager.replaceStoredStateWithNetStatePN(selected)))
+			return Result.REJECTED;
 
 		reload(selected);
 		overlord.markNetChange();
+		return Result.OK;
 	}
 	
 	/**
@@ -710,8 +767,11 @@ public class HolmesStatesManager extends JDialog {
 		if (state == null || column - 2 >= state.getSize() || !P_StateManager.validCount(value))
 			return;
 		if (state.accessVector().get(column - 2) == null || state.getTokens(column - 2) != value) {
-			state.setTokens(column - 2, value);
-			overlord.markNetChange();
+			runAction("pn.state.editCell", () -> "row=" + (row + 1) + " place=" + (column - 2), () -> {
+				state.setTokens(column - 2, value);
+				overlord.markNetChange();
+				return Result.OK;
+			});
 		}
 		changeTableCell(row, column, state.getTokens(column - 2), true);
 	}
@@ -901,15 +961,12 @@ public class HolmesStatesManager extends JDialog {
 		return button;
 	}
 
-	private HolmesRoundedButton pearl(String id, String key, Runnable action) {
+	private HolmesRoundedButton pearl(String id, String key, Supplier<Result> action) {
 		HolmesRoundedButton button = pearlButton(lang.getText(key));
 		button.setName("XTPN." + id);
 		button.setPreferredSize(new Dimension(174, 45));
 		button.setToolTipText(lang.getText(key + "Tip"));
-		button.addActionListener(event -> {
-			if (beginAction(true))
-				action.run();
-		});
+		button.addActionListener(stateAction(true, id, action));
 		return button;
 	}
 
@@ -1008,43 +1065,49 @@ public class HolmesStatesManager extends JDialog {
 	}
 
 	// Recheck after the modal prompt. Never treat closing its window as confirmation.
-	private boolean confirmEntry(String key, Object message, int row) {
+	private Result confirmEntry(String key, Object message, int row) {
 		var target = row < 0 ? null : statesManager.getMultiset_M(row);
 		int reset = statesManager.selectedStateXTPN;
 		int size = statesManager.accessStateMatrixXTPN().size();
-		String action = lang.getText(key);
+		String action = confirmationLabel(lang.getText(key));
 		Object[] options = {action, lang.getText("cancel")};
 		int answer = JOptionPane.showOptionDialog(this, message, action, JOptionPane.YES_NO_OPTION,
 				JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
-		return confirmed(answer, true) && reset == statesManager.selectedStateXTPN
+		Result confirmation = confirmed(answer, true);
+		if (confirmation != Result.OK) return confirmation;
+		return reset == statesManager.selectedStateXTPN
 				&& size == statesManager.accessStateMatrixXTPN().size()
 				&& (row < 0 || (target != null && target == statesManager.getMultiset_M(row)
-				&& row == statesTableXTPN.getSelectedRow()));
+				&& row == statesTableXTPN.getSelectedRow())) ? Result.OK : Result.STALE;
 	}
 
-	private void addEntry(boolean empty) {
+	private Result addEntry(boolean empty) {
 		int next = statesManager.accessStateMatrixXTPN().size();
 		String message = lang.getText(empty ? "SM6_emptyAsk" : "SM6_storeAsk").formatted(entry(next));
-		if (!confirmEntry(empty ? "SM6_empty" : "SM6_store", message, -1)) return;
+		Result answer = confirmEntry(empty ? "SM6_empty" : "SM6_store", message, -1);
+		if (answer != Result.OK) return answer;
 		if (saved(empty ? statesManager.addNewCleanMultiset_M() : statesManager.createNewMultiset_M_basedOnNet())) {
 			reload(next);
 			overlord.markNetChange();
+			return Result.OK;
 		}
+		return Result.REJECTED;
 	}
 
-	private void restoreEntry() {
+	private Result restoreEntry() {
 		int row = statesTableXTPN.getSelectedRow();
-		if (!validRow(row) || !canApply(row)) return;
+		if (!validRow(row) || !canApply(row)) return Result.BLOCKED;
 		int changes = statesManager.gammaModeDifferences(row);
 		var message = new ArrayList<Object>();
 		message.add(withDescription("SM6_restoreAsk", row));
 		if (changes > 0) message.add(lang.getText("SM2_modes").formatted(changes));
 		if (hasRun()) message.add(lang.getText("SM6_runWarn"));
-		if (!confirmEntry("SM6_restore", message.toArray(), row) || statesManager.gammaModeDifferences(row) != changes)
-			return;
+		Result answer = confirmEntry("SM6_restore", message.toArray(), row);
+		if (answer != Result.OK) return answer;
+		if (statesManager.gammaModeDifferences(row) != changes) return Result.STALE;
 		if (!statesManager.replaceNetStateWithSelectedMultiset_M(row)) {
 			StateAccess.showProblem(this, statesManager.validationProblem(row, true));
-			return;
+			return Result.REJECTED;
 		}
 		tableModelXTPN.setSelected(row);
 		refreshPreview();
@@ -1053,29 +1116,33 @@ public class HolmesStatesManager extends JDialog {
 		tableModelXTPN.fireTableRowsUpdated(0, tableModelXTPN.getRowCount() - 1);
 		updateActions();
 		overlord.markNetChange();
+		return Result.OK;
 	}
 
-	private void overwriteEntry() {
+	private Result overwriteEntry() {
 		int row = statesTableXTPN.getSelectedRow();
-		if (!validRow(row)) return;
+		if (!validRow(row)) return Result.BLOCKED;
 		Object message = withDescription("SM6_overwriteAsk", row);
 		if (row == statesManager.selectedStateXTPN) message = new Object[]{message, lang.getText("SM6_overwriteX")};
-		if (!confirmEntry("SM6_overwrite", message, row)
-				|| !saved(statesManager.replaceStoredMultiset_M_withCurrentNetState(row))) return;
+		Result answer = confirmEntry("SM6_overwrite", message, row);
+		if (answer != Result.OK) return answer;
+		if (!saved(statesManager.replaceStoredMultiset_M_withCurrentNetState(row))) return Result.REJECTED;
 		reload(row);
 		overlord.markNetChange();
+		return Result.OK;
 	}
 
-	private void editEntry() {
+	private Result editEntry() {
 		int row = statesTableXTPN.getSelectedRow();
-		if (!checkState(row)) return;
+		if (!checkState(row)) return Result.BLOCKED;
 		new HolmesStatesEditorXTPN(this, statesManager.getMultiset_M(row), row);
 		reload(row);
+		return Result.EDITOR_CLOSED;
 	}
 
-	private void deleteEntry() {
+	private Result deleteEntry() {
 		int row = statesTableXTPN.getSelectedRow();
-		if (!validRow(row) || statesManager.accessStateMatrixXTPN().size() <= 1) return;
+		if (!validRow(row) || statesManager.accessStateMatrixXTPN().size() <= 1) return Result.BLOCKED;
 		int reset = statesManager.selectedStateXTPN;
 		var message = new ArrayList<Object>();
 		message.add(withDescription("SM6_deleteAsk", row));
@@ -1084,9 +1151,12 @@ public class HolmesStatesManager extends JDialog {
 		} else if (validRow(reset)) {
 			message.add(lang.getText("SM6_keepX").formatted(entry(row < reset ? reset - 1 : reset)));
 		}
-		if (!confirmEntry("SM6_delete", message.toArray(), row) || !statesManager.removeMultiset_M(row)) return;
+		Result answer = confirmEntry("SM6_delete", message.toArray(), row);
+		if (answer != Result.OK) return answer;
+		if (!statesManager.removeMultiset_M(row)) return Result.REJECTED;
 		reload(statesManager.selectedStateXTPN);
 		overlord.markNetChange();
+		return Result.OK;
 	}
 
 

@@ -212,6 +212,7 @@ final class SheetStatePanel extends JPanel {
         refresh(true, text);
         if (!differences.isEnabled() || text.isEmpty()) return;
         var note = new HolmesNotepad(820, 560, true);
+        note.wrapPlainText();
         note.setTitle(reportTitle());
         note.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         note.addTextLine(text.toString(), "regular");

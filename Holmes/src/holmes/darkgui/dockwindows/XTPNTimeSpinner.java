@@ -18,15 +18,15 @@ import java.util.function.DoubleConsumer;
 
 /** Edycja pojedynczego końca przedziału α, β lub γ, niezależna od dokładności rysunku. */
 @SuppressWarnings("serial")
-final class XTPNTimeSpinner extends JSpinner {
+public final class XTPNTimeSpinner extends JSpinner {
     private DoubleConsumer handler;
     private boolean updating;
 
-    XTPNTimeSpinner(double initialValue) {
+    public XTPNTimeSpinner(double initialValue) {
         this(initialValue, Double.MAX_VALUE);
     }
 
-    XTPNTimeSpinner(double initialValue, double maximum) {
+    public XTPNTimeSpinner(double initialValue, double maximum) {
         super(new TimeModel(initialValue, maximum));
         JFormattedTextField text = field();
         text.setEditable(true);
@@ -85,7 +85,7 @@ final class XTPNTimeSpinner extends JSpinner {
         return ((DefaultEditor) getEditor()).getTextField();
     }
 
-    void onChange(DoubleConsumer handler) {
+    public void onChange(DoubleConsumer handler) {
         this.handler = handler;
     }
 
@@ -96,7 +96,7 @@ final class XTPNTimeSpinner extends JSpinner {
     }
 
     /** Po rozstrzygnięciu dialogu odczytujemy obie granice z węzła bez powtórnej walidacji. */
-    void setSilently(double actualValue) {
+    public void setSilently(double actualValue) {
         boolean previous = updating;
         updating = true;
         try {

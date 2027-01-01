@@ -1,5 +1,6 @@
 package holmes.darkgui;
 
+import holmes.utilities.DiagnosticLog;
 import holmes.petrinet.data.MultisetM;
 import holmes.petrinet.data.PetriNet;
 import holmes.petrinet.elements.PlaceXTPN;
@@ -102,8 +103,21 @@ public final class StateAccess {
             return;
         var states = project.accessStatesManager();
         int id = xtpn ? states.selectedStateXTPN : states.selectedStatePN;
+        var run = DiagnosticLog.start("sim.reset." + (xtpn ? "xTPN" : "PN"), "source=m0(" + (id + 1) + ")");
+        try {
+            resetSelected(xtpn, parent, project, id, run);
+        } catch (RuntimeException | Error failure) {
+            run.fail(failure);
+            throw failure;
+        }
+    }
+
+    private static void resetSelected(boolean xtpn, Component parent, PetriNet project, int id,
+                                      DiagnosticLog.Operation run) {
+        var states = project.accessStatesManager();
         String problem = states.validationProblem(id, xtpn);
         if (!problem.isEmpty()) {
+            run.fail("reason=invalid_state");
             showProblem(parent, problem);
             return;
         }
@@ -116,8 +130,10 @@ public final class StateAccess {
             int answer = JOptionPane.showOptionDialog(parent, message, lang.getText("HSMwin_entry030t"),
                     JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
             if (answer != 0 || !allow(project, true, parent) || project.accessStatesManager() != states
-                    || states.selectedStateXTPN != id || states.gammaModeDifferences(id) != changes)
+                    || states.selectedStateXTPN != id || states.gammaModeDifferences(id) != changes) {
+                run.cancel(answer != 0 ? "reason=user" : "reason=changed");
                 return;
+            }
         }
         boolean changed = xtpn && !states.compareWithNet(id).matches();
         project.restoreMarkingZero();
@@ -126,6 +142,7 @@ public final class StateAccess {
                 GUIManager.getDefaultGUIManager().markNetChange();
             refreshXTPNPlace(project);
         }
+        run.success("gammaChanges=" + changes);
     }
 
     public static void refreshXTPNPlace(PetriNet project) {

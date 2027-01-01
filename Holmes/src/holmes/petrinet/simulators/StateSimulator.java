@@ -1,5 +1,6 @@
 package holmes.petrinet.simulators;
 
+import holmes.utilities.DiagnosticLog;
 import java.util.ArrayList;
 
 import javax.swing.JOptionPane;
@@ -49,6 +50,38 @@ public class StateSimulator implements Runnable {
 	private int seriesKnockout = -1;
 	public int sourceRow() { return sourceRow; }
 	public void setSeriesKnockout(int index) { seriesKnockout = index; }
+
+	// Counters are sampled at repetition boundaries. Progress percentages include
+	// skipped steps on deadlock and cannot be used to recover the actual totals.
+	private long executedSteps;
+	private int startedReps, deadlockedReps;
+
+	DiagnosticLog.Operation startDiagnostics() {
+		executedSteps = 0;
+		startedReps = deadlockedReps = 0;
+		int reps = simulationType == 1 || simulationType >= 6 ? 1 : settings.getRepetitions();
+		String mode = switch (simulationType) {
+			case 2 -> "reference";
+			case 3 -> "knockout";
+			case 4 -> "knockout_" + seriesKnockout;
+			default -> "normal";
+		};
+		return DiagnosticLog.start(simulationType >= 5 ? "sim.quick.PN" : "sim.state.PN",
+				"source=m0(" + (sourceRow + 1) + ") mode=" + mode + " net=" + settings.getNetType()
+				+ " stepLimit=" + settings.getSimSteps() + " repLimit=" + reps
+				+ " max=" + settings.isMaxMode() + " single=" + settings.isSingleMode()
+				+ " emptySteps=" + settings.isEmptySteps() + " engine=" + settings.getSimulatorType()
+				+ " generator=" + settings.getGeneratorType());
+	}
+
+	void finishDiagnostics(DiagnosticLog.Operation run, boolean cancelled) {
+		String counts = "steps=" + executedSteps + " repsStarted=" + startedReps
+				+ " deadlocks=" + deadlockedReps;
+		if (cancelled || terminate) run.stop("reason=user " + counts);
+		else if (startedReps == 0) run.fail("reason=no_run " + counts);
+		else run.success((deadlockedReps > 0 ? "reason=deadlock " : "reason=limit ") + counts);
+	}
+
 
 	private IEngine engine;
 	
@@ -113,9 +146,11 @@ public class StateSimulator implements Runnable {
 				quickSim.finishedStatsData(stats, sourceTransitions, sourcePlaces);
 			return;
 		}
+		var run = startDiagnostics();
 		try {
 			if (simulationType == 1) {
 				simulateNetAll();
+				finishDiagnostics(run, terminate);
 				SwingUtilities.invokeLater(boss::completeSimulationProcedures);
 				return;
 			}
@@ -123,6 +158,7 @@ public class StateSimulator implements Runnable {
 				transitions.get(i).setKnockout(simulationType == 4 ? i == seriesKnockout
 						: simulationType == 3 && currentDataPackage.disabledTotals.contains(i));
 			NetSimulationData data = simulateNetReferenceAndKnockout();
+			finishDiagnostics(run, terminate);
 			SwingUtilities.invokeLater(() -> {
 				var action = boss.accessKnockoutTab().action;
 				try {
@@ -140,6 +176,7 @@ public class StateSimulator implements Runnable {
 				}
 			});
 		} catch (RuntimeException | Error failure) {
+			run.fail(failure);
 			SwingUtilities.invokeLater(() -> {
 				if (simulationType == 1) boss.simulationFailed();
 				else boss.accessKnockoutTab().action.abortExperiment(simulationType == 4);
@@ -362,6 +399,10 @@ public class StateSimulator implements Runnable {
 			placesData.add(marking);
 		}
 		
+		executedSteps = trueSteps;
+		startedReps = 1;
+		if (!terminate && trueSteps < stepsLimit) deadlockedReps = 1;
+
 		for(int p=0; p<places.size(); p++) {
 			double sumOfTokens = placesAvgData.get(p);
 			placesTotalData.set(p, (long) sumOfTokens);
@@ -440,6 +481,7 @@ public class StateSimulator implements Runnable {
 		currentDataPackage.startingState = start;
 		
 		for(int turn=0; turn<repetitions; turn++) {
+			startedReps = turn + 1;
 			int realStepCounter = 0;
 			for(int p=0; p<placeNumber; p++)
 				totalPlaceTokensInTurn.set(p, (long) 0);
@@ -447,7 +489,10 @@ public class StateSimulator implements Runnable {
 				totalTransFiringInTurn.set(t, 0);
 			
 			for(int i=0; i<stepsLimit; i++) {
-				if (terminate) return null;
+				if (terminate) {
+					executedSteps += realStepCounter;
+					return null;
+				}
 
 				if (isPossibleStep()){ 
 					launchingTransitions = engine.getTransLaunchList(emptySteps);
@@ -474,7 +519,9 @@ public class StateSimulator implements Runnable {
 				}
 			}
 			
+			executedSteps += realStepCounter;
 			if (terminate) return null;
+			if (realStepCounter < stepsLimit) deadlockedReps++;
 			ArrayList<Double> histVector = new ArrayList<>();
 			for(int p=0; p<placeNumber; p++) {
 				double simTokenValue = totalPlaceTokensInTurn.get(p);
@@ -1129,8 +1176,11 @@ public class StateSimulator implements Runnable {
 						for (int p = 0; p < sums.length; p++) sums[p] += places.get(p).getTokensNumber();
 					reportProgress((long)r * steps + ++done, total);
 				}
+				executedSteps += done;
+				startedReps = r + 1;
 				if (terminate) return null;
 				if (tokens && done < steps) {
+					deadlockedReps++;
 					// isPossibleStep() returned false. The saved marking is the same in every run.
 					if (done == 0) {
 						if (r == 0) quickDeadlock = new QuickDeadlock(1, reps, 0);

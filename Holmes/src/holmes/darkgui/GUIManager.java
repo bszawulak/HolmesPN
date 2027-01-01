@@ -1,5 +1,7 @@
 package holmes.darkgui;
 
+import holmes.utilities.DiagnosticLog;
+
 import holmes.analyse.MCTCalculator;
 import holmes.clusters.ClusterDataPackage;
 import holmes.darkgui.dockwindows.HolmesDockWindow;
@@ -199,6 +201,7 @@ public class GUIManager extends JPanel implements ComponentListener {
 		createInvariantsWindow(); // okno generatora inwariantów
 		
 		
+		DiagnosticLog.beginSession();
 		initializeEnvironment(); //wczytuje ustawienia, ustawia wewnętrzne zmienne programu
 		
 		// Set the frame properties and show it.

@@ -1,5 +1,6 @@
 package holmes.petrinet.simulators;
 
+import holmes.utilities.DiagnosticLog;
 import java.awt.Color;
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -148,6 +149,9 @@ public class QuickSimTools {
 		if (startButton != null) startButton.setEnabled(false);
 		if (stopButton != null) stopButton.setEnabled(true);
 		project.setSimulationActive(true);
+		// Log once across the worker and the EDT, including a late Stop before publication.
+		var run = task == stateSimulatorPN ? stateSimulatorPN.startDiagnostics()
+				: stateSimulatorXTPN.startDiagnostics();
 		try {
 			new Thread(() -> {
 				Throwable problem = null;
@@ -157,36 +161,47 @@ public class QuickSimTools {
 					problem = failure;
 				} finally {
 					Throwable result = problem;
-					SwingUtilities.invokeLater(() -> finish(result));
+					SwingUtilities.invokeLater(() -> finish(result, run, task));
 				}
 			}, "Holmes-QuickSim-" + started).start();
 		} catch (RuntimeException | Error error) {
-			finish(error);
+			finish(error, run, task);
 		}
 	}
 
-	private void finish(Throwable failure) {
+	private void finish(Throwable failure, DiagnosticLog.Operation run, Runnable task) {
 		JProgressBar bar = progress;
 		String notice = null;
 		try {
 			if (failure != null) {
+				run.fail(failure);
 				overlord.log(failure.toString(), "error", true);
 				progress.setString(lang.getText("error"));
 			} else if (cancelled || overlord.getWorkspace().getProject() != project) {
+				if (task == stateSimulatorPN) stateSimulatorPN.finishDiagnostics(run, true);
+				else stateSimulatorXTPN.finishDiagnostics(run, true);
 				progress.setString(lang.getText("SM4_stopped"));
 			} else if (stateSimulatorPN != null && stateSimulatorPN.quickDeadlock() != null
 					&& stateSimulatorPN.quickDeadlock().lastStep() == 0) {
+				stateSimulatorPN.finishDiagnostics(run, false);
 				progress.setString(lang.getText("SM6_qDeadStart").formatted(marking.number()));
 				notice = lang.getText("SM6_qDead") + "\n\n" + marking.sourceText() + "\n" + marking.drawingText();
 			} else if (publication == null) {
+				run.fail("reason=no_data");
 				progress.setString(lang.getText("SM4_noSteps"));
 			} else {
 				progress.setValue(100);
 				publication.run();
+				if (task == stateSimulatorPN) stateSimulatorPN.finishDiagnostics(run, false);
+				else stateSimulatorXTPN.finishDiagnostics(run, false);
 			}
 		} catch (RuntimeException error) {
+			run.fail(error);
 			progress.setString(lang.getText("error"));
 			overlord.log(error.toString(), "error", true);
+		} catch (Error error) {
+			run.fail(error);
+			throw error;
 		} finally {
 			project.setSimulationActive(false);
 			progress = null;
